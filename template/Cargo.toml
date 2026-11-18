@@ -1,0 +1,15 @@
+[package]
+name = "geeb_template"
+description = "One sentence describing what this crate provides."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+
+[dependencies]
+log = { workspace = true }
+
+[lints]
+workspace = true

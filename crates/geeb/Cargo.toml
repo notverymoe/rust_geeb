@@ -1,0 +1,14 @@
+[package]
+name = "geeb"
+description = "Good Enough Engine Basics. A simple code-only game engine."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+
+[dependencies]
+
+[lints]
+workspace = true

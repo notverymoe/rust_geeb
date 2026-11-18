@@ -1,0 +1,2 @@
+[alias]
+build-web = "build --profile wasm-release --target wasm32-unknown-unknown"

@@ -1,0 +1,121 @@
+[workspace]
+resolver = "3"
+exclude = ["template"]
+members = [
+    "crates/*",
+#    "platform/*"
+]
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+version = "0.1.0"
+
+[workspace.dependencies]
+# Logging. GEEB logs through `log`. The `tracing` entry exists only so
+# `geeb` can turn on tracing's log bridge for winit's events.
+log = { version = "0.4.35", default-features = false }
+tracing = { version = "0.1.44", default-features = false, features = ["std", "log"] }
+
+# Math. Kept on 0.34 so GEEB and Kira share one copy.
+glam = { version = "0.34.3", default-features = false, features = ["std"] }
+
+# Platform and rendering.
+winit = { version = "=0.31.0-beta.4", default-features = false, features = ["x11", "wayland", "wayland-dlopen"] }
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "vulkan", "dx12", "webgpu"] }
+
+# Audio.
+kira = { version = "0.12.6", default-features = false, features = ["cpal", "ogg", "vorbis"] }
+
+# Input.
+gilrs = { version = "0.11.2", default-features = false, features = ["wgi"] }
+
+# Asset decoding.
+png = { version = "0.18.1", default-features = false }
+basisu = { version = "=0.1.0", default-features = false, features = ["std", "zstd"] }
+gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
+
+# Native only. Drives the async GPU request to completion.
+pollster = { version = "=1.0.1", default-features = false }
+
+# Web only. wasm-bindgen is pinned exactly because wasm-bindgen-cli must match it.
+wasm-bindgen = { version = "=0.2.130" }
+wasm-bindgen-futures = { version = "0.4.80" }
+web-sys = { version = "0.3.107", default-features = false }
+wasm-bindgen-test = { version = "0.3.80" }
+
+[workspace.lints.rust]
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all                            = { level = "warn", priority = -1 }
+pedantic                       = { level = "warn", priority = -1 }
+alloc_instead_of_core          = "warn"
+as_underscore                  = "warn"
+clone_on_ref_ptr               = "warn"
+create_dir                     = "warn"
+empty_structs_with_brackets    = "warn"
+error_impl_error               = "warn"
+exit                           = "warn"
+filetype_is_file               = "warn"
+fn_to_numeric_cast_any         = "warn"
+format_push_string             = "warn"
+missing_const_for_fn           = "warn"
+mixed_read_write_in_expression = "warn"
+panic_in_result_fn             = "warn"
+partial_pub_fields             = "warn"
+str_to_string                  = "warn"
+implicit_clone                 = "warn"
+tests_outside_test_module      = "warn"
+undocumented_unsafe_blocks     = "warn"
+unnecessary_safety_comment     = "warn"
+unnecessary_safety_doc         = "warn"
+unseparated_literal_suffix     = "warn"
+
+missing_errors_doc             = "warn"
+missing_panics_doc             = "warn" 
+
+cast_lossless                  = "allow"
+cast_possible_truncation       = "allow"
+cast_possible_wrap             = "allow"
+cast_precision_loss            = "allow"
+cast_sign_loss                 = "allow"
+missing_docs_in_private_items  = "allow"
+module_name_repetitions        = "allow"
+needless_pass_by_value         = "allow"
+shadow_unrelated               = "allow"     
+similar_names                  = "allow"  
+unwrap_in_result               = "allow"
+many_single_char_names         = "allow"
+match_same_arms                = "allow"
+collapsible_else_if            = "allow"
+too_many_arguments             = "allow"
+too_many_lines                 = "allow"
+wildcard_imports               = "allow"
+type_complexity                = "allow"
+collapsible_if                 = "allow"
+std_instead_of_core            = "allow"
+collapsible_match              = "allow"
+if_then_some_else_none         = "allow"
+
+[profile.release]
+opt-level = 3
+# lto = "fat"
+# codegen-units = 1
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false
+incremental = false
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+
