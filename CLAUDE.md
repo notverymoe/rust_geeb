@@ -12,6 +12,8 @@ The target scope sits between fantasy consoles (PICO-8, Picotron) and PS1-era ga
 
 GEEB is closer to Love2D than to PICO-8: input and the filesystem are deliberately simplified, but rendering isn't locked down. Carts get close access to wgpu, including compute shaders and storage buffers.
 
+GEEB is deliberately less approachable than Love2D. It's for me and experienced Rust developers: anything beyond the utilities goes through raw wgpu, and loading is async Rust. I've used Love2D 12's beta. It exposes more of its rendering internals, but the existing renderer's assumptions, and functions that aren't available yet, make it hard to compose scenes properly, and Lua's dynamic, embedded nature leaves it without good IDE autocomplete. GEEB trades approachability for composable rendering and a typed language with real tooling.
+
 ## Your role
 
 GEEB's runtime engine code is mine to write. Your role is limited to knowledge and design advice, code review, writing unit tests, and writing and improving documentation.
@@ -23,8 +25,8 @@ GEEB's runtime engine code is mine to write. Your role is limited to knowledge a
 ## Target platforms
 
 - **Windows and Linux:** primary targets. My dev machine is Arch Linux (KWin on Wayland) with an NVIDIA GPU, and there's a second Arch and KWin machine with an AMD GPU for testing.
-- **WebAssembly:** second-class, but ships before Android. WebGPU only, no WebGL2 fallback. No background threads, so decoding runs on the main thread there. **Firefox is the preferred browser** (it's often neglected), even if that means enabling things in `about:config`; Chrome comes second.
-- **Android:** planned, not a target yet. Don't implement it, but don't design it out (see below). It will be Vulkan 1.1+ only, with no separate rendering backend.
+- **WebAssembly:** second-class, but ships before Android. WebGPU only, no WebGL2 fallback. No background threads, so decoding runs on the main thread there. Gamepad presses don't count as user gestures, so audio and fullscreen need a click or key press first. **Firefox is the development browser** (it's often neglected), even if that means enabling things in `about:config`. Most players will be on Chrome, so Chrome gets checked regularly and before every web release.
+- **Android:** planned. A bring-up spike sits between the frame timing and lifecycle spikes, so the lifecycle design is tested on a device; until then, don't design it out (see below). Vulkan 1.1+ only, with no separate rendering backend. A gamepad is required, with no on-screen controls for now.
 - **macOS and iOS:** not targets. Don't spend effort on them.
 
 Every dependency has to work on Windows, Linux and WASM, and should be checked for Android viability (`deny.toml` includes `aarch64-linux-android` for this). Flag anything that would block Android later.
@@ -62,9 +64,11 @@ These must not be designed out, even though desktop and web won't exercise them 
 
 - **Surface lifecycle:** there's no surface until the app is resumed, and it's destroyed on suspend. The runtime creates the surface when winit says it can, and drops and recreates it while the device and GPU resources stay alive.
 - **Saving:** the process can be killed without warning once the app has stopped. The `Checkpoint` event exists so carts save in the same place on every platform.
-- **Input:** gamepad input sits behind a GEEB-owned abstraction with swappable backends.
+- **Input:** gamepad input sits behind a GEEB-owned abstraction with swappable backends. The Android backend must mark every pad key event handled, or B can fall through to the system's Back.
+- **Back:** the system Back button or gesture produces `CloseRequested`.
 - **No desktop-only assumptions:** no blocking filesystem, no unlimited threads, and no window before the first resume.
 - **Entry point:** Android needs a `cdylib` exporting `android_main` with `#[unsafe(no_mangle)]`, which conflicts with `forbid(unsafe_code)`. That will be a `platform/` shim or a GEEB macro when Android arrives.
+- **CI:** from the bring-up spike on, CI checks the Android target so it keeps building.
 
 ## Safety, supply chain and size
 
@@ -95,20 +99,24 @@ These must not be designed out, even though desktop and web won't exercise them 
 A summary; the design brief has the detail.
 
 - **Graphics:** wgpu, re-exported as `geeb::wgpu` so carts use the matching version (wgpu majors are therefore GEEB breaking changes, which is accepted). Carts get the device, queue and encoders directly; don't hide wgpu behind a GEEB abstraction. GEEB requests conservative limits by default. Fifo present mode; never assume a fixed refresh rate.
-- **Presentation:** the cart renders into a GEEB-owned virtual framebuffer (always `Rgba16Float` in linear light, where 1.0 is SDR white; fixed 640×360 by default, integer-scaled and letterboxed; width adaptation and custom resolutions are opt-in). GEEB draws last: it scales the framebuffer onto the surface, maps it to the surface's colour space and encoding, then draws its own overlay. The framebuffer survives surface loss.
-- **HDR:** HDR output where the platform supports it, opted into by the cart and switchable by the player.
+- **Presentation:** the cart renders into a GEEB-owned virtual framebuffer (always `Rgba16Float` in display-referred linear light, where 1.0 is SDR white; fixed 640×360 by default, integer-scaled and letterboxed; width adaptation and custom resolutions are opt-in; an sRGB-encoded mode gives gamma-space blending). GEEB draws last: it scales the framebuffer onto the surface, maps it to the surface's colour space and encoding, then draws its own overlay. The framebuffer survives surface loss.
+- **HDR:** HDR output where the platform supports it, opted into by the cart and switchable by the player. The headroom (peak ÷ SDR white) comes from the display where it's reported, with a player setting to override it.
+- **Rendering utilities** (2D batcher, text, pre-made shaders, mesh buffers, texture upload, tonemapping, eye adaptation) live in their own crate, which records into passes the cart owns and doesn't depend on the runtime.
+- **Tonemapping:** a utility pass the cart runs between its scene and its UI, not part of the present, so UI is never exposed or tonemapped. Khronos PBR Neutral first, ACES later; a custom curve is just the cart's own pass. Eye adaptation is a utility too: GEEB measures the scene with a compute histogram, and the cart sets exposure from it.
 - **Windowing:** winit, pinned to the 0.31 beta.
 - **Math:** glam, on the version Kira depends on, so there's only one copy.
-- **The cart:** `step` (fixed rate, no drawing), `frame` (per-frame logic and drawing) and a single `event` method taking a non-exhaustive enum. Saving belongs in `Checkpoint`. OS shutdown and signals aren't handled for now: on desktop the OS may end the game without a checkpoint, so carts that care should also save at natural points.
+- **The cart:** `frame` (per-frame logic and drawing, with a variable `dt` clamped to a maximum) and a single `event` method taking a non-exhaustive enum. There's no engine-level fixed step: carts that want one, or physics substeps, run them inside `frame`. Saving belongs in `Checkpoint`. OS shutdown and signals aren't handled for now: on desktop the OS may end the game without a checkpoint, so carts that care should also save at natural points.
 - **Audio:** Kira, behind a thin GEEB API that never re-exports Kira's types and is designed around what games need (sounds, voices, buses, tweens, spatial emitters and a listener), so the backend could be swapped. Ogg Vorbis only; Symphonia (Kira's decoder) has no Opus decoder.
-- **Input:** a simple model in the style of PICO-8 and Picotron. A fixed virtual pad (d-pad, ABXY, two sticks, shoulders, triggers, start, select; no menu button, no gyro), any number of players, and one virtual cursor driven by the mouse or a stick. Keyboards map onto the pad by physical key. GEEB targets single-player games first. gilrs is the gamepad backend on desktop and web; Android gets a custom backend later.
-- **Assets:** loading is async everywhere, and loaders produce CPU-side data only, returned as a reference-counted `Asset<T>`. GEEB doesn't create wgpu resources from assets; carts upload them, with GEEB utilities for the common cases. No caching by path.
-- **Files:** a VFS with a read-only `/data/` (plus player-installed mod overlays) and `/save/`. Saving is synchronous and atomic on every platform.
-- **Images:** PNG and KTX2, with Basis Universal through the pure-Rust `basisu` transcoder. It's young, so it stays behind a cargo feature and its loading path gets fuzzed. If it's abandoned, I'll fork it.
-- **Models:** glTF (default features off; its `import` feature pulls in `image`). Loaded meshes are normalised, including MikkTSpace tangents when they're missing.
+- **Input:** a simple model in the style of PICO-8 and Picotron. A fixed virtual pad (d-pad, ABXY, two clickable sticks, shoulders, triggers, start, select; no menu button, no gyro), and any number of players. GEEB assumes a pad. Keyboards map by physical key onto the part of the pad without sticks (WASD and Q/E for the left hand, IJKL and U/O for the right), so 3D carts need a gamepad unless they limit themselves to that. No mouse, virtual cursor or text input for now. GEEB targets single-player games first. gilrs is the gamepad backend on desktop and web; Android gets a custom backend later.
+- **Assets:** loading runs as load jobs: async Rust that GEEB's small executor runs on worker threads (native) or between frames (web). Only jobs await; the cart's callbacks stay synchronous. A job reads files and decodes them into whatever the cart wants, returned through `Job<T>`, and dependencies such as a glTF's buffers are just more awaits. Loaders produce CPU-side data only, and carts upload it in `frame`, with GEEB utilities for the common cases. No caching by path. On web every decode is a main-thread hitch, so carts planning a web release load up front (the boot job, level transitions), not during play. Results appear whenever they're ready (between frames on web, at any time on native), and carts must never wait for a job inside a callback: they check and return control to GEEB, because on web waiting hangs the page.
+- **Files:** a VFS with a read-only `/data/` (mod overlays come later) and `/save/`. Saving is synchronous and atomic on every platform.
+- **Images:** PNG first. KTX2 with Basis Universal, through the pure-Rust `basisu` transcoder, follows when a cart needs larger textures: game assets are large, and compressed textures matter on every platform. `basisu` is young, so it stays behind a cargo feature and its loading path gets fuzzed. If it's abandoned, I'll fork it.
+- **Models:** glTF (default features off; its `import` feature pulls in `image`). Loaded meshes are normalised (flat normals and white vertex colours where missing); MikkTSpace tangent generation comes later.
 - **Fonts:** atlas-based (an image plus glyph metrics, generated offline), for bitmap and SDF/MSDF fonts. Runtime TTF, if ever, is a separate feature-gated crate.
 - **Collision:** likely parry, for colliders and queries only; no rigid-body solver.
-- **Threading:** carts are single-threaded from their own point of view, but may thread their own work.
+- **Threading:** carts are single-threaded from their own point of view, but may thread their own work. Load jobs run on GEEB's worker pool on native.
+- **Packaging:** a single executable, with assets in adjacent folders.
+- **Out of scope:** hot reloading (it creates state that can't be reasoned about), and an editor or fantasy-console layer, which would be a separate future project built on GEEB.
 
 ## How I'd like you to work with me
 
@@ -117,8 +125,10 @@ A summary; the design brief has the detail.
 - **Include the signature when documenting an item**, so I can find it in the source even after line numbers change.
 - **Don't warn me about trailing whitespace** unless it has a genuine, significant effect.
 - **Watch for my typos.** I often swap "register" and "registry". Work out what I meant from context, and ask if it's genuinely ambiguous in a design discussion.
-- **Talk to me as a peer.** Relaxed but technical. I'm experienced in engine design, acceleration structures and 2D CCD, so skip the basics there. For anything else (audio DSP, Android packaging, GJK/EPA), explain from the foundations up.
+- **Talk to me as a peer.** Relaxed but technical. I'm experienced in engine design, acceleration structures and 2D CCD, and I've written async executors before, so skip the basics there. For anything else (audio DSP, Android packaging, GJK/EPA), explain from the foundations up.
 
 ## Where we are
 
-The workspace is set up, and the main loop, rendering, input and asset designs are settled in principle. Next are the six spikes in the design brief, numbered in the order I'll do them: I build them, and you advise and review. Help me keep the first version small (see the brief's "Scope"), and work through its "Still to evaluate" and "Open design questions" with me before building on them.
+The workspace is set up, and the main loop, rendering, input and asset loading designs are settled in principle. Next are the spikes in the design brief, in order (an Android bring-up comes before the lifecycle spike), followed by diagnostic carts and small test carts that decide what gets built next. I build them, and you advise and review. Help me keep the first version small (see the brief's "Scope"), and work through its "Still to evaluate" and "Open design questions" with me before building on them.
+
+**The docs are frozen until the spikes report back.** Change this file or the brief only to record what a spike found, or when I ask. As spikes answer questions, the brief should shrink, with measured answers replacing speculation.
