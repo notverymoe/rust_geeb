@@ -1,0 +1,196 @@
+//! The cart and what runs it: its lifecycle, the virtual framebuffer, and
+//! the timing of its ticks.
+
+use std::error::Error;
+
+use geeb_wgpu::{Frame, GpuState};
+
+use crate::{Cart, CartCtx, CartInit, cart::Requests, runtime::{present_pipeline::PresentState, tick_clock::TickClock}, time::{Duration, Instant}};
+
+/// Where the cart is in its lifecycle.
+#[derive(Debug)]
+pub(crate) enum CartState<T: Cart, F> {
+    /// The cart hasn't been created yet. `F` creates it once the GPU is ready.
+    NotReady(F),
+
+    /// The cart exists and runs.
+    Running(T),
+
+    /// Init failed, so the cart never runs. Also the placeholder while init
+    /// runs, since init takes the closure out of `NotReady`.
+    Failed,
+}
+
+/// The cart, its framebuffer and its timing: everything that runs the cart,
+/// apart from the window and the GPU.
+///
+/// This is its own struct so the runtime can run the cart while a [`Frame`]
+/// borrows the GPU context mutably. The two are different fields of the
+/// runtime, so their borrows don't overlap.
+pub(crate) struct CartEngine<T: Cart> {
+    /// The cart, or the function that creates it.
+    state: CartState<T, Box<CartInit<T>>>,
+
+    /// The virtual framebuffer and the pass that presents it, created with
+    /// the cart.
+    present: Option<PresentState>,
+
+    /// Decides which runs tick, measures `dt`, and schedules the fallback
+    /// tick.
+    timer: TickClock,
+}
+
+/// Why the cart couldn't be started.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum CartStartError {
+    /// The cart is already running. This means a bug in the runtime.
+    #[error("cart was already initialized, cannot reinitialize")]
+    AlreadyInitialized,
+
+    /// Init already failed, so the cart can't be started. This means a bug
+    /// in the runtime.
+    #[error("cart already failed to initialize")]
+    AlreadyFailed,
+
+    /// The cart's init returned an error, which is this error's source.
+    #[error("cart encountered an error during initialization")]
+    InitFailed(#[from] Box<dyn Error>),
+}
+
+impl<T: Cart> CartEngine<T> {
+
+    /// Creates the engine for a cart that hasn't been created yet.
+    ///
+    /// `min_dt` is the shortest interval between ticks. `max_dt` is the
+    /// largest `dt`, and the fallback tick's interval.
+    pub(crate) fn new(
+        state: CartState<T, Box<CartInit<T>>>,
+        min_dt: Duration,
+        max_dt: Duration,
+    ) -> Self {
+        Self {
+            state,
+            present: None,
+            timer: TickClock::new(min_dt, max_dt),
+        }
+
+    }
+
+    /// Creates the framebuffer, runs the cart's init, submits init's work,
+    /// and returns the requests init made.
+    ///
+    /// The timer is reset once init returns, so the first `dt` doesn't
+    /// include the time init took.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CartStartError::InitFailed`] if init fails, after which the
+    /// cart can't be started again. The other variants mean the cart wasn't
+    /// waiting to be created.
+    pub(crate) fn init(
+        &mut self,
+        gpu: &GpuState,
+    ) -> Result<Requests, CartStartError> {
+        let init = match std::mem::replace(&mut self.state, CartState::Failed) {
+            CartState::NotReady(init) => init,
+            CartState::Running(cart) => {
+                self.state = CartState::Running(cart);
+                return Err(CartStartError::AlreadyInitialized)
+            },
+            CartState::Failed => return Err(CartStartError::AlreadyFailed),
+        };
+
+        let present = PresentState::new(gpu.device());
+        let mut encoder = gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let mut requests = Requests::default();
+        self.state = CartState::Running(init(&mut CartCtx::new(
+            &mut requests,
+            gpu,
+            &mut encoder,
+            &present.framebuffer,
+            false
+        ))?);
+        self.present = Some(present);
+        self.timer.reset();
+        gpu.queue().submit([encoder.finish()]);
+        Ok(requests)
+    }
+
+    /// Runs the cart once, submits its work, and returns the requests it
+    /// made.
+    ///
+    /// `frame` is the acquired surface texture on a redraw, and `None` on
+    /// the fallback tick. The [`TickClock`] decides whether the run ticks. A
+    /// redraw calls `tick` and then `draw`, but skips `tick` when it follows
+    /// an undrawn fallback tick, or when it starts less than `min_dt` after
+    /// the last tick. The fallback tick only calls `tick`, unless it starts
+    /// within `min_dt` of the last tick, in which case nothing runs.
+    ///
+    /// A redraw also records the present pass into the same submit, but
+    /// doesn't present: the caller does that once this returns.
+    ///
+    /// Returns `None`, without calling the cart, if the cart isn't running,
+    /// or if the run neither ticks nor draws.
+    pub(crate) fn run(
+        &mut self,
+        gpu: &GpuState,
+        frame: Option<&Frame<'_>>
+    ) -> Option<Requests> {
+        let (CartState::Running(cart), Some(present)) = (&mut self.state, &mut self.present) else { return None; };
+
+        let dt = self.timer.begin_run(frame.is_some());
+
+        // Check if we actually run anything, otherwise return
+        if dt.is_none() && frame.is_none() {
+            return None;
+        }
+
+        let mut requests = Requests::default();
+        let mut encoder  = gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+
+        let mut ctx = CartCtx::new(
+            &mut requests,
+            gpu,
+            &mut encoder,
+            &present.framebuffer,
+            frame.is_some()
+        );
+
+        if let Some(dt) = dt {
+            cart.tick(&mut ctx, dt);
+        }
+        if let Some(frame) = frame {
+            cart.draw(&mut ctx);
+            present.record(&mut encoder, frame);
+        }
+        
+        gpu.queue().submit([encoder.finish()]);
+
+        Some(requests)
+    }
+
+    /// Returns when the fallback tick is due while the cart is running, and
+    /// `None` otherwise, when the event loop should wait for events.
+    pub(crate) fn run_deadline(&self) -> Option<Instant> {
+        self.is_running().then_some(self.timer.deadline())
+    }
+
+    /// Returns whether the cart is waiting to be created.
+    ///
+    /// A cart whose init failed isn't running either, but returns `false`.
+    pub(crate) const fn is_awaiting_init(&self) -> bool {
+        matches!(self.state, CartState::NotReady(_))
+    }
+
+    /// Returns whether the cart has been created.
+    pub(crate) const fn is_running(&self) -> bool {
+        matches!(self.state, CartState::Running(_))
+    }
+
+    /// Returns whether the cart is running and no run has started for
+    /// `max_dt`, so the fallback tick is due.
+    pub(crate) fn is_tick_due(&self) -> bool {
+        self.is_running() && self.timer.tick_due()
+    }
+
+}

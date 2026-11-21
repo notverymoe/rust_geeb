@@ -1,6 +1,6 @@
 # GEEB design brief
 
-GEEB's working design: the agreed design, scope, the spike plan, open questions and dependency notes. The standing rules live in [`CLAUDE.md`](../CLAUDE.md). Where the two disagree, `CLAUDE.md` wins on rules and the repository wins on what's actually built. This brief is frozen until the spikes report back: change it only to record what a spike found.
+GEEB's working design: the agreed design, scope, the milestone table and open questions. The standing rules live in [`CLAUDE.md`](../CLAUDE.md). Each milestone's plan and decisions are in `docs/milestones/`, research outcomes and dependency notes are in `docs/notes/`, and [`index.md`](index.md) maps them. Where the two disagree, `CLAUDE.md` wins on rules and the repository wins on what's actually built. This brief is frozen apart from milestone findings: change it only to record what a milestone settled, or when I ask.
 
 As in `CLAUDE.md`, "I" means me, the engine's author, and "you" means the assistant.
 
@@ -14,13 +14,13 @@ Split into a separate crate only where that isolates a heavy dependency or a car
 
 | Crate | Role | Notes |
 |---|---|---|
-| `crates/geeb` | Runtime and main loop, winit glue (in a `platform` module), the load-job executor, re-exports including `geeb::wgpu` | The only crate that depends on winit and `tracing` |
-| `crates/geeb_render` | GPU setup, the virtual framebuffer, the final present and the overlay | Takes a `SurfaceTarget`; no winit |
+| `crates/geeb` | Runtime and main loop, winit glue (in a `platform` module), the virtual framebuffer and present pass (`runtime::present_pipeline`), the overlay, the load-job executor, re-exports including `geeb::wgpu` and `geeb::time` | The only crate that depends on winit and `tracing` |
+| `crates/geeb_wgpu` | GPU setup: instance, adapter, device and surface | No winit. HDR work (milestone 4) spans this crate and the present pass in `geeb` |
 | `crates/geeb_draw` *(proposed name)* | Rendering utilities: the 2D batcher, text, pre-made shaders, mesh buffers, texture upload, the tonemap pass, eye adaptation | Records into passes the cart owns. Depends on wgpu and `geeb_assets` types, not on the runtime, so it's usable on its own |
 | `crates/geeb_audio` | Kira facade | Never re-exports Kira types |
 | `crates/geeb_input` | Key and button enums, the virtual pad (and later the cursor), gamepad backends, bindings | No winit |
 | `crates/geeb_assets` | Pure decoders from bytes to CPU data | Uses `wgpu-types` for formats rather than full wgpu, so it stays light enough to fuzz in isolation |
-| `platform/*` | Isolated unsafe crates, such as a future `geeb_android_jni` | Omit `forbid(unsafe_code)` |
+| `platform/*` | Isolated unsafe crates: `geeb_vk_hdr` (HDR metadata through wgpu-hal) and `geeb_wayland_color` (the compositor's luminances), planned for milestone 4 and not written yet, and a future `geeb_android_jni` | Omit `forbid(unsafe_code)` |
 | `geeb_collide` | Later; wraps parry | Behind a feature |
 
 Features on `geeb`: `audio` and `draw` (both default), `ktx2`, `gltf`, and later `collide` and `ttf`.
@@ -29,108 +29,87 @@ Features on `geeb`: `audio` and `draw` (both default), `ktx2`, `gltf`, and later
 
 ```rust
 /// The game's entry points, called by the runtime.
-pub trait Cart {
-    /// Runs per-frame logic and renders into the virtual framebuffer, for a
-    /// frame `dt` seconds long.
-    fn frame(&mut self, ctx: &mut FrameContext, dt: f32);
+pub trait Cart: Sized {
+    /// Describes the cart: its config, and the init closure that creates it
+    /// once the GPU is ready.
+    fn prepare() -> PreparedCart<Self>;
+
+    /// Advances the game by `dt`. Runs whether or not anything is drawn.
+    fn tick(&mut self, ctx: &mut CartCtx<'_>, dt: Duration);
+
+    /// Renders the current state into the virtual framebuffer. Only runs once
+    /// a surface texture has been acquired, and never advances the game.
+    fn draw(&mut self, ctx: &mut CartCtx<'_>);
 
     /// Handles a lifecycle event. Does nothing by default.
-    fn event(&mut self, ctx: &mut EventContext, event: &Event) {}
+    fn event(&mut self, ctx: &mut CartCtx<'_>, event: CartEvent) {}
 }
 ```
 
-**Entry:** `geeb::run` takes a `Config` and an init closure, `FnOnce(&mut Context) -> Result<C, E>`. The runtime is generic over the cart (no `Box`, no `dyn`), and holds its lifecycle as an enum swapped with `mem::replace`:
+The code has the exact signatures; this shows the shape.
 
-```rust
-/// The cart's lifecycle, owned by the runtime.
-enum CartState<C, F> {
-    /// The GPU isn't ready yet; holds the closure that will create the cart.
-    Waiting(F),
-    /// The cart has been created and is receiving updates.
-    Running(C),
-    /// A transitional state used while moving from `Waiting` to `Running`.
-    Transitioning,
-}
-```
+**Entry:** the game crate writes `geeb_main!(MyCart)`, a `macro_rules!` macro that writes `main` and starts GEEB with `MyCart::prepare()`. The init closure is boxed, `FnOnce(&mut CartCtx<'_>) -> Result<MyCart, Box<dyn Error>>`, and runs once the GPU is ready. `main` returns `()` on both platforms; a native-only exit code isn't pursued. The runtime is generic over the cart, and holds its lifecycle as an enum swapped with `mem::replace`: `CartState::NotReady` (holding the init closure), `Running` (holding the cart), and a failed state.
 
-**Frames:**
+**Ticks and frames:**
 
-- There's no engine-level fixed step: one `frame` per displayed frame, with a variable `dt`, as in Love2D. Determinism isn't a goal (no replays or lockstep networking).
-- `frame` is always called, including while suspended. The cart always renders into the virtual framebuffer; GEEB skips presenting when there's no surface, and the frame context says whether this frame will be presented.
-- A fallback tick (`ControlFlow::WaitUntil`) drives `frame` while there's no surface to request redraws.
-- All contexts can request control actions (exit, fullscreen, cursor grab, window title). The runtime applies them after the callback returns.
-- **Fixed steps are the cart's business.** Carts that want one (Tetris-style logic, physics) run their own accumulator inside `frame`, and physics substeps are up to them. They should read input once per frame, outside the step loop, and feed it into the steps; otherwise every substep sees the same press. A small fixed-step accumulator utility comes later, once a cart shows the need.
+- `tick` holds game logic and always runs. `draw` renders from the state `tick` left, and can run without a `tick` before it (after a fallback tick, or at recovery), so it must not advance the game.
+- There's no engine-level fixed step: one `tick` per redraw or fallback tick, with a variable `dt`, as in Love2D. Determinism isn't a goal (no replays or lockstep networking).
+- **A redraw acquires first.** It acquires the surface texture, then runs `tick` and `draw`. If acquiring fails (no surface, a timeout, an occluded window), nothing runs: a timeout requests another redraw straight away, and otherwise the fallback tick keeps the game going until redraws resume.
+- **The fallback tick** (`ControlFlow::WaitUntil`) runs `tick` whenever redraws don't arrive: with no surface, and also while a surface exists but redraws have stopped (`requestAnimationFrame` pauses in hidden tabs, and Wayland stops frame callbacks for minimised windows). It's due `max_dt` after the last run of any kind, not the last tick, so it can't land just after a draw-only run. It sets `undrawn_tick`, and the next redraw that acquires skips its `tick` while the flag is set, then clears it, so no run ticks twice for one drawn frame.
+- **Ticks are at least `min_dt` apart.** A redraw less than `min_dt` (a `Duration` in `CartConfig`, default 1 ms) after the last tick only draws. The skipped time isn't lost, because the next tick's `dt` is measured from the last tick and covers it. This handles displays above 1 kHz, back-to-back runs, and coarse browser clocks (Firefox's 1 ms, or `privacy.resistFingerprinting`) without inventing game time; the cost is a repeated frame when a run coalesces. Zero is allowed, and then `dt` can be zero.
+- **Background ticks are intended:** game logic keeps running with no surface, in hidden tabs and in minimised windows. Browsers throttle hidden pages' timers to about once a second (measured in milestone 1: 1 s in Chrome, 0.5 to 1 s in Firefox), so ticks there are slow rather than stopped, and the `dt` clamp applies.
+- **Uploads can happen in any callback** (init, `event`, `tick` or `draw`). Queue submissions execute in order, so a write made in `tick` is in place before the `draw` that uses it.
+- **GEEB submits at the appropriate points:** usually right after each callback, though the event callbacks delivered together may share one submit after the last of them. A submit is empty if nothing was recorded, and skipped once a fatal error has been reported. `write_buffer` and `write_texture` hold their staging memory until the next submit, and GEEB can't see whether a cart wrote anything, so submitting after every callback (or batch of events) stops staging piling up during tick-only stretches. `draw`'s submit carries GEEB's present pass, then the present.
+- Callbacks can request control actions (exit, fullscreen, cursor grab, window title, each as it's added). The runtime applies them after the callback returns.
+- **Fixed steps are the cart's business.** Carts that want one (Tetris-style logic, physics) run their own accumulator inside `tick`, and physics substeps are up to them. They should read input once per tick, outside the step loop, and feed it into the steps; otherwise every substep sees the same press. A small fixed-step accumulator utility comes later, once a cart shows the need.
 
 **`dt` bounds and smoothing:**
 
-- `dt` is clamped to a maximum (e.g. 1/20 s). After a hitch the game slows down rather than jumping, and nothing moves further in one frame than the clamp allows. That bounds misbehaviour, but doesn't remove frame-rate dependence: integration error still varies with `dt` (a jump can be slightly higher at 144 Hz than at 60 Hz), and carts that care use exact formulas or substep.
-- Time is tracked in integer nanoseconds or `Duration`; `dt` is handed out as `f32`.
-- The clock is a `cfg`-gated GEEB `Instant`: `std::time::Instant` on native, `performance.now()` through `web-sys` on web.
-- On web, `performance.now()` is coarsened (1 ms in Firefox and 100 µs in Chrome without cross-origin isolation, plus jitter; see "Browsers"), and WebGPU has no presentation timing. COOP/COEP headers restore precision; if spike 7 ends up needing them for an AudioWorklet backend, timing improves as a side effect.
-- *(proposed: the clamp's config field is `max_dt`.)*
-- **`dt` smoothing** is designed from spike 2's measurements. It matters more without a fixed step, since timer jitter shows up directly as stutter. The direction: an exponentially weighted moving average (EWMA) of frame intervals estimates the refresh period, ignoring hitches and resetting on discontinuities; raw `dt` is snapped to a whole multiple of that period when within tolerance; and a residual keeps total game time tracking wall time.
+- `dt` lies between `min_dt` and `max_dt` (both `Duration`s in `CartConfig`, defaults 1 ms and 50 ms; `max_dt` is raised to `min_dt` if it's smaller). The lower bound holds by construction (see "Ticks and frames"), and time beyond `max_dt` is dropped, so a single long block, a hitch or a throttled hidden tab moves nothing further in one tick than the clamp allows. That bounds misbehaviour, but doesn't remove frame-rate dependence: integration error still varies with `dt` (a jump can be slightly higher at 144 Hz than at 60 Hz), and carts that care use exact formulas or substep.
+- **Game time keeps up with the wall clock down to `1 / max_dt`** (20 fps by default). Below that, every redraw follows a fallback tick and only draws, so every tick is a clamped fallback tick and the game runs slow (about 75% speed at 15 fps). That's accepted: games are expected to run at 30 fps or more, and sub-20 fps is unplayable anyway. If it turns out to be common, a larger default `max_dt` lowers the threshold (about 66 ms for 15 fps, 100 ms for 10 fps), at the cost of larger `dt`s.
+- Time is tracked, and `dt` handed out, as `Duration`.
+- `geeb::time` re-exports `Instant` and `Duration`: `std::time` on native, `web_time` on web (already in the tree through winit).
+- On web, `performance.now()` is coarsened (1 ms in Firefox and 100 µs in Chrome without cross-origin isolation, plus jitter; see "Browsers"), and WebGPU has no presentation timing. COOP/COEP headers restore precision; if milestone 10 ends up needing them for an AudioWorklet backend, timing improves as a side effect.
+- **`dt` smoothing** is designed from milestone 3's measurements. It matters more without a fixed step, since timer jitter shows up directly as stutter. The direction: an exponentially weighted moving average (EWMA) of frame intervals estimates the refresh period, ignoring hitches and resetting on discontinuities; raw `dt` is snapped to a whole multiple of that period when within tolerance; and a residual keeps total game time tracking wall time.
 
 **Startup sequence:**
 
-1. `can_create_surfaces`: create the window and surface. If the GPU is `Unrequested`, request the adapter then the device (with the surface as `compatible_surface`) as one future, and move to `Pending`.
+1. `can_create_surfaces`: create the window and surface. If the GPU hasn't been requested, request the adapter then the device (with the surface as `compatible_surface`) as one future. Device creation sits behind one function (`request_gpu`), which calls `request_device` for now. From milestone 4, native opens the device through `geeb_vk_hdr`'s hal path instead, which enables HDR metadata where supported and repeats `request_device`'s validation; it's synchronous, so it runs inside the same future and the sequence doesn't change.
 2. The result always arrives through an `EventLoopProxy` user event, on native too (`pollster` drives it there, `spawn_local` on web).
-3. `proxy_wake_up`: the GPU becomes `Ready`. Create the virtual framebuffer, and configure the surface if one exists.
-4. In the same handler, cart init runs (`Waiting` becomes `Running`).
+3. `proxy_wake_up`: the GPU is ready. Create the virtual framebuffer, and configure the surface if one exists.
+4. In the same handler, cart init runs (`NotReady` becomes `Running`).
 
-If the surface was destroyed while `Pending`, init still runs; the surface is configured on the next `can_create_surfaces`. Before init, the runtime tracks resize and focus state itself, a close request exits directly, and input is ignored.
+If the surface was destroyed while the request was pending, init still runs; the surface is configured on the next `can_create_surfaces`. Before init, the runtime tracks resize and focus state itself, a close request exits directly, and input is ignored. The GPU and the surface are held separately, because their lifetimes are independent. The runtime implements winit's `ApplicationHandler` directly; a wrapper that forwards every method by hand fails silently when a forward is wrong or winit adds a method.
 
-```rust
-struct Runtime {
-    instance: wgpu::Instance,
-    window: Option<Arc<Window>>,
-    gpu: GpuSlot,
-    presentation: Option<Presentation>,
-}
+**Fatal errors** (startup and later) go to the cart's `CartReport`, which receives the error as `&dyn Display`. Without one, GEEB prints to the console on every platform. On web it also shows the message in a default DOM element, so a failed start is never a black page (whether that element also appears alongside a cart's own report is still open); GEEB's overlay can't do this, because it needs a device. Every uncaptured wgpu error is fatal (fatal-on-first), and the first fatal error wins. Software adapters are accepted. On web, the first uncaptured error always arrives (Firefox deduplicates later ones by message; Chrome sends every one), and `device.lost` is the reliable signal for everything after it. Messages that name the fix (the Firefox prefs, a driver update) come later.
 
-enum GpuSlot {
-    Unrequested,
-    Pending,
-    Ready(Gpu),
-}
-```
+**Logging:** GEEB installs its logger with `log::set_logger` and backs off quietly if one is already installed, only setting the max level if its own install succeeded. Carts that want their own logger install it before GEEB starts.
 
-The GPU and the surface are separate fields because their lifetimes are independent. The runtime implements winit's `ApplicationHandler` directly; a wrapper that forwards every method by hand fails silently when a forward is wrong or winit adds a method.
+### The cart context
 
-**Startup errors** go to `Config::on_start_error: fn(StartError<E>)`. The default prints to the console on each platform, with a specific message when WebGPU isn't available, and on web also shows the error in GEEB's overlay so a failed start isn't a dead canvas. Carts can supply their own hook (write a file, submit a bug report).
+One `CartCtx<'a>` serves every callback (init, `event`, `tick` and `draw`). It holds only what exists so far; each subsystem joins with the milestone that builds it.
 
-```rust
-/// An error that stops the runtime before the cart is running.
-pub enum StartError<E> {
-    /// No suitable GPU adapter or device could be obtained.
-    Gpu(GpuError),
-    /// The cart's init closure returned an error.
-    Init(E),
-}
-```
+| In `CartCtx` | From |
+|---|---|
+| GPU device and queue, an encoder, the virtual framebuffer, control requests | Milestone 1 |
+| Save read and write | Milestone 7 (with `event`) |
+| Starting load jobs | Milestone 9 |
+| Audio | Milestone 10 |
+| Input | The gamepad tester |
 
-**Logging:** GEEB installs its logger with `log::set_logger` and backs off quietly if one is already installed, only setting the max level if its own install succeeded. Carts that want their own logger install it before calling `run`.
-
-### Contexts
-
-| | `FrameContext` | `EventContext` |
-|---|---|---|
-| Control (exit, fullscreen, cursor grab, title) | ✓ | ✓, plus cancelling a close |
-| Input | ✓ | – |
-| Audio | ✓ | ✓ (e.g. pausing on `Suspended`) |
-| Starting load jobs | ✓ | – |
-| Save read and write | ✓ | ✓ (for `Checkpoint`) |
-| GPU device, queue and encoder | ✓ | – |
-| The virtual framebuffer | ✓ | – |
-| Whether this frame will be presented | ✓ | – |
-
-- `frame` gets a shared encoder that GEEB submits before its present. Carts can also create and submit their own.
+- Fields are borrowed, and getters return `&'a`, so a cart can hold the device and the framebuffer while the encoder is borrowed.
+- Each callback gets its own encoder, created before it runs whether or not the cart uses it, and submitted by GEEB after the callback, or after the batch of events (see "Ticks and frames"). Carts can also create and submit their own.
+- The framebuffer is owned by the runtime's cart engine and lent to the context.
+- A method whose meaning depends on the callback says so in a "Meaningful in:" doc line, rather than through types. Rejected: a phase type parameter, `Deref` wrappers per callback, and capability traits; all add API weight for little safety.
 
 ### Events, checkpoints and exit
 
+`CartEvent` is passed by value, and is an empty enum until milestone 7, which adds the variants below. How a cart cancels `CloseRequested` is decided there.
+
 ```rust
-/// Something that happened outside the normal frame flow.
+/// Something that happened outside the normal tick flow.
 #[non_exhaustive]
-pub enum Event {
+pub enum CartEvent {
     /// The virtual canvas changed size, in canvas pixels. Only sent when the
     /// canvas follows the window; never sent at a fixed resolution.
     Resized { width: u32, height: u32 },
@@ -143,7 +122,8 @@ pub enum Event {
     Suspended,
     /// The surface is back and rendering continues.
     Resumed,
-    /// The player asked to close the game. The cart may cancel this.
+    /// The player asked to close the game. The cart may cancel this
+    /// (how is decided in milestone 7).
     CloseRequested,
     /// The game is closing and this can't be cancelled. A checkpoint has
     /// already been sent; use this only to shut things down.
@@ -172,18 +152,18 @@ pub enum ExitReason {
 ```
 
 - One `event` method with an enum keeps delegation simple (a wrapper cart forwards one method), and variants can be added without breaking carts.
-- All events are delivered before the next `frame`.
+- All events are delivered before the next `tick`.
 - `Checkpoint` is the single place to save. Carts that save there are correct everywhere without knowing each platform's lifecycle.
 - Event order:
-  - backgrounding: `Checkpoint(Suspending)`, then `Suspended` where the surface actually goes away
+  - backgrounding: `Checkpoint(Suspending)`, then `Suspended` where the surface actually goes away (on Android an earlier checkpoint can come first; see below)
   - window close: `CloseRequested`, then if not cancelled `Checkpoint(Exiting)`, `Exiting(WindowClosed)`
   - page unload (web): `Checkpoint(Exiting)`, `Exiting(Unloading)`
 
 **Where checkpoints come from:**
 
-- **Desktop:** only before an exit GEEB sees, such as a window close. Desktop doesn't suspend, and minimising isn't a suspend. winit 0.31's `exiting` callback is the hook for `Exiting`.
-- **Web:** `beforeunload` and `unload` are unreliable, especially on mobile, so `Checkpoint(Suspending)` fires when the page becomes hidden (`visibilitychange`), with `pagehide` as a backstop.
-- **Android (later):** the process can't be killed until `onStop` has returned, but winit doesn't expose `onStop`, so the checkpoint goes on winit's `suspended` (`onPause`), which always comes first. It fires more often (e.g. multi-window focus changes); carts can skip a save when nothing changed. Android has no real exit event. System Back (the button or gesture) produces `CloseRequested`: the cart can cancel it (to open a pause menu, say), and otherwise GEEB finishes the activity through the usual checkpoint and exit order.
+- **Desktop:** only before an exit GEEB sees, such as a window close. Desktop doesn't suspend, and minimising isn't a suspend. winit 0.31 has no exit callback, so after an uncancelled `CloseRequested` GEEB sends `Checkpoint(Exiting)` and `Exiting(WindowClosed)` itself, then calls `exit()`. The runtime's `Drop`, which runs when the loop ends, is the backstop.
+- **Web:** `beforeunload` and `unload` are unreliable, especially on mobile, so `Checkpoint(Suspending)` fires when the page becomes hidden, with `pagehide` as a backstop. GEEB reads `document.hidden` from its own `visibilitychange` listener: winit's `Occluded(true)` also fires when the canvas scrolls out of view, so it doesn't mean the page was hidden. A `pagehide` into the bfcache arrives as winit's `suspended()`; any other `pagehide` makes winit exit and drop the runtime, so `Checkpoint(Exiting)` and `Exiting(Unloading)` are sent from the runtime's `Drop`.
+- **Android (later):** the process can't be killed until `onStop` has returned. winit's `suspended` is `onStop`; `onPause` isn't exposed. android-activity most likely releases Java's `onStop` once the native side has picked the event up, not once it's handled, so a save started in `suspended` isn't guaranteed to finish before the process becomes killable. GEEB therefore checkpoints twice: early, on the first of focus loss (`Focused(false)`) or `destroy_surfaces`, and again on `suspended`. Focus loss also fires for multi-window changes and system dialogs, so it triggers a checkpoint but never `Suspended`. Carts skip a save when nothing changed, and saves stay small and fast. Milestone 6 measures when saves finish against `onStop`; until then the docs only promise that a save starts before `onStop` returns. Android has no real exit event, and winit drops `SaveState` and `Destroy`. System Back (the button or gesture) produces `CloseRequested` (see "Input" for how it arrives): the cart can cancel it (to open a pause menu, say), and otherwise GEEB finishes the activity through the usual checkpoint and exit order.
 
 **OS shutdown and signals** aren't handled. On desktop, the OS may end the game without a checkpoint on shutdown, logoff or a termination signal; carts that care should also save at natural points. If this is revisited: Windows terminates a process once it returns from `WM_ENDSESSION`, so a checkpoint would need a window subclass hook (a `platform/` crate) or winit support; Unix needs a handler crate such as `ctrlc` or `signal-hook`.
 
@@ -191,7 +171,9 @@ pub enum ExitReason {
 
 - **Utilities, not composition:** GEEB's 2D batcher, text renderer, pre-made shaders and pass helpers live in their own crate (`geeb_draw`) and record into passes the cart owns (e.g. taking `&mut wgpu::RenderPass<'_>` plus a target description). GEEB never merges its passes with the cart's.
 - **Minimal defaults:** a 2D sprite and shape batcher; for 3D, mesh buffer creation, an unlit textured or vertex-coloured shader, and a camera. Everything else goes through raw wgpu.
-- **Limits:** start from the WebGPU spec defaults, tuned for mobile Vulkan 1.1 later against vulkan.gpuinfo.org data. Carts can request more through config. *(proposed: if the adapter can't provide them, startup fails with a `StartError::Gpu` naming the limit.)*
+- **The native window** is borderless fullscreen by default, and 1280×720 logical when windowed.
+- **Built-in shaders** write `@interpolate(flat)` on integer varyings (naga stopped defaulting it in wgpu 30) and never pass textures as function parameters (a Mali driver crash). *(proposed: debug builds create the instance with `STRICT_WEBGPU_COMPLIANCE`, so native development can't rely on features the web lacks.)*
+- **Limits:** start from the WebGPU spec defaults, tuned for mobile Vulkan 1.1 later against vulkan.gpuinfo.org data. Carts can request more through config. *(proposed: if the adapter can't provide them, startup fails with a fatal error naming the limit.)*
 
 **The virtual framebuffer:**
 
@@ -200,7 +182,7 @@ pub enum ExitReason {
 - **Fractional scaling:** integer scaling is computed in physical pixels, so fractional desktop scaling (KWin at 125% or 150%) and browser zoom don't blur or shimmer pixel art. On web, the canvas's backing size has to match device pixels exactly.
 - **Width adaptation (opt-in):** the height stays 360, integer-scaled, and the width follows the window. Intended for games that can handle a variable width, such as most 3D games.
 - **Custom resolution:** any size, including one matching the window. Native resolution still renders to a GEEB-owned target (one full-screen copy), keeping a single path.
-- `Event::Resized` only fires when the canvas follows the window.
+- `CartEvent::Resized` only fires when the canvas follows the window.
 - **Format:** always `Rgba16Float`, in linear light, whatever the surface uses or whether output is HDR, so carts build pipelines once. It blends in linear space, as an sRGB-format target would, so SDR carts look the same. It costs 8 bytes per pixel instead of 4: under 2 MB at 640×360, about 66 MB at native 4K.
 - A unit test checks that all 256 8-bit sRGB values round-trip exactly through linear `f16`, which matters for pixel-art palettes.
 - **Encoding:** linear by default. Carts can opt into an sRGB-encoded framebuffer for gamma-space blending, the classic look a lot of retro and pixel art is made for (and Love2D's default). In that mode carts sample textures without sRGB decoding, and GEEB's present decodes before mapping to the surface. *(proposed: linear stays the default.)*
@@ -209,19 +191,40 @@ pub enum ExitReason {
 
 **GEEB draws last:**
 
-- After `frame` returns, GEEB scales the framebuffer onto the surface, then draws its overlay. Queue submissions execute in order, so carts can submit freely during `frame`.
-- For now the overlay only holds startup errors (on web) and debug text. Later it can hold an on-screen keyboard and the rebinding tool.
-- With no surface, the present and overlay are skipped.
+- After `draw` returns, GEEB scales the framebuffer onto the surface, then draws its overlay, in the same submit. Queue submissions execute in order, so carts can submit freely during `draw`.
+- **SDR output:** the surface is 8-bit (`Bgra8Unorm` or `Rgba8Unorm`) with `SurfaceColorSpace::Srgb`, and the present shader does the sRGB encoding, because canvases don't offer sRGB formats.
+- For now the overlay only holds debug text (startup errors on web go to the DOM; see "Fatal errors"). Later it can hold an on-screen keyboard and the rebinding tool.
+- With no surface, nothing is acquired, so `draw`, the present and the overlay are skipped.
+- **Surface results:** every `get_current_texture` result is handled. `Outdated` reconfigures and retries once; `Timeout` and `Occluded` skip the frame; `Lost` recreates the surface; `Suboptimal` renders, then reconfigures, except on Android, where landscape returns it every frame (wgpu doesn't pre-rotate), so there GEEB only reconfigures when the size changes. A real `Validation` result is fatal: wgpu 30 reports it through the uncaptured-error handler, and an error scope can't catch it on web, where `pop_error_scope` resolves asynchronously. Surface textures are dropped before the surface is reconfigured or dropped (wgpu #9277).
+- **Device loss is fatal.** `set_device_lost_callback` is registered, and a lost device produces one fatal report (milestone 5 tests this). `Destroyed` is swallowed: GEEB never calls `destroy()` on purpose, and dropping the device never fires the callback, so an exit can't produce a device-lost report.
+- Acquire and present can block for a long time (Wayland with the window hidden, on older stacks), so the loop should treat a long block as a stall rather than a frame interval (milestone 3 settles the policy).
 
 **HDR output:**
 
-- wgpu (since 30) lets a surface be configured with an explicit colour space (`SurfaceConfiguration::color_space`). The default, `SurfaceColorSpace::Auto`, never picks HDR; `is_hdr()` classifies a colour space, and `Surface::display_hdr_info` reports the display's peak and SDR-white brightness. wgpu doesn't tonemap or gamut-map: whatever is written to the surface must already be encoded for its colour space.
-- **GEEB's present does the mapping.** It picks the surface colour space (extended linear scRGB, PQ, or plain sRGB) and encodes the framebuffer for it. Carts never deal with surface colour spaces.
-- **Framebuffer convention:** display-referred linear light, where 1.0 is SDR reference white ("paper white") and values above 1.0 are HDR headroom. Anything that needs compressing into the display's range, such as a 3D scene's lighting, is tonemapped by the cart before it reaches the framebuffer (see below). The present only encodes, clipping what the display can't show (everything above 1.0 on SDR).
-- **Headroom:** GEEB exposes the output headroom (peak ÷ SDR white; 1.0 when output is SDR), so tonemap passes and carts can scale highlights and bloom to suit. It comes from `display_hdr_info` where the display reports it, and a player setting overrides it (for calibration) or stands in where it isn't reported.
-- GEEB's overlay renders at SDR white, not peak, so its UI isn't uncomfortably bright. Carts' own UI follows the same convention automatically.
+- wgpu (since 30) lets a surface be configured with an explicit colour space (`SurfaceConfiguration::color_space`). The default, `SurfaceColorSpace::Auto`, never picks HDR; `is_hdr()` classifies a colour space, and `format_capabilities` lists the colour spaces each format supports. `Surface::display_hdr_info` reports absolute luminances only on Windows (through DXGI); on Linux every field is `None`. wgpu doesn't tonemap, gamut-map or send HDR metadata: whatever is written to the surface must already be encoded for its colour space.
+- **GEEB's present does the mapping.** It picks the surface colour space from `format_capabilities`: `Rgba16Float` with extended linear scRGB first, then a 10-bit format with PQ, then plain sRGB. It never picks `PassThrough`, which Mesa offers for every format and which comes out unmanaged (grey on an HDR desktop). On NVIDIA, scRGB is strongly preferred, because PQ without metadata can get the client disconnected. Carts never deal with surface colour spaces.
+- **Framebuffer convention:** display-referred linear light, where 1.0 is paper white and values above 1.0 are HDR headroom. Anything that needs compressing into the display's range, such as a 3D scene's lighting, is tonemapped by the cart before it reaches the framebuffer (see below). The present only encodes, clipping what the display can't show (everything above 1.0 on SDR).
+
+**The luminance model (P, S, C):**
+
+- **P, paper white:** the luminance framebuffer 1.0 maps to, where SDR content and UI land. It's a value in nits: the desktop's SDR white by default, or the player's override, as HDR games expose it.
+- **S, SDR white:** the desktop's SDR white. In GEEB, SDR white and paper white are the same quantity; they only differ when the player overrides P.
+- **C, content reference:** the reference white the swapchain's encoding declares. The compositor shows content at C where the desktop shows S.
+- **The present** writes content nits = framebuffer × P × C ÷ S, then divides by 80 for scRGB or PQ-encodes (÷ 10000). With no override (P = S), framebuffer 1.0 lands at the desktop's white.
+- **Where S and C come from:**
+
+  | Platform | S | C |
+  |---|---|---|
+  | Wayland (KWin) | The compositor's preferred image description for the surface, through `geeb_wayland_color`; it follows the brightness slider and monitor changes | scRGB on Mesa: 80 (the protocol default, so scRGB 1.0 is desktop white). scRGB on NVIDIA: 203 (it declares Windows-style scRGB, 1.0 = 80 nits). PQ: 203 |
+  | Windows | `display_hdr_info`'s `sdr_white_nits` (DXGI), polled at a low rate rather than every frame, since it moves with the SDR brightness slider | Equal to S, because scRGB and PQ are absolute there |
+
+- **C can't be observed:** the Vulkan driver attaches its own image description, which GEEB's connection can't read back. It's looked up by driver and encoding, logged at startup with where the value comes from, and can be overridden for testing. Milestone 4's white-patch test confirms each value.
+- **Absolute authoring:** GEEB exposes `paper_white_nits` and `peak_nits`. Carts that think in nits write `nits / paper_white_nits`, so a 1000-nit highlight lands at 1000 nits on every HDR platform while UI stays at the player's paper white.
+- **Headroom:** GEEB exposes the output headroom, peak ÷ P (1.0 when output is SDR), so tonemap passes and carts can scale highlights and bloom to suit. Raising paper white leaves less headroom. The peak comes from the platform where it's reported (optimistic on Windows, where it's EDID-sourced), and a player setting overrides it or stands in where it isn't reported.
+- **HDR metadata:** GEEB sends HDR10 static metadata after every surface configure, through `geeb_vk_hdr`. Without it, NVIDIA on KWin clips everything above scRGB 1.0 and Mesa gives no headroom. On Wayland the values are in content units (display nits × C ÷ S); on Windows they're plain nits and matter less, since Microsoft advises against relying on them. Metadata is validated before sending: an invalid value (minimum not below maximum, say) gets the client disconnected on NVIDIA.
+- GEEB's overlay renders at paper white, not peak, so its UI isn't uncomfortably bright. Carts' own UI follows the same convention automatically.
 - **HDR is opt-in twice:** the cart enables it in config, and the player can turn it off (many prefer SDR, or have badly calibrated displays). GEEB reports whether HDR is available and whether it's active; the cart's settings decide.
-- **Platforms:** Windows (DX12 or Vulkan) through scRGB; Linux only on Wayland, with compositor and driver support; not on web for now (GEEB reports HDR as unavailable there; support is limited anyway, with Chrome's HDR canvas and nothing in Firefox, and it can be added later without affecting carts); Android later, device-dependent.
+- **Platforms:** Windows and Linux, through Vulkan. On Linux, only on Wayland with compositor colour management and driver support (Mesa 25.1+, NVIDIA 595.58.03+ with the open modules). Where S is unknown (X11, or a compositor without colour management), HDR is reported as unavailable rather than enabled blind. Not on web for now (GEEB reports HDR as unavailable there; support is limited anyway, with Chrome's HDR canvas and nothing in Firefox, and it can be added later without affecting carts). Android later, device-dependent, with its own source for S and C.
 
 **Tonemapping and exposure:**
 
@@ -239,8 +242,8 @@ pub enum ExitReason {
 - **A pad, not a keyboard:** GEEB's model assumes a pad, and carts prompt with pad button names or glyphs rather than key letters. The keyboard is second class: it maps onto the pad by physical key and covers only the part without sticks (see "Keyboard" below).
 - **Bindings:** a standard binding format, with hardcoded defaults at first. A rebinding tool comes later; it would store the logical key label at capture time, for display. Carts can also rebind internally. *(proposed: bindings persist under `/save/`.)*
 - **No mouse or virtual cursor for now.** A mouse option may come later, though it would take the right hand off the keyboard map. The cursor design for later: exactly one cursor, driven by the mouse or a stick (the mouse never maps onto a stick), owned by player 1 by default, and handed to another player or shared by the cart (`CursorOwner::Player(id)` or `CursorOwner::Shared`).
-- **No text input for now.** Games that need text entry implement it themselves. `Event::Text` and an on-screen keyboard can be added later without breaking carts.
-- **Android** *(later)* requires a gamepad, with no on-screen controls for now. With no pad connected, the player needs telling and a way out. System Back is the way out (see "Events"); who shows the message is part of open question 1.
+- **No text input for now.** Games that need text entry implement it themselves. `CartEvent::Text` and an on-screen keyboard can be added later without breaking carts.
+- **Android** *(later)* requires a gamepad, with no on-screen controls for now. With no pad connected, the player needs telling and a way out. System Back is the way out (see "Events"); who shows the message is part of open question 1. winit delivers Back as a `BrowserBack` key on older targets, and with targetSdk 36 (which Google Play requires) predictive back stops it being sent at all. GEEB ships the manifest opt-out (`android:enableOnBackInvokedCallback="false"`) at bring-up, then registers an `OnBackInvokedCallback` through JNI in a `platform/` crate before Google removes the opt-out. Either becomes `CloseRequested`.
 
 **Keyboard:**
 
@@ -261,22 +264,22 @@ pub enum ExitReason {
 
 **Edges and relative input:**
 
-- Button edges are counted since the last frame, so a tap that starts and ends within one frame still registers, and a double tap can be seen. Counts saturate rather than wrap.
+- Button edges are counted since the previous tick, so a tap that starts and ends between two ticks still registers, and a double tap can be seen. Counts saturate rather than wrap. "Pressed" means "since the previous tick" everywhere, including the docs.
 
   ```rust
   /// The state of one button, as seen by the runtime.
   struct ButtonState {
       /// Whether the button is currently held.
       down: bool,
-      /// The number of presses since the last frame, saturating.
+      /// The number of presses since the previous tick, saturating.
       pressed: u8,
-      /// The number of releases since the last frame, saturating.
+      /// The number of releases since the previous tick, saturating.
       released: u8,
   }
   ```
 
 - Where several keys or devices drive one button (every device on player 1, say), `down` is held while any source holds it, and the counts come from transitions of that combined state. Pressing a second source while the first is held isn't a second press.
-- When the mouse arrives, relative inputs (motion, scroll) will accumulate per frame the same way.
+- When the mouse arrives, relative inputs (motion, scroll) will accumulate per tick the same way.
 - Analog triggers produce edges through a hysteresis threshold at ingestion (e.g. down above 0.6, up below 0.4).
 - Sticks default to a 15% radial inner deadzone and a 5% outer deadzone (above 0.95 counts as full), with the output rescaled between them so it ramps from zero. Both are configurable per stick and can be zero. Whether gilrs applies its own deadzone is mine to check.
 
@@ -284,16 +287,18 @@ pub enum ExitReason {
 
 - `GamepadId(u32)`, a positional `Button` enum, and an `Axis` enum with triggers as `0..=1` axes.
 - The backend boundary is one `GamepadEvent` enum (`Connected`, `Disconnected`, `Button`, `Axis`); front-end state is derived only from those events.
-- gilrs on Windows, Linux and web; winit has no gamepad support.
-- Android later: gilrs doesn't support it and winit doesn't expose gamepad events there. Android reports buttons as key events (distinguished by input source) and sticks and triggers as motion events, and can re-emit unhandled gamepad events as keyboard events, so the backend must filter those out of keyboard input. Hotplug may need JNI, in a `platform/` crate. The backend must also mark every pad key event handled: unhandled ones fall through to the system's defaults, where B can act as Back and close the game.
+- gilrs on Windows, Linux and web; winit has no gamepad support. On the web, Firefox gives pads that miss its evdev heuristic `mapping = ""`, with indices that differ from Chrome's. *(proposed: if the gamepad tester shows gilrs's web backend handling this badly, replace it there with a small direct `web-sys` backend.)*
+- **Triggers:** pads without an SDL mapping row report triggers as axes (`LeftZ`/`RightZ`), others as analog buttons, so a trigger's value is the larger of the two sources, and GEEB's own threshold gives the digital state.
+- Android later: gilrs doesn't support it. winit delivers pad buttons as key events (the d-pad as arrow keys, face buttons as unidentified keys) and already marks every key event handled, so B can't fall through to the system's Back. But winit drains android-activity's input queue itself and turns motion events only into pointer events, so stick and trigger axes are lost. The backend therefore needs a `platform/` crate with a small Java or Kotlin shim that hooks `onGenericMotionEvent` and forwards the axes over JNI (GameActivity's Paddleboat is the alternative). Hotplug may need JNI too.
 
 ### Assets and I/O
 
-Loading runs as **load jobs**: async Rust, where the compiler turns each job into a state machine and GEEB's small executor drives it. Only jobs ever `.await`; the cart's `frame` and `event` stay synchronous, so the async surface is a handful of functions.
+Loading runs as **load jobs**: async Rust, where the compiler turns each job into a state machine and GEEB's small executor drives it. Only jobs ever `.await`; the cart's callbacks stay synchronous, so the async surface is a handful of functions.
 
 ```rust
-/// Starts a load job. `f` runs once, and its future runs on a worker thread (native) or between frames (web).
-fn load<T, F, Fut>(ctx: &mut FrameContext, f: F) -> Job<T>
+/// Starts a load job. `f` runs once, and its future runs on a worker thread
+/// (native) or between frames (web).
+fn load<T, F, Fut>(ctx: &mut CartCtx<'_>, f: F) -> Job<T>
 where
     T: Send + 'static,
     F: FnOnce(Loader) -> Fut,
@@ -314,7 +319,7 @@ pub struct Job<T> { /* ... */ }
 
 **Jobs:**
 
-- A job reads files through its `Loader`, decodes them with `geeb_assets`'s pure decoders, and returns whatever the cart wants: one image, a model with its textures, a whole level. The cart checks the `Job` in `frame` and takes the result once it's ready. A job that wants to deliver partial results sends them over its own channel.
+- A job reads files through its `Loader`, decodes them with `geeb_assets`'s pure decoders, and returns whatever the cart wants: one image, a model with its textures, a whole level. The cart checks the `Job` in `tick` and takes the result once it's ready. A job that wants to deliver partial results sends them over its own channel.
 - **Dependencies are ordinary code.** A glTF loader is an `async fn` that reads the `.gltf`, then the buffers and images it names; a level loader awaits several of those. *(proposed: a path-resolve helper on `Loader`, since glTF URIs are relative to the `.gltf` file. Embedded `data:` URIs and GLB files need no further reads.)*
 - **Errors:** `?` works throughout, and a failure lands on the `Job`.
 - **Cancellation:** dropping the `Job` drops the future wherever it's paused. Destructors run, and outstanding reads cancel their requests. Work already running between awaits finishes first.
@@ -323,7 +328,7 @@ pub struct Job<T> { /* ... */ }
 - **Never wait for a job inside a callback.** Carts check jobs and return control to GEEB; they never spin or block until a result appears. On native a busy-wait only stalls the frame, because the worker carries on; on web it hangs the page, because the job can't make progress while the frame runs. GEEB can't detect or prevent this, for the same side-channel reason, so its docs have to carry the guidance. (The `Send` bound does rule out one related deadlock: a `MutexGuard` isn't `Send`, so a job can't hold a lock across an `.await`.)
 - **No caching by path:** reading the same path twice reads it twice. Carts can cache if they want.
 - **The boot job:** `Config` can hold one job that runs before init, overlapping the GPU request; init receives its result directly. It's meant for a small boot set (loading-screen art, fonts, title music), not a whole game.
-- **GPU upload** happens in the cart's `frame`, from the job's CPU data, with GEEB utilities for the common cases (a texture from an image, a mesh buffer set from mesh data).
+- **GPU upload** happens in any of the cart's callbacks, from the job's CPU data, with GEEB utilities for the common cases (a texture from an image, a mesh buffer set from mesh data).
 - *(proposed: progress on `Job`, from the reads GEEB sees. Totals can grow as a job discovers dependencies, so loading bars shouldn't assume a fixed total.)*
 - *(proposed: a panic in a job aborts the game, matching web, where `panic = "abort"` already applies.)*
 
@@ -344,13 +349,16 @@ pub struct Job<T> { /* ... */ }
 
 - Web has no background threads, and code between awaits runs without a break, so every decode is a main-thread hitch of its full length. Each await gives the frame back, so a loading screen keeps animating, stuttering once per large decode.
 - **Carts planning a web release should load up front:** in the boot job, and at level transitions behind a loading screen, not during play. Structure loading code so the bulk of it happens at those boundaries.
-- Spike 6 and the load thrasher measure what a decode actually costs on web, so this guidance can give a concrete rule of thumb (for example, the cost of a 1024² PNG in Firefox).
+- Milestone 9 and the load thrasher measure what a decode actually costs on web, so this guidance can give a concrete rule of thumb (for example, the cost of a 1024² PNG in Firefox).
 - `yield_now` only helps loops the cart writes itself; GEEB's decoders are synchronous.
 - Escape hatches, only if a real cart proves them necessary: decoding in a web worker (a second wasm instance, passing buffers back), or letting the browser decode PNGs (`createImageBitmap`).
 
 **Saving and robustness:**
 
-- **Saving is synchronous** on every platform (`std::fs` on native, `localStorage` with base64 on web, OPFS only if needed), so a save made during a checkpoint completes before the process can be killed.
+- **Saving is synchronous** on every platform (`std::fs` on native, `localStorage` with base64 on web), so a save made during a checkpoint completes before the process can be killed. Android is the exception to the guarantee; see "Where checkpoints come from".
+- **Web saves:** `localStorage` has a small per-origin quota, base64 adds a third to every save, and hosts that serve every game from one origin share the quota. GEEB's per-cart cap is settled in milestone 7. A failed write (`QuotaExceededError`, or storage blocked in a sandboxed iframe) reaches the cart as a save error, never silently. Saves stay atomic there too: write a temporary key, then the real one, so a failed write can't destroy the last good save.
+- Private windows don't keep web saves, and an embedded build (in an itch.io iframe, say) doesn't share saves with a standalone one, because browsers partition storage by top-level site.
+- OPFS isn't used for checkpoints: its synchronous writes only exist in workers, and nothing guarantees an asynchronous write finishes during `pagehide`.
 - **Robustness:** truncated and corrupt files happen, and a panic, a hang, or an allocation sized from a garbage header ends the game, so loaders return clean errors instead. They aren't hardened against deliberately malicious files: GEEB doesn't download content.
 - **Rejected crates:** `wgame-fs`, `async_file`, `wasm_lite_std`, `tokio-fs-ext`, `vfs` and `opfs` (too young, pulling in tokio, or lacking APK support).
 
@@ -373,7 +381,10 @@ pub struct Job<T> { /* ... */ }
 - **Formats:** PNG first. KTX2 with Basis Universal follows when a cart needs larger textures: game assets are large, and compressed textures go a long way on every platform. The rest of this section is the KTX2 design. There are explicit decode functions per format; a generic one dispatches on the magic bytes.
 - **Dimensionality:** the cart states the kind it expects. 1D data requested as 2D is promoted; 2D data requested as 1D is an error. Classification uses the raw KTX2 header before any clamping: `pixelHeight == 0` means 1D and `pixelDepth == 0` means not 3D, so a one-pixel-tall 2D image stays 2D.
 - **KTX2 routing** is decided from the header: `VK_FORMAT_UNDEFINED` with a Basis colour model (ETC1S, UASTC) or BasisLZ supercompression goes to `basisu`; everything else goes through the `ktx2` crate. Basis errors are reported as Basis errors.
-- **Basis target formats** are chosen from the adapter's supported formats, captured at startup (the loader never needs the device): BC7, then ASTC, then ETC2, then RGBA8, with channel-aware choices (BC5 for two channels, BC4 for one). The uncompressed fallback means loading never fails for want of a compressed format.
+- **Basis target formats** (decided 2026-11-21) are chosen from the adapter's supported formats, captured at startup (the loader never needs the device). Device creation requests every compressed-texture feature the adapter offers. There's no fixed attempt order: the order below is only a preference among the families the adapter actually supports, and in practice it rarely decides anything. Desktop adapters, native and web, expose BC alone, so they get BC7. Android adapters, native and web, expose ASTC and ETC2 but rarely BC, so they get ASTC. Only adapters that expose both BC and ASTC (Adreno 7xx and later, some ChromeOS and Intel configurations) reach the tie-break.
+  - The default preference is BC7, then ASTC 4x4, then ETC2, then RGBA8, with channel-aware choices (BC5 for two channels, BC4 for one).
+  - *(proposed: a tie-break by source format. UASTC prefers ASTC 4x4, because it was designed to map almost directly onto it, which makes that transcode the cheapest and closest to lossless. ETC1S keeps the default preference. Whether ETC1S gains anything from BC7 over ETC2 is unchecked.)*
+  - The uncompressed fallback means loading never fails for want of a compressed format.
 - **Regular KTX2** supports Zstd supercompression through `ruzstd`, which `basisu` already brings in.
 - **Metadata** uses `wgpu-types` formats. When sRGB is requested, the default view uses the sRGB variant.
 - **Upload** uses mip-major data order (`TextureDataOrder::MipMajor`), matching KTX2's layout for arrays and cubes.
@@ -408,17 +419,18 @@ pub struct Job<T> { /* ... */ }
 ### Browsers
 
 - **Firefox is the development browser.** It's often neglected, so it's used day to day, even if that means enabling things in `about:config`. Most players will be on Chrome, so Chrome is checked regularly and before every web release.
-- **WebGPU in Firefox:** shipped on Windows (141) and Apple Silicon macOS, but not yet enabled by default on Linux in stable as of mid-2026; Nightly has it on. On stable Linux it may need `dom.webgpu.enabled` (and possibly `gfx.webgpu.ignore-blocklist`). Re-check the current state before relying on this. Firefox's WebGPU implementation is built on wgpu, so native and web share much of the same code.
-- **Timers:** Firefox clamps `performance.now()` to 1 ms by default (Chrome to 100 µs), much finer when cross-origin isolated. Players using fingerprinting resistance (`privacy.resistFingerprinting`, LibreWolf, Tor Browser) get coarser timers still. Firefox is therefore the worst case for frame timing, and the one to measure against in spike 2.
+- **WebGPU in Firefox:** shipped on Windows (141) and macOS (147), but still not on by default on Linux in stable or Beta as of 2026-11-21 (stable 160.0.1); Nightly has it on. Development uses Nightly, or `dom.webgpu.enabled` on stable or Beta, plus `gfx.webgpu.ignore-blocklist` if `requestAdapter()` returns null. Linux players on Firefox stable get GEEB's WebGPU-unavailable message, since there's no WebGL2 fallback. Re-check with each Firefox release. Chrome on Linux has WebGPU by default on Intel and NVIDIA, but AMD still needs flags. Firefox's WebGPU implementation is built on wgpu, so native and web share much of the same code.
+- **Timers:** Firefox clamps `performance.now()` to 1 ms by default (Chrome to 100 µs), much finer when cross-origin isolated. Players using fingerprinting resistance (`privacy.resistFingerprinting`, LibreWolf, Tor Browser) get coarser timers still. Firefox is therefore the worst case for frame timing, and the one to measure against in milestone 3.
 - **HDR:** not supported on web for now; GEEB reports it as unavailable in every browser.
-- **Audio:** Firefox blocks audible autoplay until a user gesture, the same constraint spike 7 already designs for.
-- **User activation:** browsers treat key presses, clicks and touches as gestures, but not gamepad presses. Firefox and WebKit both have open bugs for this. So a player with only a pad can't unlock audio or enter fullscreen, which clashes with GEEB assuming a pad. *(proposed: on web, GEEB's overlay shows a "click or press a key to start" gate before the cart's audio starts.)*
+- **Audio:** Firefox blocks audible autoplay until a user gesture, the same constraint milestone 10 already designs for.
+- **User activation:** browsers treat key presses, clicks and touches as gestures. Chrome also counts a gamepad button pressed past 75% (seen when the page polls the pad); Firefox doesn't (bugs 1679817 and 1740573). So in Firefox a player with only a pad can't unlock audio or enter fullscreen, which clashes with GEEB assuming a pad. *(proposed: on web, GEEB's overlay shows a "click or press a key to start" gate before the cart's audio starts; in Chrome a firm pad press also passes it.)*
 - **Panics:** with `panic = "abort"`, a panic after startup freezes the canvas, and the message only reaches the browser console; the overlay only covers startup errors. *(proposed: a panic hook that writes the message into the page over the canvas. The hook still runs before the abort.)*
 
 ### Entry points
 
-- `geeb` stays a library, and the game crate owns `fn main()`. wasm-bindgen runs a binary's `main` as the start function, so `main` is the same on native and web.
-- `geeb`'s run function uses `run_app` on native and `spawn_app` on web.
+- `geeb` stays a library, and the game crate owns `main`, written by `geeb_main!` (see "Main loop"). wasm-bindgen runs a binary's `main` as the start function, so `main` is the same on native and web.
+- winit 0.31 merged `spawn_app` into `run_app`, which returns immediately on web while the browser keeps running the loop.
+- GPU context creation errors arrive asynchronously on every platform. Event loop errors differ: on native, `EventLoop::new` and `run_app` can both fail synchronously (`run_app` returns `ExitFailure` when the display connection fails); on web, `run_app` always returns `Ok(())` and only `EventLoop::new` can fail. Every one of them goes to the same `CartReport` as the asynchronous ones, so cart authors write one report function, and `main` returns `()`.
 - Android will need a `cdylib` exporting `android_main`; see `CLAUDE.md`.
 - **Packaging:** a single executable, with assets in adjacent folders.
 
@@ -430,17 +442,17 @@ pub struct Job<T> { /* ... */ }
 
 ## Scope
 
-The first version stays small. Anything not needed by the spikes or the first carts waits.
+The first version stays small. Anything not needed by the milestones or the first carts waits.
 
 **Build now:**
 
-- The `Cart` trait, `CartState`, the startup sequence, and `StartError` with the default printer.
-- The `Event` enum, with the checkpoint, close and exit ordering implemented for window close on desktop.
-- The `dt` clamp, with time tracked in integer nanoseconds.
-- The virtual framebuffer (`Rgba16Float`, with the sRGB-encoding option), GEEB-last present (SDR), and the overlay for startup errors and debug text only.
-- The virtual pad, with per-frame edge counts, deadzones, and the default keyboard map.
+- The `Cart` trait (`prepare`, `tick`, `draw`, `event`), `CartCtx`, `CartState`, `geeb_main!`, the startup sequence, and `CartReport` with the default printer and the web DOM element.
+- The `CartEvent` variants, with the checkpoint, close and exit ordering implemented for window close on desktop.
+- The `dt` clamp and `min_dt` tick spacing, with time tracked as `Duration`.
+- The virtual framebuffer (`Rgba16Float`, with the sRGB-encoding option), GEEB-last present (SDR), and the overlay for debug text only.
+- The virtual pad, with per-tick edge counts, deadzones, and the default keyboard map.
 - The generational instance handles.
-- Load jobs (`Job<T>`, `Loader`, both executor drivers, the boot job) and PNG decoding, once spike 6 confirms the design.
+- Load jobs (`Job<T>`, `Loader`, both executor drivers, the boot job) and PNG decoding, once milestone 9 confirms the design.
 - The VFS roots (`/data/`, `/save/`) and synchronous, atomic saves.
 - GEEB's logger install.
 
@@ -448,221 +460,87 @@ The first version stays small. Anything not needed by the spikes or the first ca
 
 - Player slots and the binding table, with hardcoded default bindings.
 - Configurable GPU limits (only the default is used at first).
-- HDR output: the config option and available/active reporting exist from the start. The present starts SDR-only, and HDR encoding follows once spike 1 has confirmed it on the test machines.
+- HDR output: the config option and available/active reporting exist from the start. The present starts SDR-only, and HDR encoding follows in milestone 4.
 - Web saves, with the `visibilitychange` checkpoint and `Exiting(Unloading)`.
 - Android readiness: the surface lifecycle, the input backend boundary and the entry-point plan are designed in throughout.
 
 **Later:**
 
-- `dt` smoothing, designed from spike 2's measurements (high on the list, since `dt` drives motion directly).
+- `dt` smoothing, designed from milestone 3's measurements (high on the list, since `dt` drives motion directly).
 - A fixed-step accumulator utility, once a cart needs it.
-- Optional `first` and `last` cart hooks (after GEEB's between-frame work but before events, and after submit and present), if a cart's `frame` gets tangled. Default empty methods, so adding them doesn't break carts.
+- Optional `first` and `last` cart hooks (after GEEB's between-tick work but before events, and after submit and present), if a cart's `tick` gets tangled. Default empty methods, so adding them doesn't break carts.
 - Mouse input, the virtual cursor and cursor ownership.
 - The tonemap pass (Khronos PBR Neutral, then ACES) and the eye adaptation utility, when a cart lights a scene beyond SDR.
 - Text input and an on-screen keyboard.
 - The rebinding tool.
 - VFS mod overlays.
-- KTX2 and Basis Universal (spike 8), when a cart needs larger textures.
+- KTX2 and Basis Universal (milestone 11), when a cart needs larger textures.
 - MikkTSpace tangent generation.
 - Gizmos, debug overlays beyond text, and custom upscale filters such as a CRT shader.
 - HDR output on web.
-- Android beyond the bring-up spike (the gamepad backend and release packaging), Opus, TTF, and parry collision.
+- Android beyond the bring-up milestone (the gamepad backend and release packaging), Opus, TTF, and parry collision.
 - License notice generation, before the first public release.
+- Smaller items with no milestone yet (WebGPU error messages that name the fix, the release-build error policy, and others) are in `milestones/later-decisions.md`.
 
 **Not planned:**
 
 - OS shutdown and signal handling.
 - Hot reloading, of code or assets: it creates state that can't be reasoned about.
-- An editor or fantasy-console layer in the style of Picotron or PICO-8 (for example, for developing on a low-power handheld). That would be a separate future project built on GEEB.
+- An editor or fantasy-console layer in the style of Picotron or PICO-8. That would be a separate future project built on GEEB.
 
-## Spike plan
+## Milestone plan
 
-I write the spikes; you advise, review and write unit tests. Spikes are time-boxed, throwaway experiments: what we keep is the answer, not the code. After the spikes, small carts decide what gets built next (see "Carts after the spikes").
+I build the milestones; you advise, review and write unit tests. Each milestone answers its question by building that part of GEEB for real, and the code is kept. After the milestones, small carts decide what gets built next (`milestones/carts.md`).
 
-- One question per spike, done in order. Spikes 2 to 7 reuse spike 1's winit and wgpu shell; spike 3 runs it on Android.
-- Android comes before the lifecycle spike on purpose. Its lifecycle is the most hostile (the surface is destroyed on suspend, and the process can be killed once stopped), so the lifecycle design gets tested on a device while it's still soft.
-- They live in `spikes/*` as workspace members (add `"spikes/*"` to `members` when the first one starts), sharing the lockfile and deny config. Anything that goes through the GEEB API belongs in `crates/geeb/examples/` instead.
+- **Why milestones, not spikes** (changed 2026-11-20): spikes felt like drafting each part of GEEB as throwaway code. Milestones keep motivation higher, even though they're slower than writing code that's likely to be discarded.
+- **No API is fixed.** GEEB is in alpha, so a finished milestone doesn't preserve any API surface. Later milestones can rework what earlier ones built, the `Cart` trait included.
+- **One question per milestone,** done in order. An item stays in a milestone if it's foundation work and gets harder to fix once more code sits on top of it. Anything else moves, to the milestone whose question it answers or to "Later".
+- **The order is deliberate:**
+  - HDR comes before Android: it's the less risky of the two, so Android waits on HDR rather than HDR waiting on Android's packaging and lifecycle unknowns.
+  - Device loss comes after HDR, because milestone 4's hal path replaces device creation, and loss has to be tested on the final path.
+  - Android comes before the lifecycle milestone. Its lifecycle is the most hostile (the surface is destroyed on suspend, and the process can be killed once stopped), so the lifecycle design gets tested on a device while it's still soft.
+- Milestone code goes into GEEB's crates (see "Crate boundaries"), created when a milestone first needs them. Test programs that exercise a milestone through the GEEB API are carts, each its own crate under `carts/`. Fault injection (simulated acquire results, startup delays, surface loss on cue) lives behind `geeb`'s `diagnostics` feature, driven by the steps of a diagnostic cart written in Rust, rather than debug keys.
+- Pure measurements that don't belong in GEEB, such as milestone 8's settings comparison or milestone 9's `Rc`-across-await error, can be scratch code that isn't kept. What's kept from those is the result, recorded here.
 - Tools: `cargo-deny`, `wasm-bindgen-cli` (exactly matching the `wasm-bindgen` version), binaryen's `wasm-opt`, and `twiggy`.
 
-| # | Spike | Question | Builds on |
+| # | Milestone | Question | Builds on |
 |---|---|---|---|
-| 1 | Runtime and presentation | Does one code path survive surface loss and async GPU setup, on native and web? | Nothing |
-| 2 | Frame timing baseline | What do real frame intervals look like on native and web, and how much smoothing does `dt` need? | 1 |
-| 3 | Android bring-up | Does the runtime run on a device, and what does Android's lifecycle look like from inside it? | 1, 2 |
-| 4 | Lifecycle events | Can each platform, Android included, produce the checkpoint, close and exit semantics, in order? | 1, 3 |
-| 5 | WASM size baseline | What does a minimal web build cost, and which settings shrink it? | 1 |
-| 6 | Async loading | Does one executor drive load jobs on native threads and between frames on web, and what does a decode cost on web? | 1, with 5's baseline |
-| 7 | Audio on web | Does Kira work in the browser, and do gesture rules (autoplay, fullscreen) shape the API? | 1, with 5's baseline |
-| 8 (later) | Basis on WASM | Is `basisu` correct, small and robust in the browser? Run when KTX2 support comes back. | Nothing |
+| 1 | Runtime skeleton | Does one code path survive async GPU setup and surface loss, on native and web? | – |
+| 2 | Presentation | Does the virtual framebuffer look right on every platform and scale factor? | 1 |
+| 3 | Frame timing baseline | What do real frame intervals look like, how much smoothing does `dt` need, and how should the loop treat long blocks? | 1, 2 |
+| 4 | HDR output | Can GEEB present HDR correctly on each native platform, with the brightness and metadata each driver needs? | 1, 2 |
+| 5 | Device loss | Does a lost device produce exactly one fatal report on native and web, through the final device-creation path? | 1, 4 |
+| 6 | Android bring-up | Does the runtime run on a device, and what does Android's lifecycle look like from inside it? | 1, 3 |
+| 7 | Lifecycle events | Can each platform, Android included, produce the checkpoint, close and exit semantics, in order? | 1, 6 |
+| 8 | WASM size baseline | What does a minimal web build cost, and which settings shrink it? | 1 |
+| 9 | Async loading | Does one executor drive load jobs on native threads and between frames on web, and what does a decode cost on web? | 1, 8 |
+| 10 | Audio on web | Does Kira work in the browser, and do gesture rules (autoplay, fullscreen) shape the API? | 1, 8 |
+| 11 (later) | Basis on WASM | Is `basisu` correct, small and robust in the browser? | – |
 
-### Spike 1: runtime and presentation
+**Renumbering:** on 2026-11-21, the old milestone 1 split into 1, 2 and 4 (old 2 → 3, 3 → 5, 4 → 6, 5 → 7, 6 → 8, 7 → 9, 8 → 10). On 2026-11-25, device loss was inserted as 5 (old 5 → 6, 6 → 7, 7 → 8, 8 → 9, 9 → 10, 10 → 11). Notes dated before either use the older numbers.
 
-**Dependencies:** wgpu (no defaults; `std`, `wgsl`, `vulkan`, `dx12`, `webgpu`), winit (exact beta pin), `pollster` (native), and `wasm-bindgen`, `wasm-bindgen-futures` and `web-sys` (web). The `tracing` bridge goes in with winit.
+**Measured results:** as milestones finish, their answers go here, replacing speculation elsewhere in this brief.
 
-**Done when:**
-
-- It builds and runs on native and web (Firefox first, then Chrome), setting up the web pipeline later spikes reuse (`wasm-bindgen-cli`, a host page, a local server). Record which Firefox version and `about:config` settings WebGPU needed on Linux.
-- Startup follows the designed sequence: the GPU result arrives through the proxy on both platforms, and a stand-in for cart init runs only once the GPU is ready.
-- A debug key destroys and recreates the surface, both normally and while the device request is still pending (using an artificial delay).
-- A texture uploaded before the recreation is drawn again afterwards.
-- The virtual framebuffer works: fixed 640×360 with letterboxing, width adaptation, the bilinear fallback below 640×360, and the sRGB-encoding option. It survives surface recreation.
-- Output stays pixel-exact at fractional scale factors: KWin at 125% and 150%, and browser zoom on web, where the canvas's backing size matches device pixels exactly.
-- On web, a deliberate panic after startup is tried, to see whether a panic hook can show the message in the page rather than only in the console.
-- A lost or outdated surface is reconfigured, a timeout skips the frame, and a zero-size window is never configured.
-- It requests the WebGPU spec default limits and logs the adapter's real limits.
-- **HDR:** configure an HDR colour space and draw values above 1.0 on both Linux test machines (Arch with KWin on Wayland, one NVIDIA and one AMD), and on Windows if one is available. On web, check that HDR is reported as unavailable and the SDR path is used. Log `display_hdr_info`.
-
-This feeds the context design and confirms the `Rgba16Float` framebuffer, the optional depth target and the HDR path work in practice.
-
-### Spike 2: frame timing baseline
-
-**Dependencies:** none beyond spike 1.
-
-**Done when:**
-
-- GEEB's `Instant` works on both platforms.
-- Raw frame intervals under Fifo are logged on native and web (Firefox and Chrome), at 60 Hz and on a high-refresh display if available, including Firefox with `privacy.resistFingerprinting` enabled. These numbers are the input for the smoothing design.
-- Motion driven directly by `dt` is compared with and without a candidate smoothing (EWMA period estimate, snapping, residual), to choose the weight and tolerance, and to confirm game time tracks wall time over a long run.
-- After an artificial 200 ms stall, and after the tab has been hidden for a while, the clamp takes effect.
-- Something visibly moves (a scrolling square), so stutter can be judged by eye as well as in numbers.
-
-### Spike 3: Android bring-up
-
-How to build and package for Android (the tooling, and NativeActivity or GameActivity through `android-activity`) is decided when we get here. The activity choice also decides how the later gamepad backend receives events.
-
-**Dependencies:** decided along with the packaging approach.
-
-**Done when:**
-
-- A build deploys to a device and runs spike 1's shell. The surface is created on resume, destroyed on suspend and recreated afterwards, with GPU resources surviving, and the framebuffer is letterboxed at a phone aspect ratio.
-- Spike 2's timing cart runs on the device, and its frame intervals are recorded alongside desktop and web.
-- The order of winit's lifecycle callbacks on suspend, resume and Back is logged, as input to spike 4.
-- CI checks the Android target from here on, so it keeps building.
-
-Input and audio on the device aren't part of this spike. Audio gets checked during spike 7, and input arrives with the gamepad tester (see "Carts after the spikes").
-
-### Spike 4: lifecycle events
-
-**Dependencies:** none beyond spikes 1 and 3.
-
-**Done when:**
-
-- On desktop, closing the window produces `CloseRequested`, which can be cancelled; if it isn't, `Checkpoint(Exiting)` then `Exiting(WindowClosed)` follow, in logged order.
-- On web, hiding the page and `pagehide` produce checkpoints, in Firefox and Chrome. Test a tab switch, a tab close, and backgrounding a mobile browser if a phone is to hand. A `localStorage` write made in the checkpoint survives.
-- On Android, backgrounding produces `Checkpoint(Suspending)` then `Suspended`, and resuming produces `Resumed` with a new surface. A save made in the checkpoint survives the process being killed while backgrounded (`adb shell am kill`). System Back produces `CloseRequested`.
-- An atomic save is never left corrupted when the process is killed mid-write (`kill -9` in a loop).
-
-### Spike 5: WASM size baseline
-
-**Dependencies:** none beyond spike 1.
-
-**Done when:**
-
-- A size table compares `opt-level` `s` and `z`, fat and thin LTO, and `wasm-opt -Os` and `-Oz`, each raw, gzipped and brotli-compressed.
-- `twiggy top` shows where the space goes.
-- The effect of `log`'s `release_max_level_warn` and of nightly `panic_immediate_abort` is measured (measure only; don't adopt).
-- The chosen settings and baseline are recorded in this brief, so later work can report its size cost against it.
-
-### Spike 6: async loading
-
-**Dependencies:** `png` (no defaults), for real decodes. Everything else comes from spike 1.
-
-**Done when:**
-
-- One executor runs jobs on a native worker pool and between frames on web, behind one API, with wakers from `std::task::Wake` and no unsafe code.
-- A job reads with `read` and `read_many`, decodes PNGs, and returns its result through `Job<T>`. A nested `async fn` loader (standing in for glTF: one file naming others) works, and so does `join_all`.
-- On web, fetches run as local tasks and wake `Send` jobs; no JS object lives inside a job.
-- Dropping a `Job` mid-load cancels its outstanding reads, on both platforms.
-- A boot job finishes before a stand-in init runs, overlapping the GPU request.
-- Frame times on web are recorded while decoding PNGs of increasing size (256² up to 2048²) in Firefox and Chrome. These numbers give the web loading guidance its rule of thumb.
-- A job that holds an `Rc` across an await is tried, to see how bad the compiler error is and what the docs need to say about it.
-- If the Android build is still current, a job reads from APK assets (the `Apk` source).
-- The size increase over spike 5's baseline is recorded.
-
-### Spike 7: audio on web
-
-**Dependencies:** kira (no defaults; `cpal`, `ogg`, `vorbis`), which pulls in cpal, Symphonia, glam, mint and `pastey` (a proc macro). Linux needs the alsa-lib headers. It reuses spike 1's shell for the user gesture browsers require before audio.
-
-**Done when:**
-
-- Audio plays after the first click. Find out whether the manager can be created before the gesture and resumed, or must be deferred; if deferred, GEEB has to queue commands until audio is ready.
-- Whether a gamepad press unlocks audio is checked in Firefox and Chrome. If it doesn't, as the open browser bugs suggest, the design of the web start gate (see "Browsers") is settled here.
-- Fullscreen requested through a control action, in the frame after a key press, works in Firefox and Chrome. If the gesture has expired by the time GEEB applies the action, GEEB needs to request it inside the browser's input handler instead.
-- A bus with a low-pass filter, a tweened parameter, and a moving spatial emitter with a listener all work on web, in Firefox and Chrome.
-- Sounds load from in-memory bytes.
-- Sounds are decoded inside a load job.
-- A sound played late, with the time it should have started, begins at the right offset, or not at all if it would already have finished.
-- The frame-stall threshold for dropouts is measured (e.g. a 50 ms hitch every N frames).
-- The size increase over spike 5's baseline is recorded.
-- If the Android build is still current, Kira also plays on the device.
-
-**Decision point:** if cpal's main-thread web backend drops out badly, the alternative is an AudioWorklet backend. That needs WASM threads, meaning nightly `-Zbuild-std` plus COOP/COEP headers. That's my decision; don't adopt it silently.
-
-### Spike 8 (later): Basis on WASM
-
-Run when KTX2 support comes back, once a cart needs larger textures.
-
-**Dependencies:** `basisu` (exact pin; no defaults; `std`, `zstd`, pulling in `ruzstd`). Dev-only: `wasm-bindgen-test`.
-
-**Done when:**
-
-- WASM output is byte-for-byte identical to native golden files. The corpus is generated with the upstream basisu CLI or `toktx`, and covers ETC1S and UASTC, with and without Zstd, with mipmaps, and with sizes that aren't multiples of 4. Targets: RGBA32, BC7, ETC2, ASTC 4x4.
-- Size is measured for RGBA32 only against all formats, to see whether LTO strips unused transcoders.
-- The amount of `unsafe` in `basisu` is counted.
-- A `cargo-fuzz` target (bytes, then parse, then transcode the smallest mip to RGBA32) has run for some hours, looking for panics, huge allocations from declared dimensions, and hangs. It lives in `fuzz/`, excluded from the workspace, and runs with `cargo +nightly fuzz`. Run Miri on tiny images if unsafe code is found.
-
-### Carts after the spikes
-
-Small real programs, built on the GEEB API (in `crates/geeb/examples/`), that decide what GEEB needs next.
-
-**Diagnostic carts**, kept around as tools:
-
-- **Gamepad tester:** every virtual pad input live, with press counts, trigger hysteresis, deadzones before and after, and pads connecting and disconnecting. It exercises the whole input path, is where the keyboard map gets tried by feel, and is where open question 1 (device-to-player assignment) gets settled. It runs on native and on web, in Firefox and Chrome, which is where gilrs's web backend gets checked: Firefox only exposes a pad after a button press while the page is visible, and button mappings and triggers there are otherwise untested. It's also where I check whether gilrs applies its own deadzone. Porting it to Android is the Android input milestone. After spike 1.
-- **Pixel diorama:** a static pixel-art scene with overlapping semi-transparent sprites and a glowing sun. It checks integer scaling, width adaptation and the bilinear fallback while resizing, compares linear and sRGB-encoded blending side by side, and draws values above 1.0 for HDR. A candidate for golden-image tests later. After spike 6.
-- **Save toy:** an idle counter that saves on `Checkpoint`, used to try to break saving: closing the window, `kill -9`, closing the tab, backgrounding a phone browser. It tests lifecycle and atomic saves end to end. Alongside spike 4.
-- **Load thrasher:** loading is the expected design pain point, so this cart hammers load jobs: many jobs in flight at once, the same path read repeatedly (no caching), jobs dropped mid-load, nested loaders, missing, truncated and corrupt files, and very large images. It watches frame times for hitches (especially on web, where decoding happens on the main thread), error reporting, cancellation, and memory (process resident size is enough at first). Its web measurements feed the loading guidance, and it grows as loading does: KTX2 and Basis, then glTF with mesh normalisation. After spike 6.
-
-**Small test carts:**
-
-- **Breakout:** a fast ball against thin bricks tests the `dt` clamp directly (does the ball tunnel at the maximum `dt`?), swept collision, and particles for the sprite batcher, plus sound effects. After spikes 1, 2 and 4, with sound effects added after spike 7.
-- **Rhythm tapper:** hitting a button on the beat is the harshest test of audio-visual sync: Kira's clock against frame time, input latency, and whether web timing (Firefox's 1 ms timer) is good enough. After spike 7.
-- **PS1 corridor flythrough, with audio:** a camera moving down a textured corridor, with no gameplay. It covers the depth target, the unlit and vertex-coloured shaders, and custom WGSL for affine warping, vertex snapping and fog. Audio rides along: spatial emitters placed down the corridor (dripping, hum) for panning and distance falloff, a music bed, and a toggle that tweens a muffled low-pass bus. After Breakout and spike 7.
-
-Larger test games will be decided later.
+- **Milestone 1 (done 2026-11-26): yes.**
+  - **Where:** one code path ran on native Vulkan (NVIDIA 615.78.08, and RADV on Mesa 26.2.7, both on KWin under Wayland) and on web (Firefox Nightly and Chrome).
+  - **Surface and startup:** it survived the surface being destroyed and recreated, including while the GPU request was still pending, and every simulated acquire result.
+  - **Background ticks:** the fallback tick kept the cart running with no surface, in minimised windows, and in hidden tabs (about once a second there). Nothing blocked while a window was hidden, on Mesa included.
+  - **`dt`:** every checked run's `dt` matched the time since the last tick, clamped to `max_dt`.
+  - **Exceptions:** two steps failed on Chrome on the AMD machine, which had fallen back to a software adapter, and they show that fallback's slow frames, not a GEEB fault.
+  - **Detail:** `adapter-diagnostics-notes.md`.
 
 ## Still to evaluate
 
 Check the current state of each option before recommending it.
 
-- **Collision:** parry is the likely choice, for colliders and queries only (shape casts, including nonlinear time-of-impact). My background is 2D SAT and CCD, plus acceleration structures.
-  - My 2D CCD approach raycasts against the Minkowski sum implicitly: cast against each shape placed at the other's vertices and keep the minimum entry and maximum exit, which is exact in 2D. In 3D, edge-edge faces of the Minkowski sum aren't produced by vertex placement, which is what GJK/EPA handles through support functions. I'll be learning GJK, so explain it from the foundations when we get there.
-  - Parry uses glam through `glamx`. The last `glamx` checked (0.1.3) depended on glam 0.30, while Kira pins 0.34. Check `cargo tree -d` when parry goes in. If they differ: a conversion layer, two glam copies for a while, or an upstream bump in `glamx`.
+- **Collision:** parry is the likely choice, for colliders and queries only (shape casts, including nonlinear time-of-impact). The glam version conflict with Kira, and the options, are in `notes/collision.md`.
+  - My background is 2D SAT and CCD, plus acceleration structures. My 2D CCD approach raycasts against the Minkowski sum implicitly: cast against each shape placed at the other's vertices and keep the minimum entry and maximum exit, which is exact in 2D. In 3D, edge-edge faces of the Minkowski sum aren't produced by vertex placement, which is what GJK/EPA handles through support functions. I'll be learning GJK, so explain it from the foundations when we get there.
 
 ## Open design questions
 
 1. **Device-to-player assignment:** whether every connected device drives player 1 by default (so a single-player game works with whichever controller is picked up), with carts opting into one device per player for multiplayer. Related: on Android, where a gamepad is required, whether the "connect a controller" message comes from the cart (reading the connected-pad count) or from GEEB's overlay.
+2. **`CartCtx`'s encoder borrow:** whether holding the encoder mutably gets in the way of real cart code. Settle it once a second real cart exists.
 
 ## Dependency notes
 
-A snapshot from 2026-11-18 and 2026-11-19. Versions move, so re-verify before relying on any of this.
-
-**Pins:**
-
-- **winit `=0.31.0-beta.4`:** betas break their API from one to the next. Backends are split into `winit-*` crates, and `raw-window-handle` 0.6 is always on (no `rwh_06` feature).
-- **basisu `=0.1.0`:** one release (2026-07-18), one commit, a solo maintainer. No required dependencies; parses `.ktx2` itself; claims byte-exact conformance with the C++ reference; not fuzzed upstream.
-- **pollster `=1.0.1`:** 1.0.2 (2026-11-17) is too new to trust yet. Relax to `"1.0"` once it has aged.
-- **wasm-bindgen `=0.2.130`:** `wasm-bindgen-cli` must match exactly. The wasm-bindgen crates release together.
-
-**Feature gotchas:**
-
-- **gltf 1.4.1:** the default `import` feature pulls in `image`, which `deny.toml` bans. Use no defaults, plus `utils` and `names`. `gltf-json` brings in serde and serde_json derives.
-- **kira 0.12.6:** defaults include `cpal-realtime-dbus`. Hard-depends on glam 0.34 and mint. `cpal` is an implicit feature. Symphonia, its decoder, has no Opus support.
-- **gilrs 0.11.2:** with no defaults, it needs `wgi` or `xinput` on Windows. Linux probably needs the libudev headers.
-- **ktx2:** maintained; used for the regular (non-Basis) KTX2 path, since `basisu` only parses Basis files.
-- **wgpu 30.0.2:** defaults include `gles` and `metal`, neither wanted. wgpu logs through `log`. Surface colour space selection (HDR output) arrived in 30.0.0.
-- **winit:** logs through `tracing` with default features off, so there's no proc macro; hence the `log` bridge in `geeb`.
-- **bevy_mikktspace 1.0.0:** requires Rust 1.85.1. docs.rs failed to build 1.0.0, so read the source or the last successful build's docs.
-
-**Cargo 1.100 lints:** `[lints.cargo]` is stable (2026-11-12), with `unused_dependencies`, `unused_workspace_dependencies` (no per-dependency exemption), `missing_lints_inheritance` and `unused_workspace_package_fields` at `warn` by default. The `tracing` bridge needs `use tracing as _;` (not yet verified to satisfy the lint), and platform-only dependencies go in target-specific tables.
-
-**CI:** `actions/checkout` v7.0.1 is pinned by SHA `3d3c42e5aac5ba805825da76410c181273ba90b1`, which came via a summariser; verify it against the upstream tag.
+Pins, feature gotchas and dated dependency facts are in `docs/notes/` (see `index.md`), one note per library or platform. `Cargo.toml` and `deny.toml` are the source of truth for what's actually pinned.
