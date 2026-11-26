@@ -7,8 +7,27 @@ license.workspace = true
 publish = false
 
 [features]
+default = []
+diagnostics = ["geeb_wgpu/diagnostics"]
 
 [dependencies]
+geeb_wgpu = { workspace = true }
+
+wgpu = { workspace = true }
+winit   = { workspace = true }
+tracing = { workspace = true }
+log     = { workspace = true }
+thiserror = { workspace = true }
+
+[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies]
+pollster = { workspace = true }
+
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+js-sys = { workspace = true }
+web-sys = { workspace = true, features = ["console", "Window", "Navigator"] }
+web-time = { workspace = true }
 
 [lints]
 workspace = true

@@ -1,0 +1,119 @@
+//! How GEEB runs a cart: timing, presentation and window settings.
+
+use std::num::NonZeroU32;
+
+use winit::window::WindowAttributes;
+
+use crate::time::Duration;
+
+#[cfg(feature = "diagnostics")]
+use crate::runtime::diagnostics::StartupDiagnostics;
+
+pub use geeb_wgpu::PresentSettings as PresentSettings;
+
+/// How GEEB runs a cart, returned from [`Cart::prepare`](crate::Cart::prepare)
+/// as part of [`PreparedCart`](crate::PreparedCart).
+#[derive(Debug, Clone)]
+pub struct CartConfig {
+    /// The largest `dt` a tick sees, and the fallback tick's interval: when
+    /// no run has started for this long, GEEB ticks the cart anyway.
+    /// Defaults to 50 ms. A value below `min_dt` is raised to it.
+    ///
+    /// Below about `1 / max_dt` frames per second (20 fps by default), most
+    /// ticks are clamped fallback ticks and game time runs slow. Raising it
+    /// lowers that threshold, at the cost of larger `dt`s.
+    pub max_dt: Duration,
+
+    /// The shortest interval between ticks, so `dt` is never below it. A
+    /// redraw that starts sooner after the last tick only draws, and the
+    /// next tick's `dt` covers the skipped time. Defaults to 1 ms.
+    ///
+    /// Raising it above the display's refresh interval caps the tick rate,
+    /// so some frames repeat the previous state. Zero is allowed, but then
+    /// `dt` can be zero, so `tick` must not divide by it.
+    pub min_dt: Duration,
+
+    /// How GEEB presents to the window's surface.
+    pub presentation: PresentSettings,
+
+    /// The window GEEB creates.
+    pub window: WindowSettings,
+
+    /// Scenarios to run while the GPU request is pending.
+    #[cfg(feature = "diagnostics")]
+    pub diagnostics: StartupDiagnostics,
+}
+
+impl Default for CartConfig {
+    fn default() -> Self {
+        Self { 
+            max_dt: Duration::from_millis(50),
+            min_dt: Duration::from_millis( 1),
+            presentation: PresentSettings,
+            window:       WindowSettings::default(),
+
+            #[cfg(feature = "diagnostics")]
+            diagnostics: StartupDiagnostics::default(),
+        }
+    }
+}
+
+/// The window GEEB creates.
+///
+/// On web, the window is a canvas appended to the page, and its size comes
+/// from the page's CSS, so only `title` is used there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowSettings {
+    /// The window's title. Defaults to `"GEEB"`.
+    pub title: String,
+
+    /// Whether the window starts borderless fullscreen on the current
+    /// monitor. Defaults to `true`. Ignored on web.
+    pub fullscreen: bool,
+
+    /// The window's width in logical pixels, when it isn't fullscreen.
+    /// Defaults to 1280. Ignored on web.
+    pub width: NonZeroU32,
+
+    /// The window's height in logical pixels, when it isn't fullscreen.
+    /// Defaults to 720. Ignored on web.
+    pub height: NonZeroU32,
+}
+
+impl Default for WindowSettings {
+    fn default() -> Self {
+        Self { 
+            title:      "GEEB".to_owned(), 
+            fullscreen: true, 
+            width:      NonZeroU32::new(1280).unwrap(), 
+            height:     NonZeroU32::new( 720).unwrap() 
+        }
+    }
+}
+
+impl WindowSettings {
+
+    /// Converts the settings into winit's window attributes.
+    ///
+    /// On web, the size and fullscreen flag are skipped, because winit would
+    /// set the canvas size as inline styles that override the page's CSS, and
+    /// fullscreen needs a user gesture. The canvas is appended to the page's
+    /// body instead.
+    #[must_use]
+    pub(crate) fn as_window_attributes(&self) -> WindowAttributes {
+        let attributes = WindowAttributes::default().with_title(&self.title);
+
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+        let attributes = attributes
+            .with_surface_size(winit::dpi::LogicalSize::new(self.width.get(), self.height.get()))
+            .with_fullscreen(self.fullscreen.then_some(winit::monitor::Fullscreen::Borderless(None)));
+
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        let attributes = attributes.with_platform_attributes(Box::new(
+            winit::platform::web::WindowAttributesWeb::default().with_append(true),
+        ));
+
+        attributes
+    }
+
+}

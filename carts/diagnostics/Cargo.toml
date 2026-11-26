@@ -1,0 +1,14 @@
+[package]
+name = "diagnostics"
+description = "A diagnostic cart that drives GEEB's runtime through its surface failure and recovery paths."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+geeb = { workspace = true, features = ["diagnostics"] }
+log = { workspace = true }
+
+[lints]
+workspace = true

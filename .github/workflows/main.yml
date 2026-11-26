@@ -22,6 +22,9 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - run: cargo clippy --workspace --all-targets --all-features --locked
+      # The diagnostics cart turns on geeb's `diagnostics` feature in every
+      # workspace build, so geeb without it is only checked on its own.
+      - run: cargo clippy -p geeb --all-targets --locked
       - run: cargo test --workspace --all-features --locked
 
   wasm:
@@ -31,8 +34,9 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - run: cargo clippy --workspace --target wasm32-unknown-unknown --locked
-      - run: cargo build-web --workspace --locked
+      - run: cargo clippy --workspace --all-targets --all-features --target wasm32-unknown-unknown --locked
+      - run: cargo clippy -p geeb --all-targets --target wasm32-unknown-unknown --locked
+      - run: cargo build-web --workspace --all-targets --all-features --locked
 
   deny:
     runs-on: ubuntu-latest
@@ -52,6 +56,6 @@ jobs:
       - name: Warn about crate roots without forbid(unsafe_code)
         run: |
           shopt -s nullglob
-          for f in crates/*/src/lib.rs; do
+          for f in crates/*/src/lib.rs carts/*/src/main.rs; do
             grep -q 'forbid(unsafe_code)' "$f" || echo "::warning file=$f::missing #![forbid(unsafe_code)]"
           done
