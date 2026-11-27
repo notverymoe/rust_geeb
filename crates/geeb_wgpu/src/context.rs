@@ -174,11 +174,11 @@ impl WgpuCtx {
     ) -> Acquire<'a> {
         match result {
             wgpu::CurrentSurfaceTexture::Success(texture) => {
-                Acquire::Frame(Frame::new(texture, gpu))
+                Acquire::Frame(Frame::new(texture, gpu, presentation.target()))
             },
             wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
                 presentation.mark_suboptimal();
-                Acquire::Frame(Frame::new(texture, gpu))
+                Acquire::Frame(Frame::new(texture, gpu, presentation.target()))
             },
             // This may be device loss in disguise; see `Acquire::SurfaceLost`.
             wgpu::CurrentSurfaceTexture::Lost => {
@@ -218,8 +218,8 @@ impl WgpuCtx {
     ///
     /// # Panics
     ///
-    /// Panics if the GPU is ready and the surface supports neither `Bgra8Unorm`
-    /// nor `Rgba8Unorm`.
+    /// Panics if the GPU is ready and the surface offers no 8-bit RGBA or
+    /// BGRA format, sRGB or plain.
     pub fn surface_available(
         &mut self,
         target: wgpu::SurfaceTarget<'static>,
@@ -315,8 +315,8 @@ impl WgpuCtx {
     ///
     /// # Panics
     ///
-    /// Panics if a surface is waiting and supports neither `Bgra8Unorm` nor
-    /// `Rgba8Unorm`.
+    /// Panics if a surface is waiting and offers no 8-bit RGBA or BGRA
+    /// format, sRGB or plain.
     pub fn gpu_arrived(
         &mut self, 
         gpu: GpuState,
@@ -363,8 +363,8 @@ impl WgpuCtx {
     ///
     /// # Panics
     ///
-    /// Panics if this configures a waiting surface that supports neither
-    /// `Bgra8Unorm` nor `Rgba8Unorm`.
+    /// Panics if this configures a waiting surface that offers no 8-bit RGBA
+    /// or BGRA format, sRGB or plain.
     pub fn resized(&mut self, width: u32, height: u32) {
         self.size = NonZeroU32::new(width).zip(NonZeroU32::new(height));
         if let (
@@ -390,8 +390,8 @@ impl WgpuCtx {
     ///
     /// # Panics
     ///
-    /// Panics if the surface supports neither `Bgra8Unorm` nor `Rgba8Unorm`;
-    /// see [`UnconfiguredSurface::configure`].
+    /// Panics if the surface offers no 8-bit RGBA or BGRA format, sRGB or
+    /// plain; see [`UnconfiguredSurface::configure`].
     fn try_configure(&mut self) {
         let GpuSlot::Ready(gpu) = &self.gpu else { return };
         let Some((width, height)) = self.size else { return };

@@ -2,7 +2,7 @@
 
 use thiserror::Error;
 
-use crate::gpu::GpuState;
+use crate::{gpu::GpuState, present::PresentTarget};
 
 /// Why nothing can be presented this frame.
 ///
@@ -90,6 +90,10 @@ pub struct Frame<'a> {
 
     /// The GPU the surface is configured on.
     gpu: &'a GpuState,
+
+    /// How the present writes to this texture: the view format, and who
+    /// encodes. Its surface's configuration chose it.
+    present_target: PresentTarget,
 }
 
 impl Frame<'_> {
@@ -104,16 +108,8 @@ impl Frame<'_> {
     /// paced by the compositor's frame callbacks. This crate has no window, so
     /// it can't do that itself.
     pub fn present(self) {
-        let Frame{ texture, gpu } = self;
+        let Frame{ texture, gpu, present_target: _ } = self;
         gpu.queue().present(texture);
-    }
-
-    /// Returns the surface texture to render into.
-    ///
-    /// Its `texture` field is the [`wgpu::Texture`] to create views from.
-    #[must_use]
-    pub const fn texture(&self) -> &wgpu::SurfaceTexture {
-        &self.texture
     }
 
     /// Returns the GPU the surface is configured on.
@@ -144,7 +140,8 @@ impl Frame<'_> {
 
 impl<'a> Frame<'a> {
 
-    /// Wraps a texture acquired from the surface, with the GPU it was acquired on.
+    /// Wraps a texture acquired from the surface, with the GPU it was acquired
+    /// on and the surface's present target.
     ///
     /// Only the context creates frames, so every frame comes from the surface
     /// that's currently configured.
@@ -152,8 +149,25 @@ impl<'a> Frame<'a> {
     pub(crate) const fn new(
         texture: wgpu::SurfaceTexture,
         gpu: &'a GpuState,
+        present_target: PresentTarget,
     ) -> Self {
-        Self{ texture, gpu }
+        Self{ texture, gpu, present_target }
+    }
+
+    /// Creates a view of the frame's texture in the present target's format,
+    /// for the present pass to render into.
+    #[must_use]
+    pub(crate) fn create_view(&self) -> wgpu::TextureView{
+        self.texture.texture.create_view(&wgpu::TextureViewDescriptor{
+            format: Some(self.present_target.format),
+            ..wgpu::TextureViewDescriptor::default()
+        })
+    }
+
+    /// Returns how the present writes to this frame's texture.
+    #[must_use]
+    pub(crate) const fn present_target(&self) -> PresentTarget {
+        self.present_target
     }
 
 }

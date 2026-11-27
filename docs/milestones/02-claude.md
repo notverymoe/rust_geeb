@@ -1,46 +1,55 @@
 # Milestone 2: working notes
 
-Claude's to-do list and notes for milestone 2, started 2026-11-26. The code overrules these notes. Decisions go in `02-decisions.md` (next number D2) until the brief or the plan records them.
+Claude's to-do list for milestones 2a and 2b, started 2026-11-26. The code overrules these notes. Decisions go in `02-decisions.md` (next number D11). Items marked *(proposed)* are Claude's suggestions, and hers to decide.
 
-Everything marked *(proposed)* is Claude's suggestion, and hers to decide.
+**Scope (2026-11-27):** fixed 640×360 throughout. Framebuffer sizing modes are deferred (`later-decisions.md`, D14), as is the Firefox `viewFormats` check (D15).
 
-## Open questions
+## The code at milestone 1's end
 
-Settle these before the code they shape.
+Read 2026-11-27.
 
-- **Width adaptation's width.** With the height at 360 and the scale `s = floor(H / 360)` in physical pixels, the width is `floor(W / s)`, leaving under `s` pixels of letterbox. Does it need a minimum (640, so the fixed layout still fits) and a maximum (a cap for ultrawide windows)?
-- **Where the bilinear fallback starts.** In fixed mode, `s = min(floor(W / 640), floor(H / 360))`, and `s == 0` means the fallback: scale by `min(W / 640, H / 360)`, bilinear, letterboxed. In width-adaptive mode below 360 tall, does the width stay at 640, or keep following the window?
-- **Letterbox offsets in whole pixels.** *(proposed: `floor((W - w * s) / 2)`, so the image lands on the pixel grid and an odd remainder goes to the right or bottom bar. Black bars for now.)*
-- **One present shader or two.** The integer path can read the framebuffer with `textureLoad` at integer coordinates, with no sampler and nothing to filter. The bilinear fallback needs a sampler (`Rgba16Float` is filterable in core WebGPU). One shader with a branch keeps one pipeline; two pipelines keep each shader trivial. Either is cheap to change later.
-- **The depth format.** *(proposed: `Depth32Float` by default. It's core WebGPU everywhere and has no stencil. `Depth24Plus` lets the implementation pick the precision, and can't be a copy source. A stencil format only if a cart asks for one.)*
-- **Who sets the canvas's backing size.** `../notes/winit.md` says winit reports exact device pixels but doesn't set the backing size. wgpu's WebGPU backend may set it in `configure` *(unverified for wgpu 30)*. Whichever does decides where the `max_texture_dimension_2d` clamp goes, so check the source before writing it.
+- `WgpuCtx::acquire(&mut self) -> Result<Acquire<'_>, AcquireError>` returns a `Frame<'_>` that borrows the context mutably (wgpu #9277).
+- `UnconfiguredSurface::configure` picks `Bgra8Unorm` or `Rgba8Unorm` (no `view_formats`, `SurfaceColorSpace::Srgb`, Fifo, latency 2), and panics if neither is offered. `WgpuCtx::resized` reconfigures straight away; a suboptimal frame's reconfigure already waits for the next acquire.
+- `PresentState` holds the 640×360 `Rgba16Float` framebuffer, the layouts, the bind group and the pipeline. It rebuilds the pipeline on a format change but can't rebuild the bind group (its layout is a local). The shader encodes sRGB and stretches with `textureLoad`.
+- `CartCtx::framebuffer(&self) -> &'a wgpu::TextureView` lends the framebuffer's view.
 
-## Tier 1: unit tests
+## Milestone 2a: presentation paths
 
-Claude drafts these once the names exist.
+1. [ ] **Split `PresentState`:**
+   - `Framebuffer`: the texture, view and a generation counter. It lives as long as the GPU, with no depth target (D9).
+   - `Presenter`: layouts and shader created once; the bind group tagged with a generation, the pipelines with the `PresentTarget` (D7). `record` rebuilds whatever is stale.
+   - One bind group layout for every present pipeline: a filterable texture and a filtering sampler (2b's bilinear path uses the sampler).
+2. [ ] **Encoding by surface format** (D6): one shader, with an `override` constant for the shader encode.
+3. [x] **Unit tests for `select_format`** in `geeb_wgpu/src/surface/tests.rs` (drafted 2026-11-28): native, web in both preferred orders with a trailing `Rgba16Float`, Android, both channel orders within one level, a leading wide format, and no 8-bit format.
+   - [x] The diagnostic cart's test pattern (`carts/diagnostics/src/pattern.rs`, drafted 2026-11-28) copies into the framebuffer, which has `COPY_DST` from 2026-11-28.
+4. **Runs** (she runs them, Claude reads the logs):
+   - [x] a texture uploaded in `init` survives the `destroy` and `create` steps (2026-11-28: the test pattern, on native, Firefox and Chrome);
+   - [x] linear 0.2159 reads 128 in a screenshot (55: not encoded; 188: encoded twice), plus a grey ramp and a dark gradient, in Firefox, Chrome and native. 0.2159 is the exact decode of 128/255, so it sits mid-step; the earlier 0.2140 encodes to 127.50 and was a coin toss between 127 and 128 (corrected 2026-11-27).
+     - 2026-11-28, Spectacle on KWin, HDR off: native (hardware encode) and Firefox (shader encode) read 0, 128, 255, 255; Chrome reads 0, 127, 255, 255. The ramp and gradient look right on all three, and all nine script steps pass in both browsers, with no `dt` misses in the soak.
+     - Chrome's 127 comes from Chrome, not GEEB: a plain `#808080` page also reads 127 there (confirmed 2026-11-28; noted in `docs/notes/web.md`).
+     - The one unwatched `dt` miss in both web logs came from the cart reading its clock before building the pattern (fixed 2026-11-28).
+5. **Closing:**
+   - [x] 2a's answer goes into the brief's "Measured results", and D10 replaces the brief's round-trip test line (2026-11-28);
+   - [x] `index.md` names 2b (2026-11-28).
 
-- [ ] **The scale and letterbox computation,** if it's a pure function (physical size in; scale, image size, offsets and the fallback flag out). Cases:
-  - exact multiples: 1280×720, 1920×1080, 2560×1440, 3840×2160;
-  - KWin's fractional scales as physical sizes: 1920×1080 logical at 125% is 2400×1350 (scale 3, a 1920×1080 image at offset 240, 135), and at 150% is 2880×1620 (scale 4, a 2560×1440 image at offset 160, 90);
-  - remainders on one axis only, and odd remainders;
-  - just under 640×360 on each axis, which takes the fallback;
-  - a zero-size window, which is never configured but shouldn't divide by zero either;
-  - width adaptation, including the minimum and maximum once they're decided.
-- [ ] **The sRGB round-trip test** from the brief (all 256 8-bit values through linear `f16`), if it doesn't exist yet. Converting to `f16` on stable needs either the `half` crate (a new dev-dependency, small and widely used) or a hand-written conversion, since the `f16` type is still nightly-only *(check its status when writing the test)*.
-- [ ] **The canvas clamp,** if it's a function GEEB owns.
+## Milestone 2b: scaling and resizing
 
-## Tier 2: runs for the done-when
-
-She runs these; Claude reads the logs.
-
-- [ ] **A test pattern in the diagnostic cart:** a one-pixel checkerboard with a one-pixel border. Any non-integer scale or half-pixel offset turns it grey or moiré, and a missing border edge shows a clipped letterbox, so it can be judged by eye and in a screenshot.
-- [ ] **A texture uploaded in `init` and drawn every frame,** so the existing `destroy` and `create` steps show it survives surface recreation.
-- [ ] **Resizing across the boundaries:** through 640×360 into the fallback and back, and through each scale step, in fixed and width-adaptive modes.
-- [ ] **Fractional scale factors:** KWin at 125% and 150% on both machines, and browser zoom in Firefox and Chrome. Include 500% zoom on a 1920-CSS-pixel-wide window (9600 device pixels, against the 8192 default limit) for the canvas clamp.
-- [ ] **The sRGB-encoding option:** a blended gradient patch drawn in both modes, to see the gamma-space look. The side-by-side comparison is the pixel diorama's job later (`carts.md`).
-- [ ] **The depth target:** requested, then resized with the framebuffer, including a width change in width-adaptive mode.
-
-## Closing milestone 2
-
-- [ ] The brief's "Measured results" gets milestone 2's answer, and the decisions here go to the brief or the plan.
-- [ ] `index.md` names milestone 3 as current, and this file is deleted.
+1. [ ] **The test pattern first:** a one-pixel checkerboard with a one-pixel border in the diagnostic cart.
+2. [ ] **The layout as a pure function:** the physical size and the fixed size in; the scale or the fallback, the image size and the offsets out. `s = min(floor(W / 640), floor(H / 360))`, and `s == 0` takes the bilinear fallback at `min(W / 640, H / 360)`.
+3. [ ] **Layout unit tests** (Claude drafts them):
+   - exact multiples, 720p to 2160p;
+   - KWin at 125% (2400×1350: scale 3, offset 240, 135) and 150% (2880×1620: scale 4, offset 160, 90);
+   - remainders on one axis, and odd remainders;
+   - just under 640×360 on each axis;
+   - zero size.
+4. [ ] **Letterboxing through the viewport:** a whole-pixel rectangle, a black clear and the existing triangle, with no uniforms. The bilinear fallback pipeline uses the same viewport.
+5. [ ] **Deferred resize** (D3): `resized` stores the size, and `acquire` applies it before `handle_suboptimal` and the `Outdated` retry, through the same computation as the first configure.
+6. [ ] **The canvas clamp** in `geeb_wgpu`, plus a unit test if it's GEEB's own function. wgpu 30.0.2's WebGPU `configure` sets the canvas's backing size from the configuration (read 2026-11-27).
+7. **Runs:**
+   - [ ] resizing through each scale step, and into the fallback and back. Before letterboxing, with the stretched present (2026-11-28): nearest when larger than 640×360 and bilinear when smaller both confirmed, so the single sampler works and only the layout is left to check;
+   - [ ] KWin at 125% and 150% on the NVIDIA machine, plus one spot check on the AMD machine;
+   - [ ] browser zoom in Firefox and Chrome, including 500% on a 1920-CSS-pixel window.
+8. **Closing:**
+   - [ ] 2b's answer goes into "Measured results", and D3, D6, D7, D9 and D10 into the brief;
+   - [ ] the *(Milestone 2)* markers come out of the brief and `CLAUDE.md`;
+   - [ ] `index.md` names milestone 3, and this file is deleted.

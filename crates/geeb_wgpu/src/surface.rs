@@ -2,7 +2,12 @@
 
 use std::num::NonZeroU32;
 
-use crate::{PresentSettings, gpu::GpuState};
+use wgpu::TextureFormat;
+
+use crate::{PresentSettings, gpu::GpuState, present::{PresentEncoding, PresentTarget}};
+
+#[cfg(test)]
+mod tests;
 
 /// How the current surface configuration is responding to
 /// [`wgpu::CurrentSurfaceTexture::Suboptimal`].
@@ -39,6 +44,9 @@ pub(crate) struct Presentation {
     config:  wgpu::SurfaceConfiguration,
     /// How this configuration is responding to suboptimal frames.
     suboptimal: SuboptimalState,
+    /// How the present writes to this surface's textures, chosen along with
+    /// the configuration's format.
+    target: PresentTarget,
 }
 
 impl Presentation {
@@ -49,6 +57,12 @@ impl Presentation {
     /// reconfiguring and retrying, is up to the caller.
     pub(crate) fn get_current_texture(&self) -> wgpu::CurrentSurfaceTexture {
         self.surface.get_current_texture()
+    }
+
+    /// Returns how the present writes to this surface's textures. Each
+    /// [`Frame`](crate::Frame) acquired from it carries this.
+    pub(crate) const fn target(&self) -> PresentTarget {
+        self.target
     }
 
 }
@@ -123,21 +137,25 @@ impl UnconfiguredSurface {
 
     /// Configures the surface for presenting and returns it as a [`Presentation`].
     ///
-    /// The surface uses a plain 8-bit format, `Bgra8Unorm` or `Rgba8Unorm`,
-    /// whichever it supports, with the sRGB colour space. Encoding for the
-    /// display is the present shader's job, so the same format works on every
-    /// platform, including web, where canvases don't offer sRGB formats.
-    /// Presentation uses Fifo, the composite alpha mode is chosen automatically
-    /// (opaque where the surface supports it), and the maximum frame latency
-    /// is 2.
+    /// The surface uses an 8-bit RGBA or BGRA format with the sRGB colour
+    /// space, chosen by [`select_format`] (D6): an `*Srgb` format where the
+    /// surface offers one, so the hardware encodes, and otherwise a plain
+    /// unorm one, so the present shader encodes. Canvases offer no sRGB
+    /// formats, so web always takes the shader path. The choice is kept as
+    /// the presentation's [`PresentTarget`].
+    ///
+    /// Presentation uses Fifo, the composite alpha mode is chosen
+    /// automatically (opaque where the surface supports it), and the maximum
+    /// frame latency is 2.
     ///
     /// The presentation settings aren't used yet.
     ///
     /// # Panics
     ///
-    /// Panics if the surface supports neither `Bgra8Unorm` nor `Rgba8Unorm`.
-    /// WebGPU guarantees both, and practically every Vulkan surface supports at
-    /// least one.
+    /// Panics if the surface offers none of `Rgba8UnormSrgb`,
+    /// `Bgra8UnormSrgb`, `Rgba8Unorm` and `Bgra8Unorm`. WebGPU guarantees the
+    /// two plain ones, and practically every Vulkan surface offers at least
+    /// one of the four.
     #[must_use]
     pub(crate) fn configure(
         self,
@@ -148,12 +166,9 @@ impl UnconfiguredSurface {
     ) -> Presentation {
         let caps = self.0.get_capabilities(gpu.adapter());
 
-        let format = caps.formats.iter().copied()
-            .find(|format| matches!(
-                format, 
-                wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
-            ))
-            .expect("the surface does not support Bgra8Unorm nor Rgba8Unorm");
+        let (format, encoding) = select_format(&caps.formats).expect(
+            "the surface does not support Bgra8Unorm nor Rgba8Unorm"
+        );
 
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -168,7 +183,57 @@ impl UnconfiguredSurface {
         };
         
         self.0.configure(gpu.device(), &config);
-        Presentation { surface: self.0, config, suboptimal: SuboptimalState::Fine }
+        Presentation { 
+            surface: self.0, 
+            config, 
+            suboptimal: SuboptimalState::Fine,
+            target: PresentTarget{
+                format,
+                encoding,
+            }
+        }
     }
+
+}
+
+/// Chooses the SDR surface format from the formats the surface offers, and
+/// who encodes for it (D6).
+///
+/// An 8-bit `*Srgb` format beats every plain unorm one, wherever it sits in
+/// the list, because the hardware then encodes. Within each of those two
+/// levels, the surface's own order decides between RGBA and BGRA, so the
+/// platform's preferred format wins (on web, the browser's preferred canvas
+/// format is listed first). Wider formats, such as `Rgba16Float`, are never
+/// chosen here.
+///
+/// Returns `None` if the surface offers no 8-bit RGBA or BGRA format.
+fn select_format(formats: &[wgpu::TextureFormat]) -> Option<(TextureFormat, PresentEncoding)> {
+    const SDR_DESIRED: [(&[wgpu::TextureFormat], PresentEncoding); 2] = [
+        (&[wgpu::TextureFormat::Rgba8UnormSrgb, wgpu::TextureFormat::Bgra8UnormSrgb], PresentEncoding::HardwareSrgb),
+        (&[wgpu::TextureFormat::Rgba8Unorm,     wgpu::TextureFormat::Bgra8Unorm    ], PresentEncoding::SoftwareSrgb),
+    ];
+
+    for (level, encoding) in SDR_DESIRED {
+        let mut selected = None;
+        for t_format in level {
+            if let Some((m_idx, m_format)) = formats.iter()
+                .enumerate()
+                .find(|(_, m_format)| t_format == *m_format) 
+            {
+                if let Some((s_idx, _)) = selected {
+                    if m_idx < s_idx {
+                        selected = Some((m_idx, m_format));
+                    }
+                } else {
+                    selected = Some((m_idx, m_format));
+                }
+            }
+        }
+        if let Some((_, s_format)) = selected {
+            return Some((*s_format, encoding));
+        }
+    }
+
+    None
 
 }

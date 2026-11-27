@@ -1,6 +1,6 @@
 [package]
 name = "diagnostics"
-description = "A diagnostic cart that drives GEEB's runtime through its surface failure and recovery paths."
+description = "A diagnostic cart that drives GEEB's runtime through its surface failure and recovery paths, and checks the present's encoding."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

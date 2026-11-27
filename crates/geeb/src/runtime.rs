@@ -11,7 +11,6 @@ use winit::{application::ApplicationHandler, error::EventLoopError, event::Windo
 
 mod async_mailbox;
 mod wgpu_mailbox;
-mod present_pipeline;
 pub(crate) mod tick_clock;
 
 mod cart_engine;

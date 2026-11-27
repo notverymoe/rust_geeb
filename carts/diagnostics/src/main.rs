@@ -1,5 +1,6 @@
 //! A diagnostic cart that drives GEEB's runtime through its surface failure
-//! and recovery paths, and checks each one.
+//! and recovery paths, and checks each one, with a test pattern for checking
+//! the present's encoding by eye and in screenshots.
 //!
 //! > **AI disclosure:** most of this cart's code, and all of its
 //! > documentation, was drafted by an AI assistant.
@@ -24,7 +25,8 @@
 //!    recreates the surface itself after [`PendingSurface::Destroy`].
 //! 2. **The script.** [`STEPS`] runs in order. Each step performs an action,
 //!    checks the runs that follow it, and clears the framebuffer to its own
-//!    colour so the running step is visible.
+//!    colour so the running step is visible. The test pattern, uploaded once
+//!    in init, is copied over the clear; it should survive every step.
 //! 3. **The soak.** For [`SOAK`], by the wall clock, every run's `dt` is
 //!    checked, and only notable runs are logged. Minimise the window or hide
 //!    the tab during it.
@@ -49,9 +51,11 @@
 //!   gets.
 //! - [`script`]: the steps, their actions and what each one expects.
 //! - [`soak`]: the soak after the script.
+//! - [`pattern`]: the test pattern, and what each part should read.
 
 #![forbid(unsafe_code)]
 
+mod pattern;
 mod run;
 mod script;
 mod soak;
@@ -65,6 +69,7 @@ use geeb::{
     time::{Duration, Instant},
 };
 
+use pattern::Pattern;
 use run::{Run, RunKind};
 use script::{Action, Phase, STEPS, stall};
 use soak::SoakState;
@@ -173,6 +178,9 @@ struct DiagnosticCart {
 
     /// The kind of the last run, or `None` before the first.
     last_kind: Option<RunKind>,
+
+    /// The test pattern, copied into the framebuffer after each clear.
+    pattern: Pattern,
 }
 
 /// Where the cart is in its startup, before the script runs.
@@ -196,7 +204,7 @@ impl Cart for DiagnosticCart {
         PreparedCart {
             init: Box::new(|init| {
                 Self::log_settings(init);
-                Ok(Self::new())
+                Ok(Self::new(init))
             }),
             config: CartConfig {
                 min_dt: MIN_DT,
@@ -252,8 +260,9 @@ impl Cart for DiagnosticCart {
         });
         self.run(ctx, &run);
 
-        // Clears to the current step's colour. Once the script is done, the
-        // framebuffer keeps the last step's colour.
+        // Clears to the current step's colour, then copies the pattern over
+        // it. Once the script is done, the framebuffer keeps the last step's
+        // colour and the pattern.
         if self.step < STEPS.len() {
             let view = ctx.framebuffer();
             drop(ctx.encoder().begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -268,13 +277,19 @@ impl Cart for DiagnosticCart {
                 })],
                 ..Default::default()
             }));
+            self.pattern.copy_to(ctx);
         }
     }
 }
 
 impl DiagnosticCart {
-    /// Creates the cart, waiting at the startup gate.
-    fn new() -> Self {
+    /// Creates the cart, waiting at the startup gate, and uploads the test
+    /// pattern.
+    fn new(ctx: &CartCtx<'_>) -> Self {
+        // GEEB resets its timer once init returns, so the cart's clock starts
+        // after the pattern is built. Otherwise the first `since_tick`
+        // includes the build, which `dt` never sees.
+        let pattern = Pattern::new(ctx);
         let now = Instant::now();
         Self {
             startup: Startup::Waiting { runs: 0, created: false },
@@ -290,6 +305,7 @@ impl DiagnosticCart {
             last_tick: now,
             last_run: now,
             last_kind: None,
+            pattern,
         }
     }
 

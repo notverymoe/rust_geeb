@@ -38,24 +38,6 @@ pub(crate) struct Requests {
     pub(crate) diagnostics: Vec<Diagnostic>,
 }
 
-/// The virtual framebuffer the cart renders into.
-///
-/// It's an `Rgba16Float` texture in display-referred linear light, where 1.0
-/// is paper white, fixed at 640×360 for now. It's created alongside the cart
-/// and lives as long as the GPU, so it survives surface loss. GEEB never
-/// clears it: its contents carry over from one frame to the next.
-#[derive(Debug)]
-pub(crate) struct Framebuffer {
-    /// The framebuffer texture, usable as a render attachment and a sampled
-    /// texture.
-    #[expect(dead_code, reason = "nothing reads the texture yet: rendering and the present pass only need the view")]
-    pub(crate) texture: wgpu::Texture,
-
-    /// A view of the whole texture, which the cart renders into and the
-    /// present pass reads from.
-    pub(crate) view: wgpu::TextureView,
-}
-
 /// What a cart can reach during a callback: the GPU, the encoder GEEB
 /// submits, the virtual framebuffer, and requests to GEEB.
 ///
@@ -76,7 +58,7 @@ pub struct CartCtx<'a> {
     pub(crate) encoder: &'a mut wgpu::CommandEncoder,
 
     /// The virtual framebuffer the cart renders into.
-    pub(crate) framebuffer: &'a Framebuffer,
+    pub(crate) framebuffer: &'a wgpu::TextureView,
 
     /// Whether this run draws: a surface texture has been acquired, and
     /// `draw` is called.
@@ -94,7 +76,7 @@ impl<'a> CartCtx<'a> {
         requests: &'a mut Requests,
         gpu: &'a GpuState,
         encoder: &'a mut wgpu::CommandEncoder,
-        framebuffer: &'a Framebuffer,
+        framebuffer: &'a wgpu::TextureView,
         drawn_tick: bool
     ) -> Self {
 
@@ -142,12 +124,16 @@ impl<'a> CartCtx<'a> {
     /// light, where 1.0 is paper white, fixed at 640×360 for now. GEEB never
     /// clears it, so its contents carry over from the previous draw.
     ///
+    /// It can be rendered into, sampled, and copied into: for a copy, the
+    /// view's [`texture`](wgpu::TextureView::texture) is the destination. It
+    /// lives as long as the GPU, so it survives surface loss.
+    ///
     /// The returned view isn't tied to this borrow of the context, so it can
     /// be held while [`encoder`](Self::encoder) borrows the context mutably.
     /// Take the view first, then the encoder.
     #[must_use]
     pub const fn framebuffer(&self) -> &'a wgpu::TextureView {
-        &self.framebuffer.view
+        self.framebuffer
     }
 
     /// Returns the encoder to record this run's work into.

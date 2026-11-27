@@ -3,7 +3,10 @@
 //! This crate owns everything between a window handle and a presented frame:
 //! creating the wgpu instance, requesting the adapter and device, creating
 //! and configuring surfaces, and acquiring and presenting surface textures,
-//! including recovering from outdated, suboptimal and lost surfaces.
+//! including recovering from outdated, suboptimal and lost surfaces. It also
+//! owns the virtual framebuffer the cart renders into, and the present pass
+//! that draws it onto the surface, encoded for the surface's format
+//! ([`Presenter`] and [`FrameBuffer`]).
 //!
 //! It deliberately has no windowing dependency. The runtime (`geeb`) owns
 //! the window and the event loop, converts its window into a
@@ -24,11 +27,15 @@ mod frame;
 mod gpu;
 mod settings;
 mod surface;
+mod present;
+mod frame_buffer;
 
 pub use settings::PresentSettings;
 pub use context::{WgpuCtx, GpuMessages};
 pub use frame::{SkipReason, Acquire, AcquireError, Frame};
 pub use gpu::{GpuState, GpuError};
+pub use frame_buffer::FrameBuffer;
+pub use present::Presenter;
 
 #[cfg(feature = "diagnostics")]
 pub use context::diagnostics::SimulatedAcquire;
