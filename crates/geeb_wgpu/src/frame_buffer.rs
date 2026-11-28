@@ -89,7 +89,9 @@ impl FrameBuffer {
     /// No command encoder may hold unsubmitted work that uses the old
     /// texture: see [`Presenter::prepare`](crate::Presenter::prepare), the
     /// only caller.
-    pub(crate) fn apply(&mut self, device: &wgpu::Device) {
+    /// 
+    /// Returns if the framebuffer texture/view was actually reconfigured
+    pub(crate) fn apply(&mut self, device: &wgpu::Device) -> bool {
         if let Some(FrameBufferParams{width, height, format}) = std::mem::take(&mut self.pending) {
             let (texture, view) = create_framebuffer_resources(
                 device, 
@@ -98,8 +100,12 @@ impl FrameBuffer {
                 format,
             );  
             self.generation += 1;
+            log::trace!("framebuffer replaced: {width}x{height} {format:?}, generation {}", self.generation);
             self.view = view;
             std::mem::replace(&mut self.texture, texture).destroy();
+            true
+        } else{
+            false
         }
     }
 

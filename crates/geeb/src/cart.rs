@@ -126,7 +126,10 @@ impl<'a> CartCtx<'a> {
     ///
     /// It can be rendered into, sampled, and copied into: for a copy, the
     /// view's [`texture`](wgpu::TextureView::texture) is the destination. It
-    /// lives as long as the GPU, so it survives surface loss.
+    /// survives surface loss, and is only replaced when GEEB reconfigures
+    /// the framebuffer, which sends [`CartEvent::FrameBufferReconfigured`].
+    /// A clone of the view kept past that refers to a destroyed texture, so
+    /// take the view again each callback rather than keeping it.
     ///
     /// The returned view isn't tied to this borrow of the context, so it can
     /// be held while [`encoder`](Self::encoder) borrows the context mutably.
@@ -178,12 +181,24 @@ impl<'a> CartCtx<'a> {
 }
 
 /// An event sent to the cart through [`Cart::event`].
-///
-/// There are no events yet.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub enum CartEvent {
-
+    /// The virtual framebuffer was replaced, and the old one's texture has
+    /// been destroyed.
+    ///
+    /// Anything built from the old view, such as a bind group that samples
+    /// it, has to be rebuilt from [`CartCtx::framebuffer`] before it's used
+    /// again: work that uses the old texture fails validation, which is
+    /// fatal. The new size and format come from the view's
+    /// [`texture`](wgpu::TextureView::texture).
+    ///
+    /// This is delivered in the run that replaces the framebuffer, before
+    /// [`Cart::tick`] and [`Cart::draw`], so the cart can rebuild before it
+    /// next renders. It isn't sent for the first framebuffer, which init
+    /// already sees. Resizing the window doesn't send it either: the
+    /// surface is reconfigured, but the framebuffer stays as it is.
+    FrameBufferReconfigured,
 }
 
 /// What a cart's [`Cart::prepare`] returns: how to create the cart, and how
@@ -221,7 +236,8 @@ pub trait Cart: Sized {
 
     /// Handles one event.
     ///
-    /// There are no events yet. The default implementation does nothing.
+    /// See [`CartEvent`] for the events and when each is sent. The default
+    /// implementation does nothing.
     fn event(&mut self, _ctx: &mut CartCtx<'_>, _event: CartEvent) {}
 
     /// Advances the game by `dt`.

@@ -5,7 +5,7 @@ use std::error::Error;
 
 use geeb_wgpu::{Frame, GpuState, Presenter};
 
-use crate::{Cart, CartCtx, CartInit, cart::Requests, runtime::tick_clock::TickClock, time::{Duration, Instant}};
+use crate::{Cart, CartCtx, CartEvent, CartInit, cart::Requests, runtime::tick_clock::TickClock, time::{Duration, Instant}};
 
 /// Where the cart is in its lifecycle.
 #[derive(Debug)]
@@ -106,6 +106,7 @@ impl<T: Cart> CartEngine<T> {
 
         let mut presenter = Presenter::new(gpu.device(), 640, 360, wgpu::TextureFormat::Rgba16Float);
         presenter.prepare(gpu.device(), None);
+        // NOTE we elide the "reconfigure" here, since the cart has never seen it anyway
         
         let mut encoder = gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let mut requests = Requests::default();
@@ -157,7 +158,7 @@ impl<T: Cart> CartEngine<T> {
             return None;
         }
 
-        presenter.prepare(gpu.device(), frame);
+        let reconfigured = presenter.prepare(gpu.device(), frame);
 
         let mut requests = Requests::default();
         let mut encoder  = gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -170,6 +171,9 @@ impl<T: Cart> CartEngine<T> {
             frame.is_some()
         );
 
+        if reconfigured {
+            cart.event(&mut ctx, CartEvent::FrameBufferReconfigured);
+        }
         if let Some(dt) = dt {
             cart.tick(&mut ctx, dt);
         }

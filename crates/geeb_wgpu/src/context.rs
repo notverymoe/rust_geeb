@@ -2,7 +2,7 @@
 use std::collections::VecDeque;
 use std::{num::NonZeroU32, sync::Arc};
 
-use crate::{PresentSettings, frame::{Acquire, AcquireError, Frame, SkipReason}, gpu::{GpuError, GpuState, create_instance, request_gpu}, surface::{Presentation, UnconfiguredSurface}};
+use crate::{PresentSettings, frame::{Acquire, AcquireError, Frame, SkipReason}, gpu::{GpuError, GpuState, create_instance, request_gpu}, surface::{Presentation, SurfaceConfigurationError, UnconfiguredSurface}};
 
 #[cfg(feature = "diagnostics")]
 pub(crate) mod diagnostics;
@@ -39,6 +39,12 @@ pub struct WgpuCtx {
     /// the surface being recreated.
     was_lost: bool,
 
+    /// The pending surface resize
+    surface_needs_reconfigure: bool,
+
+    /// The window's surface, if one exists.
+    surface: SurfaceSlot,
+
     // !! Do not reorder the following fields !! //
 
     // Fields drop in declaration order, so these three must stay in this order.
@@ -46,9 +52,6 @@ pub struct WgpuCtx {
     // device loss can panic otherwise (wgpu #9277). Both go before the
     // instance, because Vulkan requires the instance to outlive its surfaces
     // and devices.
-
-    /// The window's surface, if one exists.
-    surface: SurfaceSlot,
 
     /// The GPU's lifecycle.
     gpu: GpuSlot,
@@ -77,6 +80,7 @@ impl WgpuCtx {
         Self {
             instance,
             gpu: GpuSlot::Unrequested,
+            surface_needs_reconfigure: false,
             surface: SurfaceSlot::None,
             size: None,
             settings,
@@ -115,6 +119,9 @@ impl WgpuCtx {
     /// device was lost.
     pub fn acquire(&mut self) -> Result<Acquire<'_>, AcquireError> {
 
+        // Reconfigure the surface for the pending resize
+        self.prepare_surface();
+
         // Get and check correct basic state, known size, received gpu,
         // and a configured surface.
         if self.size.is_none() { return Ok(Acquire::Skip(SkipReason::NotReady)); }
@@ -140,6 +147,7 @@ impl WgpuCtx {
         let mut result = simulated.unwrap_or_else(|| p.get_current_texture());
 
         if matches!(result, wgpu::CurrentSurfaceTexture::Outdated) {
+            log::trace!("surface outdated: reconfiguring and acquiring again");
             p.reconfigure(gpu.device());
             result = p.get_current_texture();
         }
@@ -182,14 +190,43 @@ impl WgpuCtx {
             },
             // This may be device loss in disguise; see `Acquire::SurfaceLost`.
             wgpu::CurrentSurfaceTexture::Lost => {
+                log::trace!("surface lost");
                 Acquire::SurfaceLost
             },
-            wgpu::CurrentSurfaceTexture::Validation => Acquire::Skip(SkipReason::Validation),
-            wgpu::CurrentSurfaceTexture::Timeout  => Acquire::Skip(SkipReason::Timeout ),
-            wgpu::CurrentSurfaceTexture::Occluded => Acquire::Skip(SkipReason::Occluded),
+            wgpu::CurrentSurfaceTexture::Validation => {
+                log::trace!("surface acquire failed validation: skipping the frame");
+                Acquire::Skip(SkipReason::Validation)
+            },
+            wgpu::CurrentSurfaceTexture::Timeout => {
+                log::trace!("surface acquire timed out: skipping the frame");
+                Acquire::Skip(SkipReason::Timeout)
+            },
+            wgpu::CurrentSurfaceTexture::Occluded => {
+                log::trace!("surface occluded: skipping the frame");
+                Acquire::Skip(SkipReason::Occluded)
+            },
             // Outdated will map to skip inside here, handle outdated
             // in caller to implement the initial retry.
-            wgpu::CurrentSurfaceTexture::Outdated => Acquire::Skip(SkipReason::Outdated),
+            wgpu::CurrentSurfaceTexture::Outdated => {
+                log::trace!("surface still outdated after reconfiguring: skipping the frame");
+                Acquire::Skip(SkipReason::Outdated)
+            },
+        }
+    }
+
+    fn prepare_surface(&mut self) {
+        if !self.surface_needs_reconfigure {
+            return;
+        }
+
+        self.surface_needs_reconfigure = false;
+
+        if let (
+            SurfaceSlot::Configured(presentation), 
+            GpuSlot::Ready(gpu), 
+            Some((width, height))
+        ) = (&mut self.surface, &self.gpu, self.size) {
+            presentation.resize(gpu, width.get(), height.get());
         }
     }
 
@@ -214,25 +251,27 @@ impl WgpuCtx {
     /// # Errors
     ///
     /// Returns [`GpuError::CreateSurfaceError`] if the surface can't be created,
-    /// and [`GpuError::DeviceLost`] if the device has been lost.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the GPU is ready and the surface offers no 8-bit RGBA or
-    /// BGRA format, sRGB or plain.
+    /// [`GpuError::DeviceLost`] if the device has been lost, and
+    /// [`GpuError::SurfaceConfigurationError`] if the GPU is ready and the
+    /// surface offers no 8-bit RGBA or BGRA format, sRGB or plain.
     pub fn surface_available(
         &mut self,
         target: wgpu::SurfaceTarget<'static>,
         width: u32,
         height: u32,
     ) -> Result<Option<impl Future<Output = Result<GpuState, GpuError>> + use<>>, GpuError> {
+        if !matches!(self.surface, SurfaceSlot::None) {
+            log::trace!("replacing the existing surface");
+        }
         self.surface = SurfaceSlot::None;
         self.size = NonZeroU32::new(width).zip(NonZeroU32::new(height));
 
         let surface = self.instance.create_surface(target)?;
-        
+        log::trace!("surface created at {width}x{height}");
+
         let request = match &self.gpu {
             GpuSlot::Unrequested => {
+                log::trace!("requesting the GPU");
                 self.gpu = GpuSlot::Pending;
                 Some(request_gpu(&self.instance, &surface))
             },
@@ -240,7 +279,7 @@ impl WgpuCtx {
             GpuSlot::Lost(message) => { return Err(GpuError::DeviceLost(message.clone())); }
         };
         self.surface = SurfaceSlot::Unconfigured(UnconfiguredSurface::new(surface));
-        self.try_configure();
+        self.try_configure()?;
         Ok(request)
     }
 
@@ -250,6 +289,7 @@ impl WgpuCtx {
     /// has to be called before the runtime's `destroy_surfaces` handler
     /// returns, because the native window is invalid after that.
     pub fn surface_destroyed(&mut self) {
+        log::trace!("surface destroyed");
         self.surface = SurfaceSlot::None;
     }
 
@@ -313,15 +353,18 @@ impl WgpuCtx {
     /// it only hears about unexpected losses. See [`GpuMessages`] for what the
     /// callbacks may do.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if a surface is waiting and offers no 8-bit RGBA or BGRA
-    /// format, sRGB or plain.
+    /// Returns [`SurfaceConfigurationError::NoValidConfig`] if a surface is
+    /// waiting and offers no 8-bit RGBA or BGRA format, sRGB or plain.
     pub fn gpu_arrived(
         &mut self, 
         gpu: GpuState,
         messages: GpuMessages,
-    ) {
+    ) -> Result<(), SurfaceConfigurationError> {
+        let info = gpu.adapter().get_info();
+        log::trace!("GPU ready: {} ({:?}, driver {})", info.name, info.backend, info.driver_info);
+
         let GpuMessages{on_error, on_lost} = messages;
         gpu.device().on_uncaptured_error(on_error);
         gpu.device().set_device_lost_callback(move |reason, message| {
@@ -333,7 +376,8 @@ impl WgpuCtx {
             }
         });
         self.gpu = GpuSlot::Ready(gpu);
-        self.try_configure();
+        self.try_configure()?;
+        Ok(())
     }
 
     /// Records that the device was lost, and drops the surface and the GPU.
@@ -354,28 +398,32 @@ impl WgpuCtx {
 
 impl WgpuCtx {
     
-    /// Updates the surface size, reconfiguring the surface if it can present.
+    /// Updates the surface size.
     ///
-    /// `width` and `height` are in physical pixels. A configured surface is
-    /// reconfigured in place at the new size. A zero size leaves the surface as
-    /// it is, and acquiring skips until a non-zero size arrives. If the surface
-    /// was waiting for a non-zero size and the GPU is ready, it's configured now.
+    /// `width` and `height` are in physical pixels. A configured surface
+    /// isn't reconfigured here: the new size is applied at the start of the
+    /// next [`acquire`](Self::acquire), so several resizes between two frames
+    /// cost one reconfigure. A zero size leaves the surface as it is, and
+    /// acquiring skips until a non-zero size arrives. If the surface was
+    /// waiting for a non-zero size and the GPU is ready, it's configured now,
+    /// so [`can_present`](Self::can_present) is accurate straight away.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if this configures a waiting surface that offers no 8-bit RGBA
-    /// or BGRA format, sRGB or plain.
-    pub fn resized(&mut self, width: u32, height: u32) {
+    /// Returns [`SurfaceConfigurationError::NoValidConfig`] if this
+    /// configures a waiting surface that offers no 8-bit RGBA or BGRA format,
+    /// sRGB or plain.
+    pub fn resized(&mut self, width: u32, height: u32) -> Result<(), SurfaceConfigurationError> {
+        log::trace!("window resized to {width}x{height}");
         self.size = NonZeroU32::new(width).zip(NonZeroU32::new(height));
-        if let (
-            SurfaceSlot::Configured(presentation), 
-            GpuSlot::Ready(gpu), 
-            Some((width, height))
-        ) = (&mut self.surface, &self.gpu, self.size) {
-            presentation.resize(gpu.device(), width, height);
-        } else {
-            self.try_configure();
+        match self.surface {
+            SurfaceSlot::None => {},
+            SurfaceSlot::Unconfigured(_) => self.try_configure()?,
+            SurfaceSlot::Configured(_) => {
+                self.surface_needs_reconfigure = true;
+            },
         }
+        Ok(())
     }
 
 }
@@ -385,22 +433,26 @@ impl WgpuCtx {
     /// Configures the waiting surface if the GPU is ready and the size is non-zero.
     ///
     /// Every state change that could make configuring possible calls this. If
-    /// any condition isn't met yet, nothing changes. A surface that's already
-    /// configured, or missing, is left alone.
+    /// any condition isn't met yet, nothing changes and this returns `Ok`:
+    /// waiting for the GPU or a size is normal, not an error. A surface
+    /// that's already configured, or missing, is left alone.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if the surface offers no 8-bit RGBA or BGRA format, sRGB or
-    /// plain; see [`UnconfiguredSurface::configure`].
-    fn try_configure(&mut self) {
-        let GpuSlot::Ready(gpu) = &self.gpu else { return };
-        let Some((width, height)) = self.size else { return };
+    /// Returns [`SurfaceConfigurationError::NoValidConfig`] if the surface
+    /// offers no 8-bit RGBA or BGRA format, sRGB or plain; see
+    /// [`UnconfiguredSurface::configure`].
+    fn try_configure(&mut self) -> Result<(), SurfaceConfigurationError> {
+        let GpuSlot::Ready(gpu) = &self.gpu else { return Ok(()) };
+        let Some((width, height)) = self.size else { return Ok(()) };
         self.surface = match std::mem::take(&mut self.surface) {
-            SurfaceSlot::Unconfigured(surface) => SurfaceSlot::Configured(
-                surface.configure(gpu, width, height, &self.settings)
-            ),
+            SurfaceSlot::Unconfigured(surface) => {
+                self.surface_needs_reconfigure = false;
+                SurfaceSlot::Configured(surface.configure(gpu, width, height, &self.settings)?)
+            },
             other => other,
         };
+        Ok(())
     }
 
 }

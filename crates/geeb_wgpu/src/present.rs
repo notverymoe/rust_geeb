@@ -3,6 +3,9 @@
 
 use crate::{Frame, frame_buffer::FrameBuffer};
 
+#[cfg(test)]
+mod tests;
+
 /// The present shader: a full-screen triangle that samples the framebuffer,
 /// clamps it and encodes it.
 const SHADER_SOURCE: wgpu::ShaderModuleDescriptor = wgpu::include_wgsl!("present.wgsl");
@@ -190,15 +193,18 @@ impl Presenter {
     /// work refers to the texture destroyed here, so its submit fails
     /// validation, which is fatal. Work that's already submitted is
     /// unaffected: wgpu frees the texture once the GPU is done with it.
+    /// 
+    /// Returns if the framebuffer texture/view was actually reconfigured
     pub fn prepare(
         &mut self, 
         device:  &wgpu::Device,
         frame:   Option<&Frame<'_>>,
-    ) {
-        self.frame_buffer.apply(device);
+    ) -> bool {
+        let result = self.frame_buffer.apply(device);
         if let Some(frame) = frame {
             self.initialize_for(device, frame.present_target());
         }
+        result
     }
 
     /// Records the present pass into `encoder`: it clears the frame's texture
@@ -220,10 +226,13 @@ impl Presenter {
     ) {
         let Some(pipeline) = &self.pipeline else { unreachable!("Self::prepare should be called to initialize the pipeline") };
         let Some(binding ) = &self.binding  else { unreachable!("Self::prepare should be called to initialize the bindings") };
+        
+        let view = &frame.create_view();
+        
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("GEEB present pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &frame.create_view(),
+                view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -233,6 +242,16 @@ impl Presenter {
             })],
             ..Default::default()
         });
+
+        let (vp_x, vp_y, vp_w, vp_h) = calculate_viewport(
+            view.texture().width()  as f32,
+            view.texture().height() as f32,
+            self.frame_buffer.texture.width()  as f32,
+            self.frame_buffer.texture.height() as f32,
+            true
+        );
+        pass.set_viewport(vp_x, vp_y, vp_w, vp_h, 0.0, 1.0);
+
         pass.set_pipeline(&pipeline.pipeline);
         pass.set_bind_group(0, &binding.bind_group, &[]);
         pass.draw(0..3, 0..1);
@@ -251,6 +270,7 @@ impl Presenter {
         present_target: PresentTarget
     ) {
         if self.binding.as_ref().map(|b| b.generation) != Some(self.frame_buffer.generation) {
+            log::trace!("present bind group rebuilt for framebuffer generation {}", self.frame_buffer.generation);
             self.binding = Some(PresentBinding::new(
                 device, 
                 &self.bind_group_layout,
@@ -260,6 +280,7 @@ impl Presenter {
         }
 
         if self.pipeline.as_ref().map(|p| p.present_target) != Some(present_target) {
+            log::trace!("present pipeline rebuilt for {present_target:?}");
             self.pipeline = Some(PresentPipeline::new(
                 device, 
                 &self.shader,
@@ -377,4 +398,25 @@ impl PresentBinding {
         Self { bind_group, generation: frame_buffer.generation }
     }
 
+}
+
+fn calculate_viewport(
+    dst_w: f32,
+    dst_h: f32,
+    src_w: f32,
+    src_h: f32,
+    integer_scale: bool,
+) -> (f32, f32, f32, f32) {
+    let mut scale = f32::min(dst_w/src_w, dst_h/src_h);
+    if integer_scale && scale > 1.0 {
+        scale = scale.floor();
+    }
+    let vp_w = (scale * src_w).round().max(1.0);
+    let vp_h = (scale * src_h).round().max(1.0);
+    (
+        ((dst_w - vp_w) / 2.0).floor(),
+        ((dst_h - vp_h) / 2.0).floor(),
+        vp_w,
+        vp_h,
+    )
 }

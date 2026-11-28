@@ -40,6 +40,12 @@
 //! on, and the runs while a step settles. Those runs only log a line when
 //! they miss.
 //!
+//! Leave the window alone until the script is done. Resizing, minimising or
+//! maximising it sends events that each request a redraw, so a step that
+//! expects the fallback tick after a skipped frame sees a Redraw first and
+//! fails. Those failures say nothing about GEEB. Resize during the soak
+//! instead, which only checks `dt`.
+//!
 //! # Reading the code
 //!
 //! Start with the settings below, then the [`Cart`] impl: `tick` and `draw`
@@ -314,6 +320,7 @@ impl DiagnosticCart {
     /// can be compared across machines and browsers.
     fn log_settings(ctx: &CartCtx<'_>) {
         log::info!("settings: min_dt {MIN_DT:?}, max_dt {MAX_DT:?}, startup {STARTUP:?}, soak {SOAK:?}, ending {ENDING:?}");
+        log::info!("leave the window alone until \"script done\": resizing, minimising or maximising it makes steps that expect a Tick fail");
 
         let info = ctx.adapter().get_info();
         log::info!(
@@ -474,6 +481,12 @@ impl DiagnosticCart {
                         "script done: {} passed, {} failed, {} dt misses in unwatched runs",
                         self.passed, self.failed, self.unwatched_misses,
                     );
+                    if self.failed > 0 {
+                        log::info!(
+                            "if the window was resized, minimised or maximised during the script, \
+                             ignore failures where a Redraw came instead of an expected Tick, and rerun without touching it",
+                        );
+                    }
                 }
                 Phase::Arm
             }

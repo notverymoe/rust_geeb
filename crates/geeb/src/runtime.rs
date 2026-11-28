@@ -193,7 +193,10 @@ impl<T: Cart + 'static> Runtime<T> {
         match event {
             WindowEvent::SurfaceResized(size) => {
                 let Some(window) = &self.window else { return };
-                self.wgpu.resized(size.width, size.height);
+                if let Err(e) = self.wgpu.resized(size.width, size.height) {
+                    self.report_fatal_err(&e);
+                    return;
+                }
                 window.request_redraw();
             },
             WindowEvent::CloseRequested => {
@@ -337,7 +340,9 @@ impl<T: Cart + 'static> Runtime<T> {
         match self.mailbox.try_recv_gpu() {
             Ok(None) => {},
             Ok(Some((Ok(gpu), messages))) => {
-                self.wgpu.gpu_arrived(gpu, messages);
+                if let Err(e) = self.wgpu.gpu_arrived(gpu, messages) {
+                    self.report_fatal_err(&e);
+                }
             }
             Ok(Some((Err(err), _))) => {
                 self.report_fatal_err(&err);

@@ -34,21 +34,25 @@ Read 2026-11-27.
 
 ## Milestone 2b: scaling and resizing
 
-1. [ ] **The test pattern first:** a one-pixel checkerboard with a one-pixel border in the diagnostic cart.
-2. [ ] **The layout as a pure function:** the physical size and the fixed size in; the scale or the fallback, the image size and the offsets out. `s = min(floor(W / 640), floor(H / 360))`, and `s == 0` takes the bilinear fallback at `min(W / 640, H / 360)`.
-3. [ ] **Layout unit tests** (Claude drafts them):
-   - exact multiples, 720p to 2160p;
-   - KWin at 125% (2400×1350: scale 3, offset 240, 135) and 150% (2880×1620: scale 4, offset 160, 90);
+1. [x] **The test pattern first:** a one-pixel checkerboard with a one-pixel border in the diagnostic cart (`pattern.rs`, drafted 2026-11-28).
+   - The border: white strips copied onto the framebuffer's edges.
+   - The checkerboard: 64×32 in a one-texel mid-grey frame, copied into the top-left and bottom-right corners, 4 pixels in. The frame was added after the first run (2026-11-28): against the dark step colour, the outer black squares merged into the background and the edge squares looked uneven, though counting showed they weren't. At exactly half size (320×180) every pixel should read 188, since the present filters in linear light.
+2. [x] **The layout as a pure function** (`calculate_viewport` in `present.rs`, 2026-11-28): the physical size and the fixed size in; the scale or the fallback, the image size and the offsets out. `s = min(floor(W / 640), floor(H / 360))`, and `s == 0` takes the bilinear fallback at `min(W / 640, H / 360)`.
+3. [x] **Layout unit tests** for `calculate_viewport`, in `geeb_wgpu/src/present/tests.rs` (drafted 2026-11-28; pass with the size rounded before centring, 2026-11-28):
+   - exact multiples, 640×360 to 2160p;
+   - fractional desktop scaling at 125% (2400×1350: scale 3, offset 240, 135) and 150% (2880×1620: scale 4, offset 160, 90);
    - remainders on one axis, and odd remainders;
-   - just under 640×360 on each axis;
-   - zero size.
-4. [ ] **Letterboxing through the viewport:** a whole-pixel rectangle, a black clear and the existing triangle, with no uniforms. The bilinear fallback pipeline uses the same viewport.
+   - just under 640×360 on each axis, and every fallback width and height filling its limiting axis;
+   - 1×1 instead of zero size, which never reaches the present;
+   - fractional upscale with `integer_scale` off.
+4. [x] **Letterboxing through the viewport** (2026-11-28): a whole-pixel rectangle, a black clear and the existing triangle, with no uniforms. The bilinear fallback pipeline uses the same viewport.
 5. [ ] **Deferred resize** (D3): `resized` stores the size, and `acquire` applies it before `handle_suboptimal` and the `Outdated` retry, through the same computation as the first configure.
 6. [ ] **The canvas clamp** in `geeb_wgpu`, plus a unit test if it's GEEB's own function. wgpu 30.0.2's WebGPU `configure` sets the canvas's backing size from the configuration (read 2026-11-27).
 7. **Runs:**
-   - [ ] resizing through each scale step, and into the fallback and back. Before letterboxing, with the stretched present (2026-11-28): nearest when larger than 640×360 and bilinear when smaller both confirmed, so the single sampler works and only the layout is left to check;
-   - [ ] KWin at 125% and 150% on the NVIDIA machine, plus one spot check on the AMD machine;
-   - [ ] browser zoom in Firefox and Chrome, including 500% on a 1920-CSS-pixel window.
+   - [x] resizing through each scale step, and into the fallback and back. Before letterboxing, with the stretched present (2026-11-28): nearest when larger than 640×360 and bilinear when smaller both confirmed, so the single sampler works and only the layout is left to check. With letterboxing (2026-11-28): border and checkerboards look right at a range of window sizes, at 100%, on NVIDIA native, Firefox and Chrome;
+   - [ ] KWin fractional scaling on the NVIDIA machine, plus one spot check on the AMD machine. 2026-11-28: the HDR monitor's 132.5% looks right on NVIDIA. 132.5% (159/120 in the fractional-scale protocol's steps) rarely gives round physical sizes, so it's a harder check than the 125% and 150% planned, which are optional now. The AMD spot check is still to do;
+   - [x] browser zoom in Firefox and Chrome, 110% to 500% (2026-11-29: sharp, with no change in size or position, as expected);
+   - [ ] the clamp check: browser zoom Correction (2026-11-28): GEEB's page sizes the canvas at 100%, and zoom shrinks the CSS viewport as it raises `devicePixelRatio`, so zoom alone never takes the backing past the window's physical size. The clamp needs a fixed CSS size (set in devtools) or a window over 8192 physical pixels to trigger; see `todo.md`, item 2.
 8. **Closing:**
    - [ ] 2b's answer goes into "Measured results", and D3, D6, D7, D9 and D10 into the brief;
    - [ ] the *(Milestone 2)* markers come out of the brief and `CLAUDE.md`;

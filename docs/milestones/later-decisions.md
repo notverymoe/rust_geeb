@@ -1,6 +1,6 @@
 # Later: decisions
 
-Work with no milestone yet. When it gets one, move the entry to that milestone's plan or decisions file. Numbers are never reused; D7 (the Basis format order) was resolved on 2026-11-21. Next number: D17.
+Work with no milestone yet. When it gets one, move the entry to that milestone's plan or decisions file. Numbers are never reused; D7 (the Basis format order) was resolved on 2026-11-21. Next number: D18.
 
 ## Added from milestone 1 (2026-11-25)
 
@@ -65,6 +65,8 @@ Work with no milestone yet. When it gets one, move the entry to that milestone's
     - To check: bright blues (Jzazbz shifts the blue primary's hue angle); the `whiten` strength, by eye; f32 precision at very low luminance. A Rust reference with unit tests can check the identity below the knee, hue preservation, monotonicity, continuity and the asymptote.
   - **Set aside:** Khronos PBR Neutral (its spec requires non-negative BT.709 input; SDR only, with no HDR use found); the ACES 1.x fits (hue skews; SDR curves); ACES 2.0 and OpenDRT (heavy to port; OpenDRT's licence unchecked); SomewhatBoringDisplayTransform (exponential blow-up on negative input; SDR only); Tony McMapface (a LUT, SDR only); Frostbite's display mapping (method published, no reference code).
   - **Decider:** the PS1 corridor cart (`carts.md`), the first with real lighting, tries the candidates on GEEB's content and HDR setup.
+
+- **D17. Sharp bilinear for fractional upscaling** (2026-11-28, from milestone 2b). The present's `integer_scale` flag becomes a player option, and with it off, nearest sampling draws texels of uneven widths (2 and 3 pixels alternating at 2.5×). Sharp bilinear keeps each texel's interior nearest and blends only a one-pixel band at its edges, so texels stay even with almost no blur. It's a small shader change, but needs its own pipeline or a second override, since the integer and fallback paths should keep the current sampling.
 
 ## Open suggestions, not yet decided
 

@@ -2,6 +2,8 @@
 
 use thiserror::Error;
 
+use crate::surface::SurfaceConfigurationError;
+
 /// An error from requesting the GPU, creating a surface, or using a lost device.
 #[derive(Debug, Error)]
 pub enum GpuError {
@@ -24,6 +26,11 @@ pub enum GpuError {
     /// Creating a surface from the window target failed.
     #[error("error creating surface")]
     CreateSurfaceError(#[from] wgpu::CreateSurfaceError),
+
+    /// GEEB couldn't build a configuration for a new surface, because it
+    /// offers no format GEEB can present to. The source says which.
+    #[error("error finding configuration for surface")]
+    SurfaceConfigurationError(#[from] SurfaceConfigurationError),
 }
 
 /// Creates the wgpu instance that every surface and GPU request is made from.

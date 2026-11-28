@@ -33,9 +33,9 @@ enum SuboptimalState {
 /// A configured surface that can acquire textures, together with its
 /// configuration.
 ///
-/// The configuration is kept so the surface can be reconfigured after a
-/// resize, an outdated swapchain or a suboptimal frame, without choosing the
-/// format and colour space again.
+/// The configuration is kept so the surface can be reapplied after an
+/// outdated swapchain or a suboptimal frame without choosing anything again,
+/// and so a resize can tell whether its rebuilt configuration differs.
 #[derive(Debug)]
 pub(crate) struct Presentation {
     /// The surface being presented to.
@@ -46,7 +46,7 @@ pub(crate) struct Presentation {
     suboptimal: SuboptimalState,
     /// How the present writes to this surface's textures, chosen along with
     /// the configuration's format.
-    target: PresentTarget,
+    present_target: PresentTarget,
 }
 
 impl Presentation {
@@ -62,7 +62,7 @@ impl Presentation {
     /// Returns how the present writes to this surface's textures. Each
     /// [`Frame`](crate::Frame) acquired from it carries this.
     pub(crate) const fn target(&self) -> PresentTarget {
-        self.target
+        self.present_target
     }
 
 }
@@ -71,12 +71,43 @@ impl Presentation {
 
     /// Changes the surface's size and reconfigures it.
     ///
-    /// This resets the suboptimal state, so a surface that was tolerating
-    /// suboptimal frames gets one more reconfigure attempt at the new size.
-    pub(crate) fn resize(&mut self, device: &wgpu::Device, width: NonZeroU32, height: NonZeroU32) {
-        self.config.width  = width.get();
-        self.config.height = height.get();
-        self.reconfigure(device);
+    /// The configuration is rebuilt from scratch: the surface's formats are
+    /// queried again, so the format and [`PresentTarget`] can change, and the
+    /// size is clamped as in [`UnconfiguredSurface::configure`].
+    ///
+    /// Does nothing if the rebuilt configuration matches the current one, so
+    /// repeated resize events, a size that changes and changes back before
+    /// the next acquire, and resizes past the clamp, cost no reconfigure.
+    /// Otherwise this resets the suboptimal state, so a surface that was
+    /// tolerating suboptimal frames gets one more reconfigure attempt at the
+    /// new size.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the surface no longer offers any 8-bit RGBA or BGRA format.
+    /// It offered one when it was first configured, so this means the
+    /// platform changed what the surface supports mid-session.
+    pub(crate) fn resize(&mut self, gpu: &GpuState, width: u32, height: u32) {
+        let (config_new, present_target) = create_surface_configuration(
+            &self.surface.get_capabilities(gpu.adapter()).formats,
+            gpu.device().limits().max_texture_dimension_2d,
+            width,
+            height
+        ).expect("previously found valid surface format, expected to continue to do so");
+        if self.config == config_new {
+            log::trace!("surface resize to {width}x{height} skipped: configuration unchanged");
+        } else {
+            log::trace!(
+                "surface reconfigured for resize: {}x{} to {}x{}, {present_target:?}",
+                self.config.width,
+                self.config.height,
+                config_new.width,
+                config_new.height,
+            );
+            self.config = config_new;
+            self.present_target = present_target;
+            self.reconfigure(gpu.device());
+        }
     }
 
     /// Reapplies the current configuration to the surface.
@@ -111,6 +142,7 @@ impl Presentation {
     /// frames are tolerated until the next resize or reconfigure.
     pub(crate) fn handle_suboptimal(&mut self, device: &wgpu::Device) {
         if matches!(self.suboptimal, SuboptimalState::Pending) {
+            log::trace!("surface reconfigured after a suboptimal frame; further suboptimal frames are tolerated");
             self.reconfigure(device);
             self.suboptimal = SuboptimalState::Tolerated;
         }
@@ -148,52 +180,111 @@ impl UnconfiguredSurface {
     /// automatically (opaque where the surface supports it), and the maximum
     /// frame latency is 2.
     ///
+    /// The size is clamped to the device's `max_texture_dimension_2d`; see
+    /// [`aspect_clamp_max_dim`].
+    ///
     /// The presentation settings aren't used yet.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if the surface offers none of `Rgba8UnormSrgb`,
-    /// `Bgra8UnormSrgb`, `Rgba8Unorm` and `Bgra8Unorm`. WebGPU guarantees the
-    /// two plain ones, and practically every Vulkan surface offers at least
-    /// one of the four.
-    #[must_use]
+    /// Returns [`SurfaceConfigurationError::NoValidConfig`] if the surface
+    /// offers no 8-bit RGBA or BGRA format, sRGB or plain. The surface is
+    /// dropped with it.
     pub(crate) fn configure(
         self,
         gpu: &GpuState,
         width: NonZeroU32,
         height: NonZeroU32,
         _settings: &PresentSettings,
-    ) -> Presentation {
+    ) -> Result<Presentation, SurfaceConfigurationError> {
+        let limits = gpu.device().limits();
         let caps = self.0.get_capabilities(gpu.adapter());
+        let (config, target) = create_surface_configuration(
+            &caps.formats, 
+            limits.max_texture_dimension_2d,
+            width.get(), 
+            height.get(), 
+        )?;
+        log::trace!("surface configured: {}x{}, {target:?}", config.width, config.height);
+        self.0.configure(gpu.device(), &config);
+        Ok(Presentation {
+            surface: self.0, 
+            config, 
+            suboptimal: SuboptimalState::Fine,
+            present_target: target,
+        })
+    }
 
-        let (format, encoding) = select_format(&caps.formats).expect(
-            "the surface does not support Bgra8Unorm nor Rgba8Unorm"
+}
+
+/// Why GEEB couldn't build a configuration for a surface.
+///
+/// This covers GEEB's own choices only. If wgpu rejects a configuration GEEB
+/// built, that goes to the device's uncaptured-error handler instead, which
+/// is fatal.
+#[derive(Debug, thiserror::Error)]
+pub enum SurfaceConfigurationError {
+    /// The surface offers none of `Rgba8UnormSrgb`, `Bgra8UnormSrgb`,
+    /// `Rgba8Unorm` and `Bgra8Unorm`. WebGPU guarantees the two plain ones,
+    /// and practically every Vulkan surface offers at least one of the four.
+    #[error("the surface offers no 8-bit RGBA or BGRA format")]
+    NoValidConfig,
+}
+
+fn create_surface_configuration(
+    formats: &[wgpu::TextureFormat],
+    dim_limit: u32,
+    width: u32,
+    height: u32,
+) -> Result<(wgpu::SurfaceConfiguration, PresentTarget), SurfaceConfigurationError> {
+
+    let Ok((format, encoding)) = select_format(formats) else { 
+        return Err(SurfaceConfigurationError::NoValidConfig); 
+    };
+
+    let requested = (width, height);
+    let (width, height) = aspect_clamp_max_dim(dim_limit as u64, width as u64, height as u64);
+    if (width, height) != requested {
+        log::debug!(
+            "surface size {}x{} clamped to {width}x{height} by max_texture_dimension_2d {dim_limit}",
+            requested.0,
+            requested.1,
         );
-
-        let config = wgpu::SurfaceConfiguration {
+    }
+    Ok((
+        wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
-            width: width.get(),
-            height: height.get(),
+            width,
+            height,
             present_mode: wgpu::PresentMode::Fifo,
             desired_maximum_frame_latency: 2,
             alpha_mode: wgpu::CompositeAlphaMode::Auto,
             view_formats: Vec::new(),
             color_space: wgpu::SurfaceColorSpace::Srgb,
-        };
-        
-        self.0.configure(gpu.device(), &config);
-        Presentation { 
-            surface: self.0, 
-            config, 
-            suboptimal: SuboptimalState::Fine,
-            target: PresentTarget{
-                format,
-                encoding,
-            }
-        }
-    }
+        },
+        PresentTarget{ format, encoding }
+    ))
 
+}
+
+fn aspect_clamp_max_dim(
+    dim_limit: u64,
+    width: u64,
+    height: u64,
+) -> (u32, u32) {
+    let longest = u64::max(width, height);
+    if longest <= dim_limit {
+        (
+            width.max(1) as u32,
+            height.max(1) as u32
+        )
+    } else {
+        (
+           ((width  * dim_limit)/longest.max(1)).max(1) as u32,
+           ((height * dim_limit)/longest.max(1)).max(1) as u32,
+        )
+    }
 }
 
 /// Chooses the SDR surface format from the formats the surface offers, and
@@ -206,8 +297,11 @@ impl UnconfiguredSurface {
 /// format is listed first). Wider formats, such as `Rgba16Float`, are never
 /// chosen here.
 ///
-/// Returns `None` if the surface offers no 8-bit RGBA or BGRA format.
-fn select_format(formats: &[wgpu::TextureFormat]) -> Option<(TextureFormat, PresentEncoding)> {
+/// # Errors
+///
+/// Returns [`SurfaceConfigurationError::NoValidConfig`] if the surface
+/// offers no 8-bit RGBA or BGRA format.
+fn select_format(formats: &[wgpu::TextureFormat]) -> Result<(TextureFormat, PresentEncoding), SurfaceConfigurationError> {
     const SDR_DESIRED: [(&[wgpu::TextureFormat], PresentEncoding); 2] = [
         (&[wgpu::TextureFormat::Rgba8UnormSrgb, wgpu::TextureFormat::Bgra8UnormSrgb], PresentEncoding::HardwareSrgb),
         (&[wgpu::TextureFormat::Rgba8Unorm,     wgpu::TextureFormat::Bgra8Unorm    ], PresentEncoding::SoftwareSrgb),
@@ -230,10 +324,10 @@ fn select_format(formats: &[wgpu::TextureFormat]) -> Option<(TextureFormat, Pres
             }
         }
         if let Some((_, s_format)) = selected {
-            return Some((*s_format, encoding));
+            return Ok((*s_format, encoding));
         }
     }
 
-    None
+    Err(SurfaceConfigurationError::NoValidConfig)
 
 }
