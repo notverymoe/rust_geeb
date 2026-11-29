@@ -1,13 +1,21 @@
 //! Creating, configuring and reconfiguring the window's surface.
+//!
+//! This module holds the surface objects, [`UnconfiguredSurface`] and
+//! [`Presentation`] for a configured one, and owns every transition of a
+//! configured surface: acquiring and classifying its results, the outdated
+//! retry, the suboptimal state and resizes. What they're configured with is
+//! decided in `config`, which is pure.
 
 use std::num::NonZeroU32;
 
-use wgpu::TextureFormat;
+use crate::{Acquire, Frame, PresentSettings, SkipReason, SurfaceConfigurationError, gpu::GpuState, present::PresentTarget};
 
-use crate::{PresentSettings, gpu::GpuState, present::{PresentEncoding, PresentTarget}};
+mod config;
 
 #[cfg(test)]
 mod tests;
+
+use config::create_surface_configuration;
 
 /// How the current surface configuration is responding to
 /// [`wgpu::CurrentSurfaceTexture::Suboptimal`].
@@ -37,7 +45,7 @@ enum SuboptimalState {
 /// outdated swapchain or a suboptimal frame without choosing anything again,
 /// and so a resize can tell whether its rebuilt configuration differs.
 #[derive(Debug)]
-pub(crate) struct Presentation {
+pub(super) struct Presentation {
     /// The surface being presented to.
     surface: wgpu::Surface<'static>,
     /// The configuration most recently applied to `surface`.
@@ -53,21 +61,98 @@ impl Presentation {
 
     /// Acquires the next texture from the surface.
     ///
-    /// This returns wgpu's result unchanged. Interpreting it, including
-    /// reconfiguring and retrying, is up to the caller.
-    pub(crate) fn get_current_texture(&self) -> wgpu::CurrentSurfaceTexture {
+    /// This returns wgpu's result unchanged. [`acquire`](Self::acquire)
+    /// interprets it, including the reconfigure and retry.
+    fn get_current_texture(&self) -> wgpu::CurrentSurfaceTexture {
         self.surface.get_current_texture()
     }
 
     /// Returns how the present writes to this surface's textures. Each
     /// [`Frame`](crate::Frame) acquired from it carries this.
-    pub(crate) const fn target(&self) -> PresentTarget {
+    const fn target(&self) -> PresentTarget {
         self.present_target
     }
 
 }
 
 impl Presentation {
+
+    /// Acquires a texture and turns the surface's result into an [`Acquire`].
+    ///
+    /// A reconfigure scheduled by a suboptimal frame runs first. `simulated`,
+    /// if given, replaces the surface's own result, and goes through the same
+    /// handling. An outdated surface is reconfigured and acquired again once;
+    /// the retry always asks the real surface.
+    ///
+    /// Losing the surface twice in a row is `WgpuCtx::acquire`'s to track,
+    /// because that has to survive the surface being recreated.
+    pub(super) fn acquire<'a>(
+        &mut self,
+        gpu: &'a GpuState,
+        simulated: Option<wgpu::CurrentSurfaceTexture>,
+    ) -> Acquire<'a> {
+        self.handle_suboptimal(gpu.device());
+
+        let mut result = simulated.unwrap_or_else(|| self.get_current_texture());
+
+        if matches!(result, wgpu::CurrentSurfaceTexture::Outdated) {
+            log::trace!("surface outdated: reconfiguring and acquiring again");
+            self.reconfigure(gpu.device());
+            result = self.get_current_texture();
+        }
+
+        self.acquire_classify(result, gpu)
+    }
+
+    /// Turns one surface acquire result into an [`Acquire`].
+    ///
+    /// A suboptimal texture is still returned as a frame, and the presentation
+    /// records it so it can be reconfigured before the next acquire. A
+    /// validation error is skipped here; a real one also reaches the
+    /// uncaptured-error handler, which reports it. Every result is matched by
+    /// name, so a new wgpu variant fails to compile here rather than being
+    /// skipped silently.
+    ///
+    /// `Outdated` maps to [`SkipReason::Outdated`]: [`acquire`](Self::acquire)
+    /// reconfigures and retries an outdated surface once before classifying,
+    /// so an `Outdated` reaching this function is the second one in a row.
+    fn acquire_classify<'a>(
+        &mut self,
+        result: wgpu::CurrentSurfaceTexture,
+        gpu: &'a GpuState
+    ) -> Acquire<'a> {
+        match result {
+            wgpu::CurrentSurfaceTexture::Success(texture) => {
+                Acquire::Frame(Frame::new(texture, gpu, self.target()))
+            },
+            wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
+                self.mark_suboptimal();
+                Acquire::Frame(Frame::new(texture, gpu, self.target()))
+            },
+            // This may be device loss in disguise; see `Acquire::SurfaceLost`.
+            wgpu::CurrentSurfaceTexture::Lost => {
+                log::trace!("surface lost");
+                Acquire::SurfaceLost
+            },
+            wgpu::CurrentSurfaceTexture::Validation => {
+                log::trace!("surface acquire failed validation: skipping the frame");
+                Acquire::Skip(SkipReason::Validation)
+            },
+            wgpu::CurrentSurfaceTexture::Timeout => {
+                log::trace!("surface acquire timed out: skipping the frame");
+                Acquire::Skip(SkipReason::Timeout)
+            },
+            wgpu::CurrentSurfaceTexture::Occluded => {
+                log::trace!("surface occluded: skipping the frame");
+                Acquire::Skip(SkipReason::Occluded)
+            },
+            // The first `Outdated` was already retried in `acquire`.
+            wgpu::CurrentSurfaceTexture::Outdated => {
+                log::trace!("surface still outdated after reconfiguring: skipping the frame");
+                Acquire::Skip(SkipReason::Outdated)
+            },
+        }
+    }
 
     /// Changes the surface's size and reconfigures it.
     ///
@@ -82,18 +167,27 @@ impl Presentation {
     /// tolerating suboptimal frames gets one more reconfigure attempt at the
     /// new size.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if the surface no longer offers any 8-bit RGBA or BGRA format.
-    /// It offered one when it was first configured, so this means the
-    /// platform changed what the surface supports mid-session.
-    pub(crate) fn resize(&mut self, gpu: &GpuState, width: u32, height: u32) {
+    /// Returns [`SurfaceConfigurationError::NoValidConfig`] if the surface
+    /// no longer offers any 8-bit RGBA or BGRA format. It offered one when it
+    /// was first configured, so this means the platform changed what the
+    /// surface supports mid-session. The error comes back before anything is
+    /// changed, so the presentation keeps its old configuration.
+    pub(super) fn resize(
+        &mut self,
+        gpu: &GpuState,
+        width: u32,
+        height: u32,
+        settings: &PresentSettings,
+    ) -> Result<(), SurfaceConfigurationError> {
         let (config_new, present_target) = create_surface_configuration(
             &self.surface.get_capabilities(gpu.adapter()).formats,
             gpu.device().limits().max_texture_dimension_2d,
             width,
-            height
-        ).expect("previously found valid surface format, expected to continue to do so");
+            height,
+            settings,
+        )?;
         if self.config == config_new {
             log::trace!("surface resize to {width}x{height} skipped: configuration unchanged");
         } else {
@@ -108,15 +202,18 @@ impl Presentation {
             self.present_target = present_target;
             self.reconfigure(gpu.device());
         }
+        Ok(())
     }
 
     /// Reapplies the current configuration to the surface.
     ///
-    /// Used after an outdated or suboptimal frame, when the size hasn't changed.
-    /// This resets the suboptimal state to [`SuboptimalState::Fine`].
+    /// Used after an outdated or suboptimal frame, when nothing has changed,
+    /// and by [`resize`](Self::resize) once it has stored the new
+    /// configuration. This resets the suboptimal state to
+    /// [`SuboptimalState::Fine`].
     ///
     /// No surface texture may be alive while this is called.
-    pub(crate) fn reconfigure(&mut self, device: &wgpu::Device) {
+    fn reconfigure(&mut self, device: &wgpu::Device) {
         self.suboptimal = SuboptimalState::Fine;
         self.surface.configure(device, &self.config);
     }
@@ -129,7 +226,7 @@ impl Presentation {
     ///
     /// If no suboptimal frame has been seen since the last configuration, a
     /// reconfigure is scheduled for the next acquire. Otherwise, nothing changes.
-    pub(crate) const fn mark_suboptimal(&mut self) {
+    const fn mark_suboptimal(&mut self) {
         if matches!(self.suboptimal, SuboptimalState::Fine) {
             self.suboptimal = SuboptimalState::Pending;
         }
@@ -140,7 +237,7 @@ impl Presentation {
     /// Call this before acquiring, so the suboptimal texture from the previous
     /// frame has been presented by then. After reconfiguring, further suboptimal
     /// frames are tolerated until the next resize or reconfigure.
-    pub(crate) fn handle_suboptimal(&mut self, device: &wgpu::Device) {
+    fn handle_suboptimal(&mut self, device: &wgpu::Device) {
         if matches!(self.suboptimal, SuboptimalState::Pending) {
             log::trace!("surface reconfigured after a suboptimal frame; further suboptimal frames are tolerated");
             self.reconfigure(device);
@@ -157,31 +254,31 @@ impl Presentation {
 /// [`configure`](Self::configure) consumes it to produce a [`Presentation`],
 /// so the same surface can't be used both ways.
 #[derive(Debug)]
-pub(crate) struct UnconfiguredSurface(wgpu::Surface<'static>);
+pub(super) struct UnconfiguredSurface(wgpu::Surface<'static>);
 
 impl UnconfiguredSurface {
 
     /// Wraps a newly created surface that hasn't been configured.
     #[must_use]
-    pub(crate) const fn new(surface: wgpu::Surface<'static>) -> Self {
+    pub(super) const fn new(surface: wgpu::Surface<'static>) -> Self {
         Self(surface)
     }
 
     /// Configures the surface for presenting and returns it as a [`Presentation`].
     ///
     /// The surface uses an 8-bit RGBA or BGRA format with the sRGB colour
-    /// space, chosen by [`select_format`] (D6): an `*Srgb` format where the
-    /// surface offers one, so the hardware encodes, and otherwise a plain
-    /// unorm one, so the present shader encodes. Canvases offer no sRGB
-    /// formats, so web always takes the shader path. The choice is kept as
-    /// the presentation's [`PresentTarget`].
+    /// space, chosen by [`select_format`](config::select_format) (D6): an
+    /// `*Srgb` format where the surface offers one, so the hardware encodes,
+    /// and otherwise a plain unorm one, so the present shader encodes.
+    /// Canvases offer no sRGB formats, so web always takes the shader path.
+    /// The choice is kept as the presentation's [`PresentTarget`].
     ///
     /// Presentation uses Fifo, the composite alpha mode is chosen
     /// automatically (opaque where the surface supports it), and the maximum
     /// frame latency is 2.
     ///
     /// The size is clamped to the device's `max_texture_dimension_2d`; see
-    /// [`aspect_clamp_max_dim`].
+    /// [`aspect_clamp_max_dim`](config::aspect_clamp_max_dim).
     ///
     /// The presentation settings aren't used yet.
     ///
@@ -190,144 +287,30 @@ impl UnconfiguredSurface {
     /// Returns [`SurfaceConfigurationError::NoValidConfig`] if the surface
     /// offers no 8-bit RGBA or BGRA format, sRGB or plain. The surface is
     /// dropped with it.
-    pub(crate) fn configure(
+    pub(super) fn configure(
         self,
         gpu: &GpuState,
         width: NonZeroU32,
         height: NonZeroU32,
-        _settings: &PresentSettings,
+        settings: &PresentSettings,
     ) -> Result<Presentation, SurfaceConfigurationError> {
         let limits = gpu.device().limits();
         let caps = self.0.get_capabilities(gpu.adapter());
         let (config, target) = create_surface_configuration(
-            &caps.formats, 
+            &caps.formats,
             limits.max_texture_dimension_2d,
-            width.get(), 
-            height.get(), 
+            width.get(),
+            height.get(),
+            settings
         )?;
         log::trace!("surface configured: {}x{}, {target:?}", config.width, config.height);
         self.0.configure(gpu.device(), &config);
         Ok(Presentation {
-            surface: self.0, 
-            config, 
+            surface: self.0,
+            config,
             suboptimal: SuboptimalState::Fine,
             present_target: target,
         })
     }
-
-}
-
-/// Why GEEB couldn't build a configuration for a surface.
-///
-/// This covers GEEB's own choices only. If wgpu rejects a configuration GEEB
-/// built, that goes to the device's uncaptured-error handler instead, which
-/// is fatal.
-#[derive(Debug, thiserror::Error)]
-pub enum SurfaceConfigurationError {
-    /// The surface offers none of `Rgba8UnormSrgb`, `Bgra8UnormSrgb`,
-    /// `Rgba8Unorm` and `Bgra8Unorm`. WebGPU guarantees the two plain ones,
-    /// and practically every Vulkan surface offers at least one of the four.
-    #[error("the surface offers no 8-bit RGBA or BGRA format")]
-    NoValidConfig,
-}
-
-fn create_surface_configuration(
-    formats: &[wgpu::TextureFormat],
-    dim_limit: u32,
-    width: u32,
-    height: u32,
-) -> Result<(wgpu::SurfaceConfiguration, PresentTarget), SurfaceConfigurationError> {
-
-    let Ok((format, encoding)) = select_format(formats) else { 
-        return Err(SurfaceConfigurationError::NoValidConfig); 
-    };
-
-    let requested = (width, height);
-    let (width, height) = aspect_clamp_max_dim(dim_limit as u64, width as u64, height as u64);
-    if (width, height) != requested {
-        log::debug!(
-            "surface size {}x{} clamped to {width}x{height} by max_texture_dimension_2d {dim_limit}",
-            requested.0,
-            requested.1,
-        );
-    }
-    Ok((
-        wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width,
-            height,
-            present_mode: wgpu::PresentMode::Fifo,
-            desired_maximum_frame_latency: 2,
-            alpha_mode: wgpu::CompositeAlphaMode::Auto,
-            view_formats: Vec::new(),
-            color_space: wgpu::SurfaceColorSpace::Srgb,
-        },
-        PresentTarget{ format, encoding }
-    ))
-
-}
-
-fn aspect_clamp_max_dim(
-    dim_limit: u64,
-    width: u64,
-    height: u64,
-) -> (u32, u32) {
-    let longest = u64::max(width, height);
-    if longest <= dim_limit {
-        (
-            width.max(1) as u32,
-            height.max(1) as u32
-        )
-    } else {
-        (
-           ((width  * dim_limit)/longest.max(1)).max(1) as u32,
-           ((height * dim_limit)/longest.max(1)).max(1) as u32,
-        )
-    }
-}
-
-/// Chooses the SDR surface format from the formats the surface offers, and
-/// who encodes for it (D6).
-///
-/// An 8-bit `*Srgb` format beats every plain unorm one, wherever it sits in
-/// the list, because the hardware then encodes. Within each of those two
-/// levels, the surface's own order decides between RGBA and BGRA, so the
-/// platform's preferred format wins (on web, the browser's preferred canvas
-/// format is listed first). Wider formats, such as `Rgba16Float`, are never
-/// chosen here.
-///
-/// # Errors
-///
-/// Returns [`SurfaceConfigurationError::NoValidConfig`] if the surface
-/// offers no 8-bit RGBA or BGRA format.
-fn select_format(formats: &[wgpu::TextureFormat]) -> Result<(TextureFormat, PresentEncoding), SurfaceConfigurationError> {
-    const SDR_DESIRED: [(&[wgpu::TextureFormat], PresentEncoding); 2] = [
-        (&[wgpu::TextureFormat::Rgba8UnormSrgb, wgpu::TextureFormat::Bgra8UnormSrgb], PresentEncoding::HardwareSrgb),
-        (&[wgpu::TextureFormat::Rgba8Unorm,     wgpu::TextureFormat::Bgra8Unorm    ], PresentEncoding::SoftwareSrgb),
-    ];
-
-    for (level, encoding) in SDR_DESIRED {
-        let mut selected = None;
-        for t_format in level {
-            if let Some((m_idx, m_format)) = formats.iter()
-                .enumerate()
-                .find(|(_, m_format)| t_format == *m_format) 
-            {
-                if let Some((s_idx, _)) = selected {
-                    if m_idx < s_idx {
-                        selected = Some((m_idx, m_format));
-                    }
-                } else {
-                    selected = Some((m_idx, m_format));
-                }
-            }
-        }
-        if let Some((_, s_format)) = selected {
-            return Ok((*s_format, encoding));
-        }
-    }
-
-    Err(SurfaceConfigurationError::NoValidConfig)
 
 }

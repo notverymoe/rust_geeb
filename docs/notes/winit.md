@@ -24,6 +24,11 @@
 - **Keys:** `keyboard-types` 0.8 `Code` gives physical keys. "Super" is now "Meta". There's no `NamedKey::Space`; match `Key::Character(" ")` instead.
 - **Redraw pacing:** on Wayland, `RedrawRequested` follows frame callbacks if `pre_present_notify` is called before presenting; on web it follows `requestAnimationFrame`; on Windows, `WM_PAINT`. Redraws stop in hidden tabs and for hidden or minimised Wayland windows. That's why the fallback tick exists. *(Measured 2026-11-25, KWin on NVIDIA: a minimised window stops getting frame callbacks, but a window covered by another one keeps getting them at the full refresh rate; see `../adapter-diagnostics-notes.md`.)*
 
+## X11 under XWayland
+
+- **Presents ran faster than vsync during resizes** (milestone 2b, 2026-11-29). While the window was being resized, present intervals dropped as short as 0.2 ms. Left alone, it presented at exactly 60 Hz. One theory is pacing to the 180 Hz monitor instead: the second run fits it, the first doesn't. Steady-state pacing is correct, so this is a note, not a bug.
+  - **To test:** turn on `SOAK_LOG_ALL` and look at how the intervals are spread, or set the 180 Hz monitor to 60 Hz and repeat.
+
 ## Web
 
 - **The canvas isn't in the page** unless `WindowAttributesWeb::with_append(true)` is used. A canvas outside the DOM reports 0×0.

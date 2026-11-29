@@ -1,4 +1,6 @@
-//! Tests for [`calculate_viewport`], against the fixed 640×360 framebuffer.
+//! Tests for [`calculate_viewport`], against the fixed 640×360 framebuffer,
+//! and a check that the present shader's encoding constants match the
+//! values the pipeline sets.
 //!
 //! The viewport is always on whole pixels and always inside the surface. With
 //! integer scaling, any surface at least 640×360 gets the largest whole scale
@@ -90,4 +92,73 @@ fn fallback_fills_the_limiting_axis() {
 fn fractional_upscale_when_integer_scaling_is_off() {
     assert_eq!(calculate_viewport(960.0, 540.0, 640.0, 360.0, false), (0.0, 0.0, 960.0, 540.0));
     assert_eq!(calculate_viewport(960.0, 540.0, 640.0, 360.0, true), (160.0, 90.0, 640.0, 360.0));
+}
+
+/// Fractional desktop scaling produces arbitrary physical sizes, so this
+/// checks a grid of them rather than chosen cases. At every size from
+/// 640×360 up to past 4K, the image is an exact whole multiple, the largest
+/// that fits, inside the surface, and centred to within the one pixel an odd
+/// remainder costs.
+#[test]
+fn integer_scale_holds_across_surface_sizes() {
+    for width in (640_u16..=4000).step_by(7) {
+        for height in (360_u16..=2300).step_by(5) {
+            let scale = (width / 640).min(height / 360);
+            let (x, y, w, h) = layout(f32::from(width), f32::from(height));
+            let (width, height) = (f32::from(width), f32::from(height));
+
+            assert_eq!((w, h), (640.0 * f32::from(scale), 360.0 * f32::from(scale)), "{width}×{height}");
+            assert!(x >= 0.0 && x + w <= width && y >= 0.0 && y + h <= height, "{width}×{height}");
+            assert!(matches!(width - w - 2.0 * x, 0.0 | 1.0), "{width}×{height}: x {x}");
+            assert!(matches!(height - h - 2.0 * y, 0.0 | 1.0), "{width}×{height}: y {y}");
+        }
+    }
+}
+
+/// Every size below 640×360 on at least one axis takes the fallback. Across
+/// a grid of them, the viewport stays inside the surface, fills its limiting
+/// axis, keeps 16:9 to within half a pixel on the other axis, and is centred
+/// to within one pixel.
+#[test]
+fn fallback_holds_across_surface_sizes() {
+    let narrow = (1_u16..640).flat_map(|width| (1_u16..=1200).step_by(3).map(move |height| (width, height)));
+    let short = (1_u16..=2000).step_by(3).flat_map(|width| (1_u16..360).map(move |height| (width, height)));
+
+    for (width, height) in narrow.chain(short) {
+        let (x, y, w, h) = layout(f32::from(width), f32::from(height));
+        let (width, height) = (f32::from(width), f32::from(height));
+
+        assert!(w >= 1.0 && h >= 1.0, "{width}×{height}");
+        assert!(x >= 0.0 && x + w <= width && y >= 0.0 && y + h <= height, "{width}×{height}");
+        // These products are whole numbers well inside f32's exact range, so
+        // the comparison picks the limiting axis exactly.
+        if width * 360.0 <= height * 640.0 {
+            // Width-limited: the height is width × 9/16, rounded.
+            assert_eq!(w, width, "{width}×{height}");
+            assert!((16.0 * h - 9.0 * width).abs() <= 8.0, "{width}×{height}: height {h}");
+        } else {
+            // Height-limited: the width is height × 16/9, rounded.
+            assert_eq!(h, height, "{width}×{height}");
+            assert!((9.0 * w - 16.0 * height).abs() <= 4.5, "{width}×{height}: width {w}");
+        }
+        assert!(matches!(width - w - 2.0 * x, 0.0 | 1.0), "{width}×{height}: x {x}");
+        assert!(matches!(height - h - 2.0 * y, 0.0 | 1.0), "{width}×{height}: y {y}");
+    }
+}
+
+/// `PresentPipeline::new` sets the shader's `TARGET_ENCODING` override from
+/// `PresentEncoding::shader_constant`, and the shader compares it against
+/// its own `TARGET_ENCODING_*` constants. Nothing else ties the two sides
+/// together, so this checks each encoding's number against the shader's
+/// constant for it. A new encoding needs a row here and a constant there.
+#[test]
+fn encoding_constants_match_the_pipeline() {
+    let source = include_str!("../present.wgsl");
+    for (name, encoding) in [
+        ("TARGET_ENCODING_SRGB_HW", PresentEncoding::HardwareSrgb),
+        ("TARGET_ENCODING_SRGB_SW", PresentEncoding::SoftwareSrgb),
+    ] {
+        let expected = format!("const {name}: u32 = {};", encoding.shader_constant());
+        assert!(source.contains(&expected), "present.wgsl should declare `{expected}`");
+    }
 }

@@ -112,8 +112,10 @@ A redraw whose acquire fails runs nothing, and leaves no run behind. Each step's
 | occluded | simulated `Occluded` | Tick, Draw, Redraw |
 | outdated | simulated `Outdated` | Redraw, Redraw |
 | validation | simulated `Validation` | Tick, Draw, Redraw |
-| lost | simulated `Lost` | Redraw |
+| lost | simulated `Lost` | Redraw, or Tick, Draw (the slow path) |
 | stall | a 70 ms busy-wait, past `max_dt` | Tick, Draw, Redraw |
+
+`lost`'s slow path *(added 2026-11-29, from milestone 2b's XWayland runs)*: recreating the surface blocks the event loop, and on X11 under XWayland it took over 50 ms, past `max_dt`. The fallback tick is then due as soon as recreation returns, and runs before the redraw, which only draws. The surface still recovers, so both sequences pass. The first run decides which one is checked, and the log says when the slow path was taken and how long after the last run the tick came, so a recovery that becomes slow on another platform still shows.
 
 After the script, a 15 s soak checks every run's `dt` while the window is hidden and shown by hand. It logs only Draws, misses, Tick streaks, and hitches (a redraw interval more than twice the typical one), then a summary.
 

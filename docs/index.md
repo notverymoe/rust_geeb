@@ -48,8 +48,8 @@ Outcomes from research, and the dependency notes: pinned versions, feature gotch
 
 **Platform:**
 - `notes/wgpu.md`: the wgpu 30.0.2 API facts GEEB relies on, colour spaces, and known bugs.
-- `notes/winit.md`: winit beta.4's event loop, web behaviour, and Wayland frame pacing (milestone 3).
-- `notes/web.md`: WebGPU support per browser, clocks and user activation, and web saves (milestone 7).
+- `notes/winit.md`: winit beta.4's event loop, XWayland pacing, web behaviour, and Wayland frame pacing (milestone 3).
+- `notes/web.md`: WebGPU support per browser, logging, clocks and user activation, and web saves (milestone 7).
 - `notes/build.md`: the wasm size pipeline (milestone 8), native compile times, and cargo's unused-dependency lint.
 - `notes/android.md`: Play requirements, the lifecycle and checkpoints, Back and pad input, and driver bugs (milestones 6 and 7).
 - `notes/hdr.md`: HDR on Wayland and Windows through Vulkan, the luminance model, metadata, and the test matrix (milestone 4).

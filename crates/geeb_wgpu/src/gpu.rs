@@ -1,8 +1,11 @@
-//! Creating the wgpu instance and requesting the GPU.
+//! Creating the wgpu instance and requesting the GPU, and the callbacks the
+//! device reports through.
+
+use std::sync::Arc;
 
 use thiserror::Error;
 
-use crate::surface::SurfaceConfigurationError;
+use crate::SurfaceConfigurationError;
 
 /// An error from requesting the GPU, creating a surface, or using a lost device.
 #[derive(Debug, Error)]
@@ -60,10 +63,10 @@ pub(crate) fn create_instance(display: Box<dyn wgpu::wgt::WgpuHasDisplayHandle>)
 /// WebGPU specification's default limits and no optional features.
 ///
 /// A high-performance adapter is preferred, but any adapter that can present
-/// to the surface is accepted. That includes a software adapter, such as
-/// lavapipe or a browser's fallback adapter, when it's the only one
-/// available. A software adapter works, but it's far too slow for most
-/// games, so a cart that runs unexpectedly slowly may be on one.
+/// to the surface is accepted. That includes a software adapter, when 
+/// it's the only one available. A software adapter works, but it's far
+/// too slow for most games, so a cart that runs unexpectedly slowly may
+/// be on one.
 ///
 /// This is the one place a device is opened. Opening it differently, as
 /// HDR metadata support will need, happens here, without changing the
@@ -123,7 +126,6 @@ pub struct GpuState {
     device:  wgpu::Device,
     /// The queue command buffers are submitted to.
     queue:   wgpu::Queue,
-
 }
 
 impl GpuState {
@@ -146,4 +148,43 @@ impl GpuState {
         &self.queue
     }
 
+}
+
+impl GpuState {
+
+    /// Installs `messages` as the device's callbacks.
+    ///
+    /// `on_error` becomes the handler for uncaptured errors, and `on_lost`
+    /// the device-lost callback, filtered so it only hears about unexpected
+    /// losses. A device destroyed deliberately, at shutdown or when it's
+    /// replaced, isn't reported.
+    pub(crate) fn install_callbacks(&self, messages: GpuMessages) {
+        let GpuMessages { on_error, on_lost } = messages;
+        self.device.on_uncaptured_error(on_error);
+        self.device.set_device_lost_callback(move |reason, message| {
+            match reason {
+                wgpu::DeviceLostReason::Unknown => on_lost(message),
+                wgpu::DeviceLostReason::Destroyed => {
+                    // Ignore, normal shutdown / reacquire
+                },
+            }
+        });
+    }
+
+}
+
+/// The callbacks a device reports through, installed by
+/// [`WgpuCtx::gpu_arrived`](crate::WgpuCtx::gpu_arrived).
+///
+/// wgpu can call both from any thread, and possibly while the runtime is in
+/// the middle of a wgpu call, so they should only pass the message on to the
+/// runtime, for it to act on between events.
+pub struct GpuMessages {
+    /// Called with each uncaptured error, such as a validation error from a
+    /// call made without an error scope. It's called once for every error.
+    pub on_error: Arc<dyn wgpu::UncapturedErrorHandler>,
+
+    /// Called with wgpu's message if the device is lost unexpectedly. It isn't
+    /// called when the device is destroyed deliberately.
+    pub on_lost:  Box<dyn Fn(String) + Send + 'static>
 }

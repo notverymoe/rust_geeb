@@ -76,7 +76,7 @@ use geeb::{
 };
 
 use pattern::Pattern;
-use run::{Run, RunKind};
+use run::{Run, RunKind, millis};
 use script::{Action, Phase, STEPS, stall};
 use soak::SoakState;
 
@@ -461,12 +461,21 @@ impl DiagnosticCart {
                     Action::Queue(diagnostic) => ctx.queue_diagnostic(diagnostic),
                     Action::Stall(time) => stall(time),
                 }
-                Phase::Watch { seen: 0, ok: true }
+                Phase::Watch { seen: 0, ok: true, slow: false }
             }
-            Phase::Watch { seen, ok } => {
-                let ok = Self::check(seen + 1, step.expect[seen], run) && ok;
-                if seen + 1 < step.expect.len() {
-                    Phase::Watch { seen: seen + 1, ok }
+            Phase::Watch { seen, ok, slow } => {
+                // The first run decides which path the step took.
+                let slow = slow || (seen == 0 && step.takes_slow_path(run.kind));
+                if slow && seen == 0 {
+                    log::info!(
+                        "  slow path: the recovery outlasted max_dt, so the fallback tick ran first ({} after the last run)",
+                        millis(run.since_previous),
+                    );
+                }
+                let expect = step.expected(slow);
+                let ok = Self::check(seen + 1, expect[seen], run) && ok;
+                if seen + 1 < expect.len() {
+                    Phase::Watch { seen: seen + 1, ok, slow }
                 } else {
                     if ok { self.passed += 1 } else { self.failed += 1 }
                     log::info!("{} {}", if ok { "PASS" } else { "FAIL" }, step.name);

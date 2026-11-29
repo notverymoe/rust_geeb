@@ -117,3 +117,36 @@ impl WindowSettings {
     }
 
 }
+
+#[cfg(test)]
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod tests {
+    use winit::{dpi::{LogicalSize, Size}, monitor::Fullscreen};
+
+    use super::*;
+
+    /// The defaults open a borderless fullscreen window titled "GEEB", sized
+    /// 1280×720 logical pixels for when it leaves fullscreen.
+    #[test]
+    fn default_window_attributes() {
+        let attributes = WindowSettings::default().as_window_attributes();
+        assert_eq!(attributes.title, "GEEB");
+        assert_eq!(attributes.fullscreen, Some(Fullscreen::Borderless(None)));
+        assert_eq!(attributes.surface_size, Some(Size::Logical(LogicalSize::new(1280.0, 720.0))));
+    }
+
+    /// A windowed cart gets no fullscreen mode, and its size in logical
+    /// pixels, so the window scales with the desktop.
+    #[test]
+    fn windowed_attributes() {
+        let settings = WindowSettings {
+            fullscreen: false,
+            width: NonZeroU32::new(800).unwrap(),
+            height: NonZeroU32::new(600).unwrap(),
+            ..WindowSettings::default()
+        };
+        let attributes = settings.as_window_attributes();
+        assert_eq!(attributes.fullscreen, None);
+        assert_eq!(attributes.surface_size, Some(Size::Logical(LogicalSize::new(800.0, 600.0))));
+    }
+}

@@ -8,7 +8,6 @@ use crate::{Cart, cart::Requests, runtime::Runtime, time::Duration};
 
 /// A runtime failure for a diagnostic cart to trigger, queued with
 /// `queue_diagnostic` on any context.
-#[cfg(feature = "diagnostics")]
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Diagnostic {

@@ -22,3 +22,7 @@ The work spans `geeb_wgpu` (device creation and surface configuration) and the p
 - The player's peak setting has a sensible default for Wayland when the preferred description doesn't give one, since `display_hdr_info` is all `None` there. *(From milestone 1, 2026-11-21.)*
 - NVIDIA 595 and 610+ are tested separately. PQ on NVIDIA is tried knowing it may get the client disconnected (PQ without metadata does on 610).
 - Where HDR isn't possible (X11, no colour management, web), HDR is reported as unavailable, with no platform branches in the runtime.
+- The HDR opt-in reaches every surface configuration. `PresentSettings` already goes to the one builder, `create_surface_configuration`, on the first configure and on every resize, but has no fields yet. *(From milestone 2, 2026-11-29.)*
+  - When its first field arrives, a unit test shows a non-default setting reaching the configuration.
+  - The player's HDR switch changes the settings mid-session. They stay in `WgpuCtx` only, so there's one copy: a setter stores them and sets the pending flag, and the next acquire rebuilds the configuration. `resize` compares whole configurations, so a settings change at the same size still reconfigures.
+  - The flag then means a reconfigure is pending, not only a resize, so its doc says so.

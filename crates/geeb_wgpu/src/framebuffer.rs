@@ -1,15 +1,15 @@
 //! The virtual framebuffer the cart renders into, and its replacement.
 
 /// The size and format of a framebuffer waiting to replace the current one.
-pub(crate) struct FrameBufferParams {
+struct FramebufferParams {
     /// The width in texels.
-    pub(crate) width:  u32,
+    width:  u32,
 
     /// The height in texels.
-    pub(crate) height: u32,
+    height: u32,
 
     /// The texture format.
-    pub(crate) format: wgpu::TextureFormat,
+    format: wgpu::TextureFormat,
 }
 
 /// The virtual framebuffer: the texture the cart renders into, which the
@@ -23,21 +23,21 @@ pub(crate) struct FrameBufferParams {
 ///
 /// The texture can be rendered into, sampled and copied into
 /// (`RENDER_ATTACHMENT`, `TEXTURE_BINDING` and `COPY_DST`).
-pub struct FrameBuffer {
+pub struct Framebuffer {
     /// The replacement waiting for the next `prepare`, if one was requested.
-    pub(crate) pending: Option<FrameBufferParams>,
+    pending: Option<FramebufferParams>,
 
     /// The current texture.
-    pub(crate) texture: wgpu::Texture,
+    texture: wgpu::Texture,
 
     /// The view of the whole of the current texture.
-    pub(crate) view: wgpu::TextureView,
+    view: wgpu::TextureView,
 
     /// How many times the texture has been replaced.
-    pub(crate) generation: u64,
+    generation: u64,
 }
 
-impl FrameBuffer {
+impl Framebuffer {
 
     /// Returns the view of the current texture, for rendering into it.
     ///
@@ -48,6 +48,18 @@ impl FrameBuffer {
     #[must_use]
     pub const fn view(&self) -> &wgpu::TextureView {
         &self.view
+    }
+
+    /// Returns the current texture, for its size and format, or for copying
+    /// into it.
+    ///
+    /// Like the [`view`](Self::view), it's replaced along with the
+    /// framebuffer, so take it again each run rather than keeping a clone.
+    /// Never destroy it: the framebuffer owns it, and destroys it itself when
+    /// replacing it.
+    #[must_use]
+    pub const fn texture(&self) -> &wgpu::Texture {
+        &self.texture
     }
 
     /// Returns how many times the texture has been replaced: 0 for the first
@@ -63,24 +75,23 @@ impl FrameBuffer {
 
 }
 
-impl FrameBuffer {
+impl Framebuffer {
 
-    /// Creates a framebuffer of the given size and format, at `generation`,
+    /// Creates a framebuffer of the given size and format, at generation 0,
     /// with nothing pending.
     pub(crate) fn new(
-        device: &wgpu::Device, 
-        width: u32, 
+        device: &wgpu::Device,
+        width: u32,
         height: u32,
         format: wgpu::TextureFormat,
-        generation: u64,
     ) -> Self {
         let (texture, view) = create_framebuffer_resources(
-            device, 
-            width, 
+            device,
+            width,
             height,
             format,
         );
-        Self { pending: None, texture, view, generation }
+        Self { pending: None, texture, view, generation: 0 }
     }
 
     /// Replaces the texture with the pending one, if a replacement was
@@ -89,16 +100,16 @@ impl FrameBuffer {
     /// No command encoder may hold unsubmitted work that uses the old
     /// texture: see [`Presenter::prepare`](crate::Presenter::prepare), the
     /// only caller.
-    /// 
-    /// Returns if the framebuffer texture/view was actually reconfigured
+    ///
+    /// Returns whether the texture was replaced.
     pub(crate) fn apply(&mut self, device: &wgpu::Device) -> bool {
-        if let Some(FrameBufferParams{width, height, format}) = std::mem::take(&mut self.pending) {
+        if let Some(FramebufferParams{width, height, format}) = std::mem::take(&mut self.pending) {
             let (texture, view) = create_framebuffer_resources(
-                device, 
-                width, 
+                device,
+                width,
                 height,
                 format,
-            );  
+            );
             self.generation += 1;
             log::trace!("framebuffer replaced: {width}x{height} {format:?}, generation {}", self.generation);
             self.view = view;
@@ -123,7 +134,7 @@ impl FrameBuffer {
         let format = format
             .or(self.pending.as_ref().map(|p| p.format))
             .unwrap_or(self.texture.format());
-        self.pending = Some(FrameBufferParams { width, height, format });
+        self.pending = Some(FramebufferParams { width, height, format });
     }
 
 }
@@ -134,8 +145,8 @@ impl FrameBuffer {
 /// There's a single mip level, which the present's sampler relies on to
 /// choose between nearest and linear filtering by scale alone.
 fn create_framebuffer_resources(
-    device: &wgpu::Device, 
-    width: u32, 
+    device: &wgpu::Device,
+    width: u32,
     height: u32,
     format: wgpu::TextureFormat,
 ) -> (wgpu::Texture, wgpu::TextureView) {

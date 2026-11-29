@@ -18,6 +18,8 @@
 - *(From milestone 1, 2026-11-25.)* Without WebGPU, the start error reaches the page through GEEB's default DOM error hook. Messages that name the fix stay in "Later". Whether the element also appears alongside a cart's own `CartReport` is D4.
 - *(From milestone 1, 2026-11-25.)* On web, a deliberate panic after startup is tried, to see whether the panic hook can show the message in the page. It's the only safety net for wgpu 30.0.2's `GPUInternalError` panic on web. One DOM writer serves both this and the error hook. With `panic = "abort"`, the hook should still run before the abort.
 
+- *(From milestone 2, 2026-11-29.)* Whether `GpuError`, `SurfaceConfigurationError` and `AcquireError` merge is decided once recovery has a shape. They overlap (`DeviceLost` is in both `GpuError` and `AcquireError`), but the runtime only formats them and never matches on their variants, so merging pays only if recovery needs to.
+
 ## Known facts (wgpu 30.0.2, checked 2026-11-25)
 
 - **The callback:**

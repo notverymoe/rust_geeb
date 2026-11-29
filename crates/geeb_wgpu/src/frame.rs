@@ -1,7 +1,5 @@
 //! What the runtime gets back when it acquires a frame.
 
-use thiserror::Error;
-
 use crate::{gpu::GpuState, present::PresentTarget};
 
 /// Why nothing can be presented this frame.
@@ -60,21 +58,6 @@ pub enum Acquire<'a> {
     Frame(Frame<'a>),
 }
 
-/// An error that stops frames from being acquired again.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum AcquireError {
-    /// Two acquires in a row reported the surface as lost, with the surface
-    /// recreated in between. This usually means the window itself has gone,
-    /// so recreating the surface again would loop.
-    #[error("surface was lost consecutively without config change")]
-    SurfaceLostRepeatedly,
-
-    /// The device was lost, so nothing more can be rendered. The string is
-    /// the message wgpu reported with the loss.
-    #[error("gpu device was lost: {0}")]
-    DeviceLost(String),
-}
-
 /// A surface texture to render into this frame, with the GPU to render it with.
 ///
 /// A frame borrows its [`WgpuCtx`](crate::WgpuCtx) mutably, so the surface
@@ -112,28 +95,11 @@ impl Frame<'_> {
         gpu.queue().present(texture);
     }
 
-    /// Returns the GPU the surface is configured on.
+    /// Returns the GPU the surface is configured on, for the device and queue
+    /// to render this frame with.
     #[must_use]
     pub const fn gpu(&self) -> &GpuState {
         self.gpu
-    }
-
-    /// Returns the adapter the device was opened on.
-    #[must_use]
-    pub const fn adapter(&self) -> &wgpu::Adapter {
-        self.gpu.adapter()
-    }
-
-    /// Returns the device to create this frame's GPU resources on.
-    #[must_use]
-    pub const fn device(&self) -> &wgpu::Device {
-        self.gpu.device()
-    }
-
-    /// Returns the queue to submit this frame's command buffers to.
-    #[must_use]
-    pub const fn queue(&self) -> &wgpu::Queue {
-        self.gpu.queue()
     }
 
 }

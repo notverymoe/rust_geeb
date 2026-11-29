@@ -114,7 +114,7 @@ impl<T: Cart> CartEngine<T> {
             &mut requests,
             gpu,
             &mut encoder,
-            presenter.frame_buffer().view(),
+            presenter.framebuffer().view(),
             false
         ))?);
         self.presenter = Some(presenter);
@@ -137,7 +137,9 @@ impl<T: Cart> CartEngine<T> {
     /// which applies any pending framebuffer replacement. No encoder is open
     /// at that point, so nothing unsubmitted refers to the old texture. A run
     /// that calls nothing doesn't prepare, so a replacement and the run that
-    /// first sees it always coincide.
+    /// first sees it always coincide. When the framebuffer was replaced, the
+    /// cart gets [`CartEvent::FramebufferReconfigured`] first, in the same
+    /// encoder, before `tick` and `draw`.
     ///
     /// A redraw also records the present pass into the same submit, but
     /// doesn't present: the caller does that once this returns.
@@ -167,12 +169,12 @@ impl<T: Cart> CartEngine<T> {
             &mut requests,
             gpu,
             &mut encoder,
-            presenter.frame_buffer().view(),
+            presenter.framebuffer().view(),
             frame.is_some()
         );
 
         if reconfigured {
-            cart.event(&mut ctx, CartEvent::FrameBufferReconfigured);
+            cart.event(&mut ctx, CartEvent::FramebufferReconfigured);
         }
         if let Some(dt) = dt {
             cart.tick(&mut ctx, dt);

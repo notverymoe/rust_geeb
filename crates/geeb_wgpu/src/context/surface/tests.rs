@@ -1,13 +1,18 @@
-//! Tests for the surface configuration's pure parts: [`select_format`], with
-//! format lists shaped like the ones each platform reports,
-//! [`aspect_clamp_max_dim`], and [`create_surface_configuration`], which
-//! combines them.
+//! Tests for the surface configuration's pure parts, in `config`:
+//! [`select_format`], with format lists shaped like the ones each platform
+//! reports, [`aspect_clamp_max_dim`], and [`create_surface_configuration`],
+//! which combines them. Configuring a real surface needs a device and a window, so
+//! the diagnostic cart's runs cover that.
 //!
 //! An sRGB format anywhere in the list beats every plain one, whatever the
 //! order. Within each level, the surface's own order decides, not the order
 //! of `select_format`'s table.
 
-use super::*;
+use wgpu::TextureFormat;
+
+use crate::{PresentSettings, SurfaceConfigurationError, present::{PresentEncoding, PresentTarget}};
+
+use super::config::*;
 
 use TextureFormat::{Bgra8Unorm, Bgra8UnormSrgb, Rgb10a2Unorm, Rgba8Unorm, Rgba8UnormSrgb, Rgba16Float};
 
@@ -106,11 +111,37 @@ fn clamp_keeps_at_least_one_pixel() {
     assert_eq!(aspect_clamp_max_dim(LIMIT, 1, 100_000), (1, 8192));
 }
 
+/// The largest sizes a `u32` can hold clamp without overflowing: the
+/// multiply happens in `u64`, where `u32::MAX × 8192` fits.
+#[test]
+fn clamp_handles_the_largest_sizes() {
+    let max = u64::from(u32::MAX);
+    assert_eq!(aspect_clamp_max_dim(LIMIT, max, max), (8192, 8192));
+    assert_eq!(aspect_clamp_max_dim(LIMIT, max, 1), (8192, 1));
+}
+
+/// For every 16:9 width from just over the limit to twice it, the longer
+/// axis lands exactly on the limit, the shorter one is never past it, and
+/// the aspect ratio is kept to within the one pixel the floor can cost.
+#[test]
+fn clamp_puts_the_longer_axis_on_the_limit() {
+    for width in LIMIT + 1..=LIMIT * 2 {
+        let height = width * 9 / 16;
+        let (w, h) = aspect_clamp_max_dim(LIMIT, width, height);
+        assert_eq!(u64::from(w), LIMIT, "{width}×{height}");
+
+        // The exact clamped height is height × LIMIT / width, so the floored
+        // one is at most one below it.
+        let exact = height * LIMIT;
+        assert!(u64::from(h) * width <= exact && exact < (u64::from(h) + 1) * width, "{width}×{height} gave {w}×{h}");
+    }
+}
+
 /// The configuration takes the format and encoding from `select_format`,
 /// the size as given, and GEEB's fixed choices for everything else.
 #[test]
 fn configuration_within_the_limit() {
-    let (config, target) = create_surface_configuration(&[Bgra8Unorm, Bgra8UnormSrgb], LIMIT as u32, 1920, 1080)
+    let (config, target) = create_surface_configuration(&[Bgra8Unorm, Bgra8UnormSrgb], LIMIT as u32, 1920, 1080, &PresentSettings)
         .expect("an sRGB format is offered");
 
     assert_eq!(config, wgpu::SurfaceConfiguration {
@@ -131,7 +162,7 @@ fn configuration_within_the_limit() {
 /// configured past the device's limit.
 #[test]
 fn configuration_is_clamped() {
-    let (config, _) = create_surface_configuration(&[Rgba8Unorm], LIMIT as u32, 9600, 5400)
+    let (config, _) = create_surface_configuration(&[Rgba8Unorm], LIMIT as u32, 9600, 5400, &PresentSettings)
         .expect("a plain format is offered");
     assert_eq!((config.width, config.height), (8192, 4608));
 }
@@ -139,6 +170,23 @@ fn configuration_is_clamped() {
 /// Without any 8-bit format, there's no configuration.
 #[test]
 fn configuration_needs_an_8bit_format() {
-    let result = create_surface_configuration(&[Rgba16Float], LIMIT as u32, 1920, 1080);
+    let result = create_surface_configuration(&[Rgba16Float], LIMIT as u32, 1920, 1080, &PresentSettings);
     assert!(matches!(result, Err(SurfaceConfigurationError::NoValidConfig)));
+}
+
+/// `Presentation::resize` skips the reconfigure when the rebuilt
+/// configuration equals the current one, so equality has to follow what the
+/// surface would actually be configured with: two window sizes that clamp
+/// to the same surface size compare equal, and a different size or format
+/// doesn't.
+#[test]
+fn configurations_compare_by_what_is_configured() {
+    let build = |formats: &[TextureFormat], width, height| {
+        create_surface_configuration(formats, LIMIT as u32, width, height, &PresentSettings).expect("an 8-bit format is offered").0
+    };
+
+    // Both clamp to 8192×4608.
+    assert_eq!(build(&[Bgra8UnormSrgb], 9600, 5400), build(&[Bgra8UnormSrgb], 9601, 5401));
+    assert_ne!(build(&[Bgra8UnormSrgb], 1920, 1080), build(&[Bgra8UnormSrgb], 1920, 1081));
+    assert_ne!(build(&[Bgra8UnormSrgb], 1920, 1080), build(&[Rgba8UnormSrgb], 1920, 1080));
 }

@@ -39,6 +39,7 @@ Work with no milestone yet. When it gets one, move the entry to that milestone's
   - A replaced framebuffer is destroyed and labelled with its generation, so stale views fail loudly. Replacement happens after acquire and before `tick`, so `tick` and `draw` see the same framebuffer.
   - Carts own depth, so a size change needs a cart event, sent before that run's `tick` and never at init. Milestone 2's draft was `FramebufferReconfigured { width, height }`, replacing the brief's `Resized`.
   - Framebuffer dimensions are capped by `max_texture_dimension_2d`.
+  - `FramebufferReconfigured` is untested until then *(2026-11-29, from milestone 2b)*: nothing calls `Presenter::reconfigure` while the framebuffer is fixed. Test its delivery with the first sizing mode, or with a diagnostic that triggers a reconfigure.
 
 - **D15. Whether Firefox honours canvas `viewFormats`** (bug 1977241; moved from milestone 2a, 2026-11-27). It decides whether the web can move to hardware sRGB encoding. A rejected configuration shows up as a lost surface on the next acquire (`SurfaceLostRepeatedly` after one recreation); a rejected `-srgb` view is a fatal validation error. Nothing waits on it.
 
@@ -67,6 +68,10 @@ Work with no milestone yet. When it gets one, move the entry to that milestone's
   - **Decider:** the PS1 corridor cart (`carts.md`), the first with real lighting, tries the candidates on GEEB's content and HDR setup.
 
 - **D17. Sharp bilinear for fractional upscaling** (2026-11-28, from milestone 2b). The present's `integer_scale` flag becomes a player option, and with it off, nearest sampling draws texels of uneven widths (2 and 3 pixels alternating at 2.5×). Sharp bilinear keeps each texel's interior nearest and blends only a one-pixel band at its edges, so texels stay even with almost no blur. It's a small shader change, but needs its own pipeline or a second override, since the integer and fallback paths should keep the current sampling.
+  - **`calculate_viewport` moves to integers at the same time** *(2026-11-29, from milestone 2b)*, returning a `Viewport` struct rather than a four-element tuple, since named fields read better in tests. The sizes are `u32`, and the `f32` version needed the round-before-centre fix because `f32` can land just below the surface size.
+    - The integer scale is `min(dw / sw, dh / sh)`.
+    - The fallback is width-limited when `dw × sh <= dh × sw`, giving `(dw, (dw × sh + sw / 2) / sw)`, and the mirror case otherwise. That's exact by construction.
+    - The sweep tests in `present/tests.rs` check properties rather than `f32` details, so they mostly carry over.
 
 ## Open suggestions, not yet decided
 
