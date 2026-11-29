@@ -10,7 +10,7 @@
 
 **Dependencies:** none new.
 
-Milestone 2 was split into 2a and 2b on 2026-11-27; 2b handles scaling and resizing. Both share `02-decisions.md` and `02-claude.md`.
+Milestone 2 was split into 2a and 2b on 2026-11-27; 2b handles scaling and resizing. Both share `02-decisions.md`.
 
 ## Done when
 

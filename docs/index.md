@@ -4,7 +4,7 @@ The one place that maps the docs. Other docs refer to each other only where the 
 
 **Source of truth, in order:** the code, then `CLAUDE.md`, then the brief, then the milestone files (plans, decisions, working notes), then the notes.
 
-**Current milestone:** 2b (`milestones/02b-scaling.md`), from 2026-11-28. Milestone 2 was split into 2a and 2b on 2026-11-27; both share their to-do list, `milestones/02-claude.md`, and their decisions, `milestones/02-decisions.md`. 2a finished on 2026-11-28, and milestone 1 on 2026-11-26.
+**Current milestone:** none. Milestone 2 finished on 2026-11-29 (2a on 2026-11-28, 2b on 2026-11-29), and milestone 1 on 2026-11-26. Milestone 3 is next.
 
 ## Core
 
@@ -27,7 +27,7 @@ Work with no milestone yet goes in `later-decisions.md`.
 |---|---|---|
 | 1 | Runtime skeleton (done) | `01-runtime-skeleton.md` |
 | 2a | Presentation paths (done) | `02a-presentation-paths.md` |
-| 2b | Scaling and resizing | `02b-scaling.md` |
+| 2b | Scaling and resizing (done) | `02b-scaling.md` |
 | 3 | Frame timing baseline | `03-frame-timing.md` |
 | 4 | HDR output | `04-hdr-output.md` |
 | 5 | Device loss | `05-device-loss.md` |
@@ -40,7 +40,7 @@ Work with no milestone yet goes in `later-decisions.md`.
 | – | Carts after the milestones | `carts.md` |
 | – | Later | `later-decisions.md` |
 
-A milestone gets `NN-decisions.md` once it has had a decision. Open entries as of 2026-11-27: milestone 2 (shared by 2a and 2b), milestone 5 (when the DOM error hook shows), milestone 7 (cancelling a close) and "Later"; the other decisions files are stubs that only keep the next number.
+A milestone gets `NN-decisions.md` once it has had a decision. Open entries as of 2026-11-29: milestone 5 (when the DOM error hook shows), milestone 7 (cancelling a close) and "Later"; the other decisions files are stubs that only keep the next number, or, for finished milestones, map old entries to where they're recorded.
 
 ## Notes
 

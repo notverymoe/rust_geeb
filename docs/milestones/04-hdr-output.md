@@ -8,7 +8,7 @@
 
 **Dependencies:** two `platform/` crates, designed 2026-11-21 and not written yet: `geeb_vk_hdr` enables and sends `VK_EXT_hdr_metadata` through wgpu-hal and `ash` 0.38; `geeb_wayland_color` reads the compositor's preferred image description through `wayland-client`, `wayland-backend` and `wayland-protocols`. Neither adds crates to the tree. Research input: `../notes/hdr.md` and `../notes/hdr-platform-crates.md`.
 
-The work spans `geeb_wgpu` (device creation and surface configuration) and the present pass in `geeb`. Upstreaming a metadata API to wgpu runs in parallel, so `geeb_vk_hdr` can be deleted later.
+The work is mostly in `geeb_wgpu` (device creation, surface configuration and the present pass), with the cart-facing settings in `geeb`. Upstreaming a metadata API to wgpu runs in parallel, so `geeb_vk_hdr` can be deleted later.
 
 ## Done when
 
@@ -26,3 +26,4 @@ The work spans `geeb_wgpu` (device creation and surface configuration) and the p
   - When its first field arrives, a unit test shows a non-default setting reaching the configuration.
   - The player's HDR switch changes the settings mid-session. They stay in `WgpuCtx` only, so there's one copy: a setter stores them and sets the pending flag, and the next acquire rebuilds the configuration. `resize` compares whole configurations, so a settings change at the same size still reconfigures.
   - The flag then means a reconfigure is pending, not only a resize, so its doc says so.
+- KWin fractional scaling is spot-checked on the AMD machine: the diagnostic cart's border and checkerboards stay exact at a fractional scale factor, as they did at 132.5% on NVIDIA. *(From milestone 2, 2026-11-29: not done when 2b closed, and this milestone runs on that machine anyway.)*

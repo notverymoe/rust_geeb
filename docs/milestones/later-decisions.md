@@ -37,7 +37,7 @@ Work with no milestone yet. When it gets one, move the entry to that milestone's
 
 - **D14. Framebuffer sizing modes** (deferred from milestone 2b, 2026-11-27). Milestone 2 builds fixed 640×360 only. The aim is something more generic than width adaptation: options for which axes scale, and whether the image covers or is contained by the window, with custom resolutions in the same design. Constraints carried over from milestone 2:
   - A replaced framebuffer is destroyed and labelled with its generation, so stale views fail loudly. Replacement happens after acquire and before `tick`, so `tick` and `draw` see the same framebuffer.
-  - Carts own depth, so a size change needs a cart event, sent before that run's `tick` and never at init. Milestone 2's draft was `FramebufferReconfigured { width, height }`, replacing the brief's `Resized`.
+  - Carts own depth, so a size change needs a cart event, sent before that run's `tick` and never at init. Milestone 2's draft was `FramebufferReconfigured { width, height }`, replacing the brief's `Resized`; it shipped without fields, since the new size comes from the view's texture.
   - Framebuffer dimensions are capped by `max_texture_dimension_2d`.
   - `FramebufferReconfigured` is untested until then *(2026-11-29, from milestone 2b)*: nothing calls `Presenter::reconfigure` while the framebuffer is fixed. Test its delivery with the first sizing mode, or with a diagnostic that triggers a reconfigure.
 

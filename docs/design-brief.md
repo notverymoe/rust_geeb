@@ -14,8 +14,8 @@ Split into a separate crate only where that isolates a heavy dependency or a car
 
 | Crate | Role | Notes |
 |---|---|---|
-| `crates/geeb` | Runtime and main loop, winit glue (in a `platform` module), the virtual framebuffer and present pass (`runtime::present_pipeline`), the load-job executor, re-exports including `geeb::wgpu` and `geeb::time` | The only crate that depends on winit and `tracing` |
-| `crates/geeb_wgpu` | GPU setup: instance, adapter, device and surface | No winit. HDR work (milestone 4) spans this crate and the present pass in `geeb` |
+| `crates/geeb` | Runtime and main loop, winit glue (in a `platform` module), the load-job executor, re-exports including `geeb::wgpu` and `geeb::time` | The only crate that depends on winit and `tracing` |
+| `crates/geeb_wgpu` | GPU setup (instance, adapter, device and surface), the virtual framebuffer (`Framebuffer`) and the present pass (`Presenter`) | No winit. HDR work (milestone 4) is mostly here, with its cart-facing settings in `geeb` |
 | `crates/geeb_draw` *(proposed name)* | Rendering utilities: the 2D batcher, text, pre-made shaders, mesh buffers, texture upload, the tonemap pass, eye adaptation | Records into passes the cart owns. Depends on wgpu and `geeb_assets` types, not on the runtime, so it's usable on its own |
 | `crates/geeb_audio` | Kira facade | Never re-exports Kira types |
 | `crates/geeb_input` | Key and button enums, the virtual pad (and later the cursor), gamepad backends, bindings | No winit |
@@ -104,15 +104,16 @@ One `CartCtx<'a>` serves every callback (init, `event`, `tick` and `draw`). It h
 
 ### Events, checkpoints and exit
 
-`CartEvent` is passed by value, and is an empty enum until milestone 7, which adds the variants below. How a cart cancels `CloseRequested` is decided there.
+`CartEvent` is passed by value. Its one variant so far is `FramebufferReconfigured`, from milestone 2; milestone 7 adds the rest below. How a cart cancels `CloseRequested` is decided there.
 
 ```rust
 /// Something that happened outside the normal tick flow.
 #[non_exhaustive]
 pub enum CartEvent {
-    /// The virtual canvas changed size, in canvas pixels. Only sent when the
-    /// canvas follows the window; never sent at a fixed resolution.
-    Resized { width: u32, height: u32 },
+    /// The framebuffer was replaced, so anything built from its old view
+    /// has to be rebuilt. Sent before that run's `tick`; never for the first
+    /// framebuffer, or for a window resize alone.
+    FramebufferReconfigured,
     /// The window gained or lost focus.
     FocusChanged(bool),
     /// Persist anything important now. The process may not continue past
@@ -178,24 +179,29 @@ pub enum ExitReason {
 **The virtual framebuffer:**
 
 - **Default:** a fixed 640×360, integer-scaled and letterboxed as needed. 360 scales evenly to 720p, 1080p, 1440p and 2160p.
-- **Small windows:** below 640×360, GEEB falls back to a bilinear downscale, the only graceful option.
-- **Fractional scaling:** integer scaling is computed in physical pixels, so fractional desktop scaling (KWin at 125% or 150%) and browser zoom don't blur or shimmer pixel art. On web, the canvas's backing size has to match device pixels exactly.
+- **Letterboxing:** the image is placed in whole pixels, at offsets `floor((W - w × s) / 2)`, so an odd pixel goes to the right or bottom bar. The bars are black.
+- **Small windows:** below 640×360, GEEB falls back to a bilinear downscale, the only graceful option. One sampler covers both paths: the framebuffer has a single mip level, so magnifying samples nearest and minifying samples linear, with no flag and no pipeline rebuild on resize.
+- **Fractional scaling:** integer scaling is computed in physical pixels, so fractional desktop scaling and browser zoom don't blur or shimmer pixel art. On web, the canvas's backing size has to match device pixels exactly.
+- **The surface clamp:** a window larger than the device's `max_texture_dimension_2d` gets a surface scaled down to fit, with both axes scaled together. On web the browser stretches the backing store to the canvas, so clamping the axes separately would distort the image.
+- **Sizing modes** beyond fixed 640×360 are deferred (`milestones/later-decisions.md`, D14), which aims for something more generic than the two below.
 - **Width adaptation (opt-in):** the height stays 360, integer-scaled, and the width follows the window. Intended for games that can handle a variable width, such as most 3D games.
 - **Custom resolution:** any size, including one matching the window. Native resolution still renders to a GEEB-owned target (one full-screen copy), keeping a single path.
-- `CartEvent::Resized` only fires when the canvas follows the window.
+- **Replacement:** a replaced framebuffer's texture is destroyed and the generation goes up, so a stale view fails loudly. The cart gets `CartEvent::FramebufferReconfigured` before that run's `tick`. Resizing the window only reconfigures the surface, so it never sends that.
 - **Format:** always `Rgba16Float`, in linear light, whatever the surface uses or whether output is HDR, so carts build pipelines once. It blends in linear space, as an sRGB-format target would, so SDR carts look the same. It costs 8 bytes per pixel instead of 4: under 2 MB at 640×360, about 66 MB at native 4K.
-- **Palettes survive exactly:** storing linear light as `f16` shifts an encoded 8-bit sRGB value by at most 0.08 of a step, well under the 0.5 that would change it, so pixel-art palettes come out as authored. This comes from theory, confirmed by a one-off script, so there's no unit test; the milestone 2a screenshots check the GPU side. *(Milestone 2a, 2026-11-28.)*
-- **Encoding:** always linear light. Carts sample colour textures through sRGB views, so they always shade, blend and filter in linear light. There's no gamma-space mode: a cart that wants gamma-space blending (the Aseprite and Love2D look) renders into its own 8-bit target through non-sRGB views, and decodes that into the framebuffer itself. *(Milestone 2, 2026-11-27.)*
-- **Depth:** GEEB can provide a matching depth target on request, created on first use and resized with the framebuffer.
+- **Palettes survive exactly:** storing linear light as `f16` shifts an encoded 8-bit sRGB value by at most 0.08 of a step, well under the 0.5 that would change it, so pixel-art palettes come out as authored. This comes from theory, confirmed by a one-off script, so there's no unit test; the milestone 2a screenshots check the GPU side.
+- **Encoding:** always linear light. Carts sample colour textures through sRGB views, so they always shade, blend and filter in linear light. There's no gamma-space mode: a cart that wants gamma-space blending (the Aseprite and Love2D look) renders into its own 8-bit target through non-sRGB views, and decodes that into the framebuffer itself.
+- **Depth:** GEEB provides no depth target. Carts create their own at the framebuffer's size (a helper is `later-decisions.md`, D12).
 - It lives as long as the device, so it survives surface loss.
 
 **GEEB draws last:**
 
 - After `draw` returns, GEEB scales the framebuffer onto the surface, in the same submit. Queue submissions execute in order, so carts can submit freely during `draw`.
-- **SDR output:** the surface is 8-bit (`Bgra8Unorm` or `Rgba8Unorm`) with `SurfaceColorSpace::Srgb`, and the present shader does the sRGB encoding, because canvases don't offer sRGB formats.
-- **There's no overlay:** the present is the last pass. On web, startup and fatal errors, and the "click or press a key to start" gate, are DOM elements over the canvas, because a failure doesn't close the page. On native and Android a fatal error ends the process. Developer-only debug text may come later; nothing GEEB draws is for players. *(Milestone 2, 2026-11-27.)*
+- **SDR output:** the surface is 8-bit RGBA or BGRA with `SurfaceColorSpace::Srgb`. The surface's format list decides who encodes, not the platform: an `*Srgb` format wherever one is offered, so the hardware encodes (desktop Vulkan, most Android surfaces), and otherwise a plain unorm format, so the present shader encodes, with the exact inverse of the hardware's decode (the web canvas). There are no `view_formats` until Firefox's canvas support is confirmed (`later-decisions.md`, D15).
+- **The present target:** `PresentTarget` holds the view format and who encodes, as an exhaustive enum, so milestone 4's encodings fail to compile in the present until they're handled. Only surface configuration creates one, and each `Frame` carries it. The presenter rebuilds its pipeline when the target changes, and its bind group when the framebuffer's generation does. Carts never see it.
+- **One configuration builder:** every surface configuration, the first and every resize, comes from one function, built from the surface's formats, the device's `max_texture_dimension_2d`, the size and the cart's present settings. A resize is applied at the start of the next acquire, so several resizes between two frames cost one reconfigure, and none if the rebuilt configuration is unchanged.
+- **There's no overlay:** the present is the last pass. On web, startup and fatal errors, and the "click or press a key to start" gate, are DOM elements over the canvas, because a failure doesn't close the page. On native and Android a fatal error ends the process. Developer-only debug text may come later; nothing GEEB draws is for players.
 - With no surface, nothing is acquired, so `draw` and the present are skipped.
-- **Surface results:** every `get_current_texture` result is handled. `Outdated` reconfigures and retries once; `Timeout` and `Occluded` skip the frame; `Lost` recreates the surface; `Suboptimal` renders, then reconfigures, except on Android, where landscape returns it every frame (wgpu doesn't pre-rotate), so there GEEB only reconfigures when the size changes. A real `Validation` result is fatal: wgpu 30 reports it through the uncaptured-error handler, and an error scope can't catch it on web, where `pop_error_scope` resolves asynchronously. Surface textures are dropped before the surface is reconfigured or dropped (wgpu #9277).
+- **Surface results:** every `get_current_texture` result is handled. `Outdated` reconfigures and retries once; `Timeout` and `Occluded` skip the frame; `Lost` recreates the surface, and a second loss straight after recreating it is fatal; `Suboptimal` renders, then reconfigures once before the next acquire, and further `Suboptimal` frames are presented as they are until the next resize. That's for Android, where landscape returns it every frame (wgpu doesn't pre-rotate). A real `Validation` result is fatal: wgpu 30 reports it through the uncaptured-error handler, and an error scope can't catch it on web, where `pop_error_scope` resolves asynchronously. Surface textures are dropped before the surface is reconfigured or dropped (wgpu #9277).
 - **Device loss is fatal.** `set_device_lost_callback` is registered, and a lost device produces one fatal report (milestone 5 tests this). `Destroyed` is swallowed: GEEB never calls `destroy()` on purpose, and dropping the device never fires the callback, so an exit can't produce a device-lost report.
 - Acquire and present can block for a long time (Wayland with the window hidden, on older stacks), so the loop should treat a long block as a stall rather than a frame interval (milestone 3 settles the policy).
 
@@ -222,7 +228,7 @@ pub enum ExitReason {
 - **Absolute authoring:** GEEB exposes `paper_white_nits` and `peak_nits`. Carts that think in nits write `nits / paper_white_nits`, so a 1000-nit highlight lands at 1000 nits on every HDR platform while UI stays at the player's paper white.
 - **Headroom:** GEEB exposes the output headroom, peak ÷ P (1.0 when output is SDR), so tonemap passes and carts can scale highlights and bloom to suit. Raising paper white leaves less headroom. The peak comes from the platform where it's reported (optimistic on Windows, where it's EDID-sourced), and a player setting overrides it or stands in where it isn't reported.
 - **HDR metadata:** GEEB sends HDR10 static metadata after every surface configure, through `geeb_vk_hdr`. Without it, NVIDIA on KWin clips everything above scRGB 1.0 and Mesa gives no headroom. On Wayland the values are in content units (display nits × C ÷ S); on Windows they're plain nits and matter less, since Microsoft advises against relying on them. Metadata is validated before sending: an invalid value (minimum not below maximum, say) gets the client disconnected on NVIDIA.
-- UI drawn at framebuffer 1.0 lands at paper white, not peak, so it isn't uncomfortably bright. *(Milestone 2, 2026-11-27.)*
+- UI drawn at framebuffer 1.0 lands at paper white, not peak, so it isn't uncomfortably bright.
 - **HDR is opt-in twice:** the cart enables it in config, and the player can turn it off (many prefer SDR, or have badly calibrated displays). GEEB reports whether HDR is available and whether it's active; the cart's settings decide.
 - **Platforms:** Windows and Linux, through Vulkan. On Linux, only on Wayland with compositor colour management and driver support (Mesa 25.1+, NVIDIA 595.58.03+ with the open modules). Where S is unknown (X11, or a compositor without colour management), HDR is reported as unavailable rather than enabled blind. Not on web for now (GEEB reports HDR as unavailable there; support is limited anyway, with Chrome's HDR canvas and nothing in Firefox, and it can be added later without affecting carts). Android later, device-dependent, with its own source for S and C.
 
@@ -423,7 +429,7 @@ pub struct Job<T> { /* ... */ }
 - **Timers:** Firefox clamps `performance.now()` to 1 ms by default (Chrome to 100 µs), much finer when cross-origin isolated. Players using fingerprinting resistance (`privacy.resistFingerprinting`, LibreWolf, Tor Browser) get coarser timers still. Firefox is therefore the worst case for frame timing, and the one to measure against in milestone 3.
 - **HDR:** not supported on web for now; GEEB reports it as unavailable in every browser.
 - **Audio:** Firefox blocks audible autoplay until a user gesture, the same constraint milestone 10 already designs for.
-- **User activation:** browsers treat key presses, clicks and touches as gestures. Chrome also counts a gamepad button pressed past 75% (seen when the page polls the pad); Firefox doesn't (bugs 1679817 and 1740573). So in Firefox a player with only a pad can't unlock audio or enter fullscreen, which clashes with GEEB assuming a pad. On web, a DOM overlay over the canvas shows a "click or press a key to start" gate before the cart's audio starts; in Chrome a firm pad press also passes it. *(Milestone 2, 2026-11-27.)*
+- **User activation:** browsers treat key presses, clicks and touches as gestures. Chrome also counts a gamepad button pressed past 75% (seen when the page polls the pad); Firefox doesn't (bugs 1679817 and 1740573). So in Firefox a player with only a pad can't unlock audio or enter fullscreen, which clashes with GEEB assuming a pad. On web, a DOM overlay over the canvas shows a "click or press a key to start" gate before the cart's audio starts; in Chrome a firm pad press also passes it.
 - **Panics:** with `panic = "abort"`, a panic after startup freezes the canvas, and the message only reaches the browser console. *(proposed: a panic hook that writes the message into the page over the canvas. The hook still runs before the abort.)*
 
 ### Entry points
@@ -449,7 +455,7 @@ The first version stays small. Anything not needed by the milestones or the firs
 - The `Cart` trait (`prepare`, `tick`, `draw`, `event`), `CartCtx`, `CartState`, `geeb_main!`, the startup sequence, and `CartReport` with the default printer and the web DOM element.
 - The `CartEvent` variants, with the checkpoint, close and exit ordering implemented for window close on desktop.
 - The `dt` clamp and `min_dt` tick spacing, with time tracked as `Duration`.
-- The virtual framebuffer (`Rgba16Float`, always linear) and GEEB-last present (SDR). *(Milestone 2, 2026-11-27.)*
+- The virtual framebuffer (`Rgba16Float`, always linear) and GEEB-last present (SDR).
 - The virtual pad, with per-tick edge counts, deadzones, and the default keyboard map.
 - The generational instance handles.
 - Load jobs (`Job<T>`, `Loader`, both executor drivers, the boot job) and PNG decoding, once milestone 9 confirms the design.
@@ -539,6 +545,15 @@ I build the milestones; you advise, review and write unit tests. Each milestone 
   - **Chrome reads that patch as 127,** and also reads a plain `#808080` page as 127. The shift is Chrome's compositor, not GEEB (`notes/web.md`).
   - **`f16` storage** keeps 8-bit sRGB palettes exact by theory and a one-off script, so there's no round-trip test (see "The virtual framebuffer").
   - **Surface loss:** the pattern, uploaded once in init, was still drawn after the surface was destroyed and recreated. All nine script steps passed in both browsers.
+- **Milestone 2b (done 2026-11-29): yes, for scaling and resizing,** which answers milestone 2 as a whole: yes.
+  - **Where:** native Vulkan on the NVIDIA machine, under KWin on Wayland and on X11 through XWayland, and Firefox and Chrome.
+  - **How:** the diagnostic cart's test pattern adds a one-pixel border and two one-pixel checkerboards, which show any uneven texel at a glance.
+  - **Integer scaling and letterboxing:** the border and checkerboards stayed exact at a range of window sizes, through each scale step, into the bilinear fallback and back, on native and both browsers. The single sampler gave nearest when magnifying and linear when minifying, as designed.
+  - **Fractional scaling:** KWin at 132.5% on the HDR monitor came out exact. 132.5% rarely gives round physical sizes, so it's a harder case than the 125% and 150% planned, which weren't needed after it. Browser zoom from 110% to 500% stayed sharp in Firefox and Chrome, with no change in size or position: GEEB's page sizes the canvas at 100%, and zoom shrinks the CSS viewport as it raises `devicePixelRatio`, so the backing size stays the window's physical size.
+  - **The clamp:** zoom alone never takes the backing size past the limit, so the clamp was checked with the limit lowered to 1024 in a temporary build. The web stretches the clamped backing store to the canvas, which is why both axes scale together. The native compositors measured show the smaller buffer unscaled. On X11, NVIDIA accepts a swapchain that doesn't match the window, with nothing from the validation layer, and places it top-left. Mesa under X11, and Windows, are unmeasured.
+  - **X11 under XWayland:** recreating a lost surface took over 50 ms, past `max_dt`, so the fallback tick ran before the redraw. GEEB behaved as designed, and the diagnostic script's `lost` step now accepts that order. Presents also ran faster than vsync while the window was being resized (`notes/winit.md`); steady-state pacing was exact.
+  - **Unit tests** cover the format choice, the clamp, the configuration builder and the viewport layout, including sweeps across surface sizes.
+  - **Not done at close:** a spot check of KWin fractional scaling on the AMD machine, which moved to milestone 4, since that milestone runs there anyway.
 
 ## Still to evaluate
 
@@ -549,7 +564,7 @@ Check the current state of each option before recommending it.
 
 ## Open design questions
 
-1. **Device-to-player assignment:** whether every connected device drives player 1 by default (so a single-player game works with whichever controller is picked up), with carts opting into one device per player for multiplayer. Related: on Android, where a gamepad is required, the "connect a controller" message comes from the cart (reading the connected-pad count), since GEEB has no overlay. *(Milestone 2, 2026-11-27.)*
+1. **Device-to-player assignment:** whether every connected device drives player 1 by default (so a single-player game works with whichever controller is picked up), with carts opting into one device per player for multiplayer. Related: on Android, where a gamepad is required, the "connect a controller" message comes from the cart (reading the connected-pad count), since GEEB has no overlay.
 2. **`CartCtx`'s encoder borrow:** whether holding the encoder mutably gets in the way of real cart code. Settle it once a second real cart exists.
 
 ## Dependency notes

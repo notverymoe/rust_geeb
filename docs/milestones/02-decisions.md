@@ -1,26 +1,21 @@
 # Milestone 2: decisions
 
-Shared by milestones 2a and 2b. Outcomes not yet recorded in the brief or the plans; delete an entry once it's recorded elsewhere. Numbers are never reused. Next number: D11.
+Shared by milestones 2a and 2b. Decisions not yet recorded in `CLAUDE.md`, the brief or the plans. Outcomes only; delete an entry once it's recorded elsewhere. Numbers are never reused.
 
-Recorded elsewhere: D1 (the canvas clamp) in 2b's plan; D2 (the framebuffer is always linear) and D8 (no GEEB overlay) in the brief and `CLAUDE.md`, marked *(Milestone 2)* until the milestone closes; D10 (no sRGB round-trip test) in the brief on 2026-11-28, when 2a closed. D4, D5 and most of D3 moved to `later-decisions.md` (D14) on 2026-11-27, or are now in 2b's plan and the code.
+Next number: D11.
 
-## D3: surface configuration (2026-11-27)
+D1–D10 were all recorded by the time milestone 2 closed, on 2026-11-29. Older references to them (in the retired `02-claude.md`, now only in git history, say) resolve here:
 
-- One function builds every surface configuration, from the surface's capabilities and the size. Nothing else mutates it.
+| Entries | Topic | Now in |
+|---|---|---|
+| D1 | The surface clamp, both axes scaled together | Brief, "The virtual framebuffer" |
+| D2 | The framebuffer is always linear | Brief, "The virtual framebuffer"; `CLAUDE.md`, "Presentation" |
+| D3 | One surface configuration builder; resizes applied at the next acquire | Brief, "GEEB draws last" |
+| D4, D5 | Framebuffer sizing modes | `later-decisions.md`, D14 |
+| D6 | Who encodes sRGB: the surface's format list decides | Brief, "GEEB draws last"; `CLAUDE.md`, "Presentation" |
+| D7 | `PresentTarget` | Brief, "GEEB draws last" |
+| D8 | No GEEB overlay | Brief, "GEEB draws last"; `CLAUDE.md`, "Presentation" |
+| D9 | Carts own depth; whole-pixel letterbox offsets | Brief, "The virtual framebuffer"; `CLAUDE.md`, "Presentation" |
+| D10 | No sRGB round-trip test | Brief, "The virtual framebuffer" |
 
-## D6: who encodes sRGB (2026-11-27)
-
-- The surface's format list decides, not the platform: an 8-bit `*Srgb` format where one is offered, so the hardware encodes (desktop Vulkan, most Android surfaces); otherwise an 8-bit unorm format, and the present shader encodes (the web canvas).
-- No `view_formats` until Firefox's canvas support is confirmed (`later-decisions.md`, D15).
-- The shader's curve is the exact inverse of the hardware's sRGB decode.
-- This replaces the brief's "SDR output" bullet.
-
-## D7: the present target (2026-11-27)
-
-- `PresentTarget`, an opaque type from `geeb_wgpu` (named on 2026-11-27; drafted as "the output key"): the view format, and who encodes as an exhaustive enum, so milestone 4's encodings fail to compile in the present until they're handled.
-- Only surface configuration creates one, and `Frame` carries it. The presenter rebuilds its pipelines when it changes. Carts never see it.
-
-## D9: depth and letterboxing (2026-11-27)
-
-- GEEB provides no depth target; carts create their own at the framebuffer's size. This replaces the brief's "Depth" bullet.
-- Letterbox offsets are `floor((W - w * s) / 2)`, so an odd pixel goes to the right or bottom bar. The bars are black.
+Work milestone 2 handed over is in the receiving milestones' plans, marked "from milestone 2", or in `later-decisions.md`.
