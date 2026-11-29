@@ -22,6 +22,7 @@ use winit::{application::ApplicationHandler, error::EventLoopError, event::Windo
 mod async_mailbox;
 mod wgpu_mailbox;
 pub(crate) mod tick_clock;
+pub(crate) mod frame_timing;
 
 mod cart_engine;
 pub(crate) use cart_engine::CartState;
@@ -35,7 +36,7 @@ pub(crate) use report::report_fatal_err_with;
 #[cfg(feature = "diagnostics")]
 pub(crate) mod diagnostics;
 
-use crate::{Cart, cart::{CartInit, CartReport, Requests}, config::{CartConfig, WindowSettings}, runtime::{cart_engine::CartEngine, wgpu_mailbox::WgpuMailbox}};
+use crate::{Cart, cart::{CartInit, CartReport, Requests}, config::{CartConfig, WindowSettings}, runtime::{cart_engine::CartEngine, wgpu_mailbox::WgpuMailbox, frame_timing::FrameTiming}};
 
 /// The winit application that runs a cart.
 pub(crate) struct Runtime<T: Cart> {
@@ -69,6 +70,10 @@ pub(crate) struct Runtime<T: Cart> {
 
     /// The window, created on the first `can_create_surfaces`.
     window: Option<Arc<dyn Window>>,
+
+    /// The timing of the frame being drawn and the last one presented,
+    /// marked by `on_redraw` and lent to every context.
+    frame_timing: FrameTiming,
 
     /// Scenarios to run while the GPU request is pending.
     #[cfg(feature = "diagnostics")]
@@ -106,6 +111,7 @@ impl<T: Cart + 'static> Runtime<T> {
             wgpu:    WgpuCtx::new(display, config.presentation),
             window_settings: config.window,
             window:  None,
+            frame_timing: FrameTiming::default(),
 
             #[cfg(feature = "diagnostics")]
             startup_diagnostics: config.diagnostics
@@ -150,7 +156,7 @@ impl<T: Cart + 'static> ApplicationHandler for Runtime<T> {
             return;
         }
         if let Some(deadline) = self.cart.run_deadline() {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+            event_loop.set_control_flow(ControlFlow::WaitUntil(deadline.to_instant()));
         } else {
             event_loop.set_control_flow(ControlFlow::Wait);
         }
@@ -259,7 +265,7 @@ impl<T: Cart + 'static> Runtime<T> {
         event_loop: &dyn ActiveEventLoop,
     ) {
         let Some(gpu) = self.wgpu.gpu() else { return; };
-        match self.cart.init(gpu) {
+        match self.cart.init(gpu, &self.frame_timing) {
             Ok(requests) => self.handle_requests(event_loop, requests),
             Err(err) => self.report_fatal_err(&err)
         }

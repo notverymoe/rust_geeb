@@ -40,15 +40,11 @@ pub use wgpu as wgpu;
 ///
 /// On web, `Instant` reads `performance.now()`, which browsers coarsen: to
 /// 1 ms in Firefox, and to 100 µs plus jitter in Chrome without cross-origin
-/// isolation. `dt`, and anything a cart measures with these types, has that
-/// resolution there.
-pub mod time {
-    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
-    pub use web_time::{Instant, Duration};
-
-    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-    pub use std::time::{Instant, Duration};
-}
+/// isolation. Anything a cart measures with these types has that resolution
+/// there. A redraw's `dt` comes from the document timeline instead, which
+/// counts the display's refreshes (rounded to 1 ms in Firefox), so a slow
+/// frame isn't followed by a catch-up burst.
+pub mod time;
 
 pub use cart::{Cart, PreparedCart, CartInit, CartReport, CartCtx, CartEvent};
 
@@ -61,5 +57,6 @@ pub use cart::{Cart, PreparedCart, CartInit, CartReport, CartCtx, CartEvent};
 #[cfg(feature = "diagnostics")]
 pub mod diagnostics {
     pub use crate::runtime::diagnostics::{PendingSurface, StartupDiagnostics, Diagnostic};
+    pub use crate::runtime::frame_timing::{ FrameTiming, FrameCheckpoints };
     pub use geeb_wgpu::SimulatedAcquire;
 }

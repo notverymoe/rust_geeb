@@ -234,6 +234,7 @@ impl Cart for DiagnosticCart {
             dt: Some(dt),
             since_tick: now.duration_since(self.last_tick),
             since_previous: now.duration_since(self.last_run),
+            started: now,
         };
         self.last_tick = now;
         self.last_run = now;
@@ -259,6 +260,7 @@ impl Cart for DiagnosticCart {
                 dt: None,
                 since_tick: now.duration_since(self.last_tick),
                 since_previous: now.duration_since(self.last_run),
+                started: now,
             };
             self.last_run = now;
             self.last_kind = Some(RunKind::Draw);

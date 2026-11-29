@@ -3,6 +3,8 @@
 
 use geeb_wgpu::GpuState;
 
+use crate::runtime::frame_timing::FrameTiming;
+
 #[cfg(feature = "diagnostics")]
 use crate::runtime::diagnostics::Diagnostic;
 
@@ -48,24 +50,33 @@ pub struct CartCtx<'a> {
     /// `draw` is called.
     #[cfg(feature = "diagnostics")]
     pub(crate) drawn_tick: bool,
+
+    /// The timing of the frame being drawn and the last one presented.
+    #[cfg(feature = "diagnostics")]
+    pub(crate) frame_timing: &'a FrameTiming,
 }
 
 impl<'a> CartCtx<'a> {
 
     /// Creates the context for one callback.
     ///
-    /// `drawn_tick` is whether the run draws. It's only kept with the
-    /// `diagnostics` feature.
+    /// `drawn_tick` is whether the run draws, and `frame_timing` the
+    /// runtime's frame timing. Both are only kept with the `diagnostics`
+    /// feature.
     pub(crate) const fn new(
         requests: &'a mut Requests,
         gpu: &'a GpuState,
         encoder: &'a mut wgpu::CommandEncoder,
         framebuffer: &'a wgpu::TextureView,
-        drawn_tick: bool
+        drawn_tick: bool,
+        frame_timing: &'a FrameTiming,
     ) -> Self {
 
         #[cfg(not(feature = "diagnostics"))]
-        let _ = drawn_tick;
+        {
+            let _ = drawn_tick;
+            let _ = frame_timing;
+        }
 
         Self {
             requests,
@@ -74,6 +85,8 @@ impl<'a> CartCtx<'a> {
             framebuffer,
             #[cfg(feature = "diagnostics")]
             drawn_tick,
+            #[cfg(feature = "diagnostics")]
+            frame_timing,
         }
     }
 
@@ -148,6 +161,23 @@ impl<'a> CartCtx<'a> {
     pub const fn drawn_tick(&self) -> bool {
         self.drawn_tick
     }
+
+    /// Returns the timing of the frame being drawn and of the last one
+    /// presented: when `RedrawRequested` arrived, when the acquire returned,
+    /// and when the present was called and returned.
+    ///
+    /// [`FrameTiming::current`] is the frame this run draws, in both `tick`
+    /// and `draw`, and `None` in init and on the fallback tick.
+    /// [`FrameTiming::previous`] is the last frame that presented.
+    ///
+    /// This is for timing carts checking GEEB's loop. Game code shouldn't
+    /// depend on it: `dt` already carries what a game needs.
+    #[must_use]
+    #[cfg(feature = "diagnostics")]
+    pub const fn frame_timing(&self) -> &FrameTiming {
+        self.frame_timing
+    }
+    
 
     /// Asks GEEB to exit once this run ends.
     pub const fn exit(&mut self) {

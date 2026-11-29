@@ -16,6 +16,7 @@ How to build and package for Android (the tooling, and NativeActivity or GameAct
 - The manifest sets the Back opt-out and broad `configChanges`.
 - There's a plan for winit's `RecreationAttempt`: `android_main` can run again in a live process when the activity reopens, and the second `EventLoop::new` fails (winit #3325). *(From milestone 1, 2026-11-24.)*
 - Milestone 3's timing cart runs on the device, and its frame intervals are recorded alongside desktop and web.
+- The device's Vulkan extensions are logged, including `VK_EXT_present_timing` (Android 17 and later) and `VK_GOOGLE_display_timing`, as input to `later-decisions.md` D18. If milestone 3 adopted an idle tick cadence, its battery cost while the app is stopped is checked here. *(From milestone 3, 2026-11-29.)*
 - The order of winit's lifecycle callbacks on suspend, resume and Back is logged, as input to milestone 7. Timestamps compare when a save starts and finishes with Java's `onPause` and `onStop`.
 - A frame blocked in acquire or present doesn't cause an ANR. Acquire comes before `tick`, so a block there holds the main thread as long as one in present. *(Acquire added from milestone 1, 2026-11-25.)*
 - CI checks the Android target from here on, so it keeps building.

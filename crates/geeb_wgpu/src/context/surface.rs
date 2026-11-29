@@ -275,12 +275,10 @@ impl UnconfiguredSurface {
     ///
     /// Presentation uses Fifo, the composite alpha mode is chosen
     /// automatically (opaque where the surface supports it), and the maximum
-    /// frame latency is 2.
+    /// frame latency comes from the presentation settings.
     ///
     /// The size is clamped to the device's `max_texture_dimension_2d`; see
     /// [`aspect_clamp_max_dim`](config::aspect_clamp_max_dim).
-    ///
-    /// The presentation settings aren't used yet.
     ///
     /// # Errors
     ///

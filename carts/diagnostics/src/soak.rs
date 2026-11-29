@@ -15,11 +15,18 @@
 //! of messages while the console is closed, so logging every run at a high
 //! refresh rate pushes the script's results out. The soak ends with a
 //! summary line.
+//!
+//! The summary includes game time over wall time, from the soak's first
+//! tick to its last. Runs that start within `min_dt` of the last tick don't
+//! tick, and the next tick's `dt` covers the time, so it should read 1. Only
+//! the `max_dt` clamp drops game time: a hidden tab, throttled to about a
+//! tick a second, reads well below 1. The summary also gives the ratio with
+//! the clamped time added back, which should read 1 everywhere.
 
 use geeb::time::{Duration, Instant};
 
 use crate::{
-    HITCH_FACTOR, SOAK, SOAK_LOG_ALL,
+    HITCH_FACTOR, MAX_DT, SOAK, SOAK_LOG_ALL,
     run::{Run, RunKind, millis},
 };
 
@@ -96,6 +103,18 @@ pub(crate) struct Soak {
 
     /// The number of Ticks in a row so far, ending with the last run.
     tick_streak: u32,
+
+    /// When the soak's first and latest ticking runs started, by the cart's
+    /// clock. Game time is counted between them, so the first tick's `dt`,
+    /// which covers time before the soak, is left out. `None` until the
+    /// first tick.
+    ticked: Option<(Instant, Instant)>,
+
+    /// The `dt`s of every tick after the first.
+    game_time: Duration,
+
+    /// The time the `max_dt` clamp left out of those `dt`s.
+    clamped: Duration,
 }
 
 impl Soak {
@@ -116,6 +135,9 @@ impl Soak {
             typical: None,
             hitches: 0,
             tick_streak: 0,
+            ticked: None,
+            game_time: Duration::default(),
+            clamped: Duration::default(),
         }
     }
 
@@ -159,12 +181,43 @@ impl Soak {
             self.coalesced += 1;
         }
         self.longest_gap = self.longest_gap.max(run.since_previous);
+        if let Some(dt) = run.dt {
+            self.track_game_time(run, dt);
+        }
 
         let time_ok = run.dt_covers_since_tick();
         if !time_ok {
             self.dt_misses += 1;
         }
         time_ok
+    }
+
+    /// Adds a ticking run's `dt` to the game time, and the time the `max_dt`
+    /// clamp left out of it, unless it's the soak's first tick.
+    ///
+    /// The clamped time comes from the cart's own clock, so it's only as
+    /// exact as [`DT_TOLERANCE`](crate::DT_TOLERANCE).
+    fn track_game_time(&mut self, run: &Run, dt: Duration) {
+        match &mut self.ticked {
+            None => self.ticked = Some((run.started, run.started)),
+            Some((_, latest)) => {
+                *latest = run.started;
+                self.game_time += dt;
+                self.clamped += run.since_tick.saturating_sub(MAX_DT);
+            }
+        }
+    }
+
+    /// Returns game time over wall time between the soak's first and latest
+    /// ticks, without and with the clamped time added back, or `None` before
+    /// two ticks have run.
+    fn game_time_ratios(&self) -> Option<(f64, f64)> {
+        let (first, latest) = self.ticked?;
+        let wall = latest.duration_since(first).as_secs_f64();
+        (wall > 0.0).then(|| (
+            self.game_time.as_secs_f64() / wall,
+            (self.game_time + self.clamped).as_secs_f64() / wall,
+        ))
     }
 
     /// Updates the typical redraw interval, and returns whether the run was
@@ -236,5 +289,12 @@ impl Soak {
             millis(self.longest_gap),
             self.dt_misses,
         );
+        match self.game_time_ratios() {
+            Some((ratio, unclamped)) => log::info!(
+                "soak game time over wall time: {ratio:.4}, or {unclamped:.4} with the {} the max_dt clamp dropped added back",
+                millis(self.clamped),
+            ),
+            None => log::info!("soak game time over wall time: unknown, fewer than two ticks"),
+        }
     }
 }

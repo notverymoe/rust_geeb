@@ -52,9 +52,10 @@ The event mapping is in `android.md`.
 - **Stacked throttles** (frame callbacks plus WSI blocking) have collapsed Fifo to a third of the refresh rate in one report.
 - **Plans:**
   - Log the acquire and present times, redraw gaps, `dt`, the present mode, and the compositor, driver and Mesa versions. A `wl_registry` dump of the advertised protocols would need the Wayland `platform/` crate.
-  - Treat acquire plus present, or a redraw gap, above max(4 × the period, 250 ms) as a stall: don't feed it to `dt` smoothing.
+  - ~~Treat acquire plus present, or a redraw gap, above max(4 × the period, 250 ms) as a stall: don't feed it to `dt` smoothing.~~ Superseded: milestone 3a logs a stall above `max_dt`, and `dt` has no smoothing (milestone 3's D4).
   - The test matrix: KWin 6.8 with commit-timing on and off; AMD with Mesa 26.2, and NVIDIA 595; 60 Hz and 144 Hz; VRR on and off; windowed, hidden, minimised and occluded.
   - Keep Fifo. Mailbox isn't a Wayland fix.
-  - With VRR on, intervals vary continuously, so `dt` smoothing's snap to a refresh period must be able to give up.
-  - Stop requesting redraws while occluded, and let the fallback tick run the cart.
-- **Open:** does beta.4 deliver `Occluded` on Wayland (from xdg's `suspended` state)? Does KWin ever stop frame callbacks for a fully covered window? NVIDIA's WSI didn't block when hidden, but only because GEEB never reached it: winit held the redraws.
+  - ~~With VRR on, intervals vary continuously, so `dt` smoothing's snap to a refresh period must be able to give up.~~ Moot while `dt` stays raw (milestone 3's D4); `later-decisions.md` D17 keeps the rule for a revisit.
+  - ~~Stop requesting redraws while occluded.~~ Dropped 2026-12-01 (milestone 3a): winit doesn't send `Occluded` on Wayland, Windows or Android, and KWin keeps frame callbacks going to covered windows, so GEEB renders while covered.
+- **`Occluded` in beta.4** (checked in the source, 2026-12-01): `winit-core`'s docs list it as unsupported on Android, Wayland, Windows and Orbital, and `winit-wayland` has no sender (0.29 added one from xdg-shell's `suspended` state, then disabled it). X11 sends it from `VisibilityNotify` when fully obscured, and web as above. The Windows and Android backends weren't checked beyond the docs.
+- **Open:** does KWin ever stop frame callbacks for a fully covered window? NVIDIA's WSI didn't block when hidden, but only because GEEB never reached it: winit held the redraws.

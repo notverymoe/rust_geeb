@@ -4,7 +4,7 @@
 use geeb_wgpu::{Acquire, SkipReason};
 use winit::event_loop::ActiveEventLoop;
 
-use crate::{Cart, runtime::{Runtime, report::report_fatal_err_with}};
+use crate::{Cart, runtime::{Runtime, report::report_fatal_err_with}, time::Timestamp};
 
 impl<T: Cart + 'static> Runtime<T> {
 
@@ -22,30 +22,59 @@ impl<T: Cart + 'static> Runtime<T> {
         &mut self,
         event_loop: &dyn ActiveEventLoop,
     ) {
+        self.frame_timing.mark_redraw();
+        if !self.on_redraw_inner(event_loop) {
+            self.frame_timing.mark_present_abandoned();
+        }
+    }
+
+    fn on_redraw_inner(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+    ) -> bool {
         // Early return if we're not/can't run
         if self.failed || !self.cart.is_running() {
-            return;
+            return false;
         }
 
         let mut surface_lost = false;
-        match self.wgpu.acquire() {
+        let presented = match self.wgpu.acquire() {
             Ok(Acquire::Frame(frame)) => {
-                let Some(requests) = self.cart.run(frame.gpu(), Some(&frame)) else { return; };
+                self.frame_timing.mark_acquired();
+                let ran_at = Timestamp::now_animation();
+                let Some(requests) = self.cart.run(
+                    ran_at,
+                    frame.gpu(), 
+                    Some(&frame), 
+                    &self.frame_timing
+                ) else { return false; };
+
                 if let Some(window) = &self.window {
                     window.pre_present_notify();
+
+                    self.frame_timing.mark_present_called();
                     frame.present();
+                    self.frame_timing.mark_present_finished();
+
                     window.request_redraw();
+
+                    self.handle_requests(event_loop, requests);
+                    true
+                } else {
+                    self.handle_requests(event_loop, requests);
+                    false
                 }
-                self.handle_requests(event_loop, requests);
             },
             Ok(Acquire::Skip(SkipReason::Timeout)) => {
                 if let Some(window) = &self.window {
                     window.request_redraw();
                 }
+                false
             }
-            Ok(Acquire::Skip(_)) => {}, // Skip, render nothing this time
+            Ok(Acquire::Skip(_)) => { false }, // Skip, render nothing this time
             Ok(Acquire::SurfaceLost) => {
                 surface_lost = true;
+                false
             },
             Err(err) => {
                 // The match still holds the borrow of `self.wgpu` from
@@ -54,12 +83,15 @@ impl<T: Cart + 'static> Runtime<T> {
                 // set `failed` by hand instead.
                 report_fatal_err_with(&self.report, &err);
                 self.failed = true;
+                false
             },
-        }
+        };
 
         if surface_lost {
             self.on_surface_lost();
         }
+
+        presented
     }
 
     /// Runs the fallback tick: the cart's `tick` without a `draw`, for when
@@ -70,7 +102,12 @@ impl<T: Cart + 'static> Runtime<T> {
     /// tick's update.
     pub(super) fn on_tick(&mut self, event_loop: &dyn ActiveEventLoop) {
         let Some(gpu) = self.wgpu.gpu() else { return; };
-        let Some(requests) = self.cart.run(gpu, None) else { return };
+        let Some(requests) = self.cart.run(
+            Timestamp::now_fallback(),
+            gpu, 
+            None, 
+            &self.frame_timing
+        ) else { return };
 
         // Restarts the redraw loop after a transient skip. A hidden window just
         // holds the request until it's visible again.

@@ -234,10 +234,10 @@ pub enum ExitReason {
 
 **Tonemapping and exposure:**
 
-- Tonemapping is a utility pass in `geeb_draw`, not part of the present. A 3D cart renders its scene into its own `Rgba16Float` target (about 1.8 MB at 640×360), runs the tonemap pass from there into the framebuffer with an exposure, then draws its UI on top. 2D carts skip it, and their colours land as authored.
+- Tonemapping, if GEEB provides it, is a utility pass in `geeb_draw`, not part of the present. A 3D cart renders its scene into its own `Rgba16Float` target (about 1.8 MB at 640×360), runs the tonemap pass from there into the framebuffer with an exposure, then draws its UI on top. 2D carts skip it, and their colours land as authored.
 - Doing it in the present would expose and tonemap the UI along with the scene (a HUD that brightens in dark rooms). Fixing that there would need a second UI layer composited by the present, which is more API than one utility call.
 - Exposure is a parameter of the pass, set by the cart each frame.
-- **Curves:** Khronos PBR Neutral first. It's 1:1 below its knee and only compresses highlights above it, so SDR-authored textures look as authored under neutral lighting. ACES follows later. Both target the output headroom. Khronos only specifies sRGB output so far, so Neutral's HDR variant (the shoulder moved up to the headroom) is GEEB's own.
+- **The curve is undecided, and the utility isn't a requirement.** The candidates and their tradeoffs are in [later-decisions.md](milestones/later-decisions.md) (D16). Whichever ships targets the output headroom, with one function for SDR and HDR. If it isn't built when a cart first needs it, it's rescheduled, and that cart runs its own pass. *(Changed 2026-11-27.)*
 - **Custom tonemappers** need no plug-in API: the cart writes its own pass in place of the utility, reading the headroom.
 - **Eye adaptation** is a utility too: GEEB measures and the cart decides. A compute pass builds a log-luminance histogram of the scene target and reads it back asynchronously; arriving a frame or two late doesn't matter at adaptation speeds. The cart turns it into exposure with its own policy (speed, clamps, compensation, metering range). A histogram can meter on a percentile range, ignoring the brightest and darkest bins, which a mip-chain average can't. Compute shaders are available on every target, since there's no WebGL2 path.
 
@@ -476,7 +476,7 @@ The first version stays small. Anything not needed by the milestones or the firs
 - A fixed-step accumulator utility, once a cart needs it.
 - Optional `first` and `last` cart hooks (after GEEB's between-tick work but before events, and after submit and present), if a cart's `tick` gets tangled. Default empty methods, so adding them doesn't break carts.
 - Mouse input, the virtual cursor and cursor ownership.
-- The tonemap pass (Khronos PBR Neutral, then ACES) and the eye adaptation utility, when a cart lights a scene beyond SDR.
+- An optional tonemap pass (curve undecided; [later-decisions.md](milestones/later-decisions.md), D16) and the eye adaptation utility, when a cart lights a scene beyond SDR.
 - Text input and an on-screen keyboard.
 - The rebinding tool.
 - VFS mod overlays.
@@ -514,7 +514,7 @@ I build the milestones; you advise, review and write unit tests. Each milestone 
 |---|---|---|---|
 | 1 | Runtime skeleton | Does one code path survive async GPU setup and surface loss, on native and web? | – |
 | 2 | Presentation, in two parts: 2a, presentation paths; 2b, scaling and resizing | Does the virtual framebuffer look right on every platform and scale factor? | 1 |
-| 3 | Frame timing baseline | What do real frame intervals look like, how much smoothing does `dt` need, and how should the loop treat long blocks? | 1, 2 |
+| 3 | Frame timing baseline, in two parts: 3a, measuring the loop; 3c, frame statistics (3b, hitch compensation, was retired) | What do real frame intervals look like, how much smoothing does `dt` need, and how should the loop treat long blocks? | 1, 2 |
 | 4 | HDR output | Can GEEB present HDR correctly on each native platform, with the brightness and metadata each driver needs? | 1, 2 |
 | 5 | Device loss | Does a lost device produce exactly one fatal report on native and web, through the final device-creation path? | 1, 4 |
 | 6 | Android bring-up | Does the runtime run on a device, and what does Android's lifecycle look like from inside it? | 1, 3 |
@@ -524,7 +524,7 @@ I build the milestones; you advise, review and write unit tests. Each milestone 
 | 10 | Audio on web | Does Kira work in the browser, and do gesture rules (autoplay, fullscreen) shape the API? | 1, 8 |
 | 11 (later) | Basis on WASM | Is `basisu` correct, small and robust in the browser? | – |
 
-**Renumbering:** on 2026-11-21, the old milestone 1 split into 1, 2 and 4 (old 2 → 3, 3 → 5, 4 → 6, 5 → 7, 6 → 8, 7 → 9, 8 → 10). On 2026-11-25, device loss was inserted as 5 (old 5 → 6, 6 → 7, 7 → 8, 8 → 9, 9 → 10, 10 → 11). Notes dated before either use the older numbers. On 2026-11-27, milestone 2 split into parts 2a and 2b, with no renumbering; a later milestone that builds on 2 builds on both parts.
+**Renumbering:** on 2026-11-21, the old milestone 1 split into 1, 2 and 4 (old 2 → 3, 3 → 5, 4 → 6, 5 → 7, 6 → 8, 7 → 9, 8 → 10). On 2026-11-25, device loss was inserted as 5 (old 5 → 6, 6 → 7, 7 → 8, 8 → 9, 9 → 10, 10 → 11). Notes dated before either use the older numbers. On 2026-11-27, milestone 2 split into parts 2a and 2b, and on 2026-11-29, milestone 3 into 3a and 3b, with no renumbering; a later milestone that builds on a split one builds on all its parts. On 2026-12-01, 3b was retired (hitch compensation went to `milestones/later-decisions.md`, D21), and frame statistics split out of 3a as 3c; 3b's letter isn't reused.
 
 **Measured results:** as milestones finish, their answers go here, replacing speculation elsewhere in this brief.
 

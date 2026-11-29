@@ -5,7 +5,7 @@ use std::error::Error;
 
 use geeb_wgpu::{Frame, GpuState, Presenter};
 
-use crate::{Cart, CartCtx, CartEvent, CartInit, cart::Requests, runtime::tick_clock::TickClock, time::{Duration, Instant}};
+use crate::{Cart, CartCtx, CartEvent, CartInit, cart::Requests, runtime::{frame_timing::FrameTiming, tick_clock::TickClock}, time::{Duration, Timestamp}};
 
 /// Where the cart is in its lifecycle.
 #[derive(Debug)]
@@ -94,6 +94,7 @@ impl<T: Cart> CartEngine<T> {
     pub(crate) fn init(
         &mut self,
         gpu: &GpuState,
+        frame_timing: &FrameTiming,
     ) -> Result<Requests, CartStartError> {
         let init = match std::mem::replace(&mut self.state, CartState::Failed) {
             CartState::NotReady(init) => init,
@@ -115,10 +116,11 @@ impl<T: Cart> CartEngine<T> {
             gpu,
             &mut encoder,
             presenter.framebuffer().view(),
-            false
+            false,
+            frame_timing,
         ))?);
         self.presenter = Some(presenter);
-        self.timer.reset();
+        self.timer.reset_at(Timestamp::now_fallback());
         gpu.queue().submit([encoder.finish()]);
         Ok(requests)
     }
@@ -126,8 +128,10 @@ impl<T: Cart> CartEngine<T> {
     /// Runs the cart once, submits its work, and returns the requests it
     /// made.
     ///
-    /// `frame` is the acquired surface texture on a redraw, and `None` on
-    /// the fallback tick. The [`TickClock`] decides whether the run ticks. A
+    /// `ran_at` is the run's time: [`Timestamp::now_animation`] on a redraw,
+    /// and [`Timestamp::now_fallback`] on the fallback tick. `frame` is the
+    /// acquired surface texture on a redraw, and `None` on the fallback
+    /// tick. The [`TickClock`] decides whether the run ticks. A
     /// redraw calls `tick` and then `draw`, but skips `tick` when it follows
     /// an undrawn fallback tick, or when it starts less than `min_dt` after
     /// the last tick. The fallback tick only calls `tick`, unless it starts
@@ -148,12 +152,14 @@ impl<T: Cart> CartEngine<T> {
     /// or if the run neither ticks nor draws.
     pub(crate) fn run(
         &mut self,
+        ran_at: Timestamp,
         gpu: &GpuState,
-        frame: Option<&Frame<'_>>
+        frame: Option<&Frame<'_>>,
+        frame_timing: &FrameTiming,
     ) -> Option<Requests> {
         let (CartState::Running(cart), Some(presenter)) = (&mut self.state, &mut self.presenter) else { return None; };
 
-        let dt = self.timer.begin_run(frame.is_some());
+        let dt = self.timer.begin_run_at(ran_at, frame.is_some());
 
         // Check if we actually run anything, otherwise return
         if dt.is_none() && frame.is_none() {
@@ -170,7 +176,8 @@ impl<T: Cart> CartEngine<T> {
             gpu,
             &mut encoder,
             presenter.framebuffer().view(),
-            frame.is_some()
+            frame.is_some(),
+            frame_timing
         );
 
         if reconfigured {
@@ -191,7 +198,7 @@ impl<T: Cart> CartEngine<T> {
 
     /// Returns when the fallback tick is due while the cart is running, and
     /// `None` otherwise, when the event loop should wait for events.
-    pub(crate) fn run_deadline(&self) -> Option<Instant> {
+    pub(crate) fn run_deadline(&self) -> Option<Timestamp> {
         self.is_running().then_some(self.timer.deadline())
     }
 

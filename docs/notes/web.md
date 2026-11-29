@@ -28,7 +28,8 @@ Researched 2026-11-20/21. Re-check browser support with each release.
 
 ## Timing and activation
 
-- **Clock precision:** `performance.now()` is quantised to 1 ms in Firefox and 100 µs in Chrome, and is finer when cross-origin isolated. Fingerprinting resistance (`privacy.resistFingerprinting`, LibreWolf, Tor Browser) makes it coarser still. Firefox is the worst case for milestone 3.
+- **Clock precision:** `performance.now()` is quantised to 1 ms in Firefox and 100 µs in Chrome, and is finer when cross-origin isolated (measured: 20 µs in Firefox). Firefox is the worst case for milestone 3.
+- **The document timeline** (`document.timeline.currentTime`, measured 2026-11-30): inside a `requestAnimationFrame` callback it equals the callback's timestamp, in both browsers. It's the frame's vsync-aligned time, so it counts refreshes and shows no catch-up bursts; it's fixed for the whole frame and stale outside one. Firefox rounds it to 1 ms even when isolated. At the callback it runs behind `performance.now()` by about 12 ms in Firefox and 0.3 ms in Chrome, at 60 Hz. GEEB's redraw `dt` comes from it (milestone 3's D10).
 - **Hidden tabs** pause `requestAnimationFrame` and throttle timers to about once a second.
 - **User activation** is time-based: 5 s in Chrome, and Firefox's `dom.user_activation.transient.timeout` defaults to 5000 ms. Key presses, clicks and touches count everywhere.
   - **Gamepads:** Chrome counts a button pressed past 75%, seen when the page polls `getGamepads()`; Firefox doesn't (bugs 1679817, 1740573). So a player with only a pad can't unlock audio or fullscreen in Firefox.

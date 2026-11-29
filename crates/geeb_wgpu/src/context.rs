@@ -32,11 +32,17 @@ use slots::{GpuSlot, SurfaceSlot};
 /// results. Without the feature nothing can be queued, so it's always empty
 /// and takes no space.
 #[cfg(not(feature = "diagnostics"))]
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct SimulatedQueue;
 
 #[cfg(not(feature = "diagnostics"))]
 impl SimulatedQueue {
+
+    /// Returns the empty stand-in. It matches the diagnostics queue's `new`,
+    /// so `WgpuCtx::new` has one code path.
+    const fn new() -> Self {
+        Self
+    }
 
     /// Returns `None`: without the `diagnostics` feature, every acquire uses
     /// the surface's own result.
@@ -127,7 +133,7 @@ impl WgpuCtx {
             gpu: GpuSlot::Unrequested,
             surface_needs_reconfigure: false,
             was_lost: false,
-            simulated: SimulatedQueue::default(),
+            simulated: SimulatedQueue::new(),
             surface: SurfaceSlot::None,
             size: None,
             settings,
@@ -163,6 +169,18 @@ impl WgpuCtx {
     #[must_use]
     pub const fn has_gpu(&self) -> bool {
         self.gpu.ready().is_some()
+    }
+
+    /// Returns the swapchain's maximum frame latency, as the surface
+    /// configuration uses it: [`PresentSettings::maximum_frame_latency`]
+    /// clamped to 1 or 2.
+    ///
+    /// It's how many frames the swapchain is asked to queue ahead of the
+    /// display. Not every presentation path keeps to it: XWayland queued two
+    /// frames at a latency of 1. It has no effect on web.
+    #[must_use]
+    pub fn maximum_frame_latency(&self) -> u32 {
+        self.settings.maximum_frame_latency.clamp(1, 2)
     }
 
 }

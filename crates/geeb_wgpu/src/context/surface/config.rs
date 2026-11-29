@@ -17,9 +17,9 @@ use crate::{PresentSettings, SurfaceConfigurationError, present::{PresentEncodin
 /// This is the one place a configuration is built (D3): the first configure
 /// and every resize call it. The format and encoding come from
 /// [`select_format`], and the size is clamped by [`aspect_clamp_max_dim`].
-/// The rest is fixed: Fifo, a maximum frame latency of 2, the sRGB colour
-/// space, no extra view formats, and the alpha mode chosen by wgpu (opaque
-/// where the surface supports it).
+/// The maximum frame latency comes from the settings, clamped to 1 or 2.
+/// The rest is fixed: Fifo, the sRGB colour space, no extra view formats,
+/// and the alpha mode chosen by wgpu (opaque where the surface supports it).
 ///
 /// It's pure, so it's tested without a device. Configurations built from the
 /// same inputs compare equal, which is how a resize tells whether anything
@@ -34,7 +34,7 @@ pub(super) fn create_surface_configuration(
     dim_limit: u32,
     width: u32,
     height: u32,
-    _settings: &PresentSettings,
+    settings: &PresentSettings,
 ) -> Result<(wgpu::SurfaceConfiguration, PresentTarget), SurfaceConfigurationError> {
 
     let Ok((format, encoding)) = select_format(formats) else {
@@ -57,7 +57,7 @@ pub(super) fn create_surface_configuration(
             width,
             height,
             present_mode: wgpu::PresentMode::Fifo,
-            desired_maximum_frame_latency: 2,
+            desired_maximum_frame_latency: settings.maximum_frame_latency.clamp(1, 2),
             alpha_mode: wgpu::CompositeAlphaMode::Auto,
             view_formats: Vec::new(),
             color_space: wgpu::SurfaceColorSpace::Srgb,

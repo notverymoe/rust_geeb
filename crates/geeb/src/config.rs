@@ -17,9 +17,14 @@ pub use geeb_wgpu::PresentSettings as PresentSettings;
 pub struct CartConfig {
     /// The largest `dt` a tick sees, and the fallback tick's interval: when
     /// no run has started for this long, GEEB ticks the cart anyway.
-    /// Defaults to 50 ms. A value below `min_dt` is raised to it.
+    /// Defaults to 53 ms. A value below `min_dt` is raised to it.
     ///
-    /// Below about `1 / max_dt` frames per second (20 fps by default), most
+    /// The default is kept off whole numbers of refreshes at common rates
+    /// (60, 120, 144, 165, 180 and 240 Hz). A frame that misses refreshes then
+    /// never lands exactly on the clamp, where its redraw would race the
+    /// fallback tick.
+    ///
+    /// Below about `1 / max_dt` frames per second (19 fps by default), most
     /// ticks are clamped fallback ticks and game time runs slow. Raising it
     /// lowers that threshold, at the cost of larger `dt`s.
     pub max_dt: Duration,
@@ -47,9 +52,9 @@ pub struct CartConfig {
 impl Default for CartConfig {
     fn default() -> Self {
         Self { 
-            max_dt: Duration::from_millis(50),
+            max_dt: Duration::from_millis(53),
             min_dt: Duration::from_millis( 1),
-            presentation: PresentSettings,
+            presentation: PresentSettings::default(),
             window:       WindowSettings::default(),
 
             #[cfg(feature = "diagnostics")]

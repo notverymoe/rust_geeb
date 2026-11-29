@@ -141,7 +141,7 @@ fn clamp_puts_the_longer_axis_on_the_limit() {
 /// the size as given, and GEEB's fixed choices for everything else.
 #[test]
 fn configuration_within_the_limit() {
-    let (config, target) = create_surface_configuration(&[Bgra8Unorm, Bgra8UnormSrgb], LIMIT as u32, 1920, 1080, &PresentSettings)
+    let (config, target) = create_surface_configuration(&[Bgra8Unorm, Bgra8UnormSrgb], LIMIT as u32, 1920, 1080, &PresentSettings::default())
         .expect("an sRGB format is offered");
 
     assert_eq!(config, wgpu::SurfaceConfiguration {
@@ -162,7 +162,7 @@ fn configuration_within_the_limit() {
 /// configured past the device's limit.
 #[test]
 fn configuration_is_clamped() {
-    let (config, _) = create_surface_configuration(&[Rgba8Unorm], LIMIT as u32, 9600, 5400, &PresentSettings)
+    let (config, _) = create_surface_configuration(&[Rgba8Unorm], LIMIT as u32, 9600, 5400, &PresentSettings::default())
         .expect("a plain format is offered");
     assert_eq!((config.width, config.height), (8192, 4608));
 }
@@ -170,8 +170,33 @@ fn configuration_is_clamped() {
 /// Without any 8-bit format, there's no configuration.
 #[test]
 fn configuration_needs_an_8bit_format() {
-    let result = create_surface_configuration(&[Rgba16Float], LIMIT as u32, 1920, 1080, &PresentSettings);
+    let result = create_surface_configuration(&[Rgba16Float], LIMIT as u32, 1920, 1080, &PresentSettings::default());
     assert!(matches!(result, Err(SurfaceConfigurationError::NoValidConfig)));
+}
+
+/// Builds a configuration that differs from the default only in the
+/// requested frame latency, and returns the latency it was configured with.
+fn configured_latency(requested: u32) -> u32 {
+    let settings = PresentSettings { maximum_frame_latency: requested };
+    let (config, _) = create_surface_configuration(&[Bgra8UnormSrgb], LIMIT as u32, 1920, 1080, &settings)
+        .expect("an sRGB format is offered");
+    config.desired_maximum_frame_latency
+}
+
+/// The frame latency comes from the settings, so a cart's choice reaches the
+/// surface (D8).
+#[test]
+fn configuration_takes_the_frame_latency() {
+    assert_eq!(configured_latency(1), 1);
+    assert_eq!(configured_latency(2), 2);
+}
+
+/// A latency outside 1 and 2 is clamped to the nearer of them (D8).
+#[test]
+fn frame_latency_is_clamped() {
+    assert_eq!(configured_latency(0), 1);
+    assert_eq!(configured_latency(3), 2);
+    assert_eq!(configured_latency(u32::MAX), 2);
 }
 
 /// `Presentation::resize` skips the reconfigure when the rebuilt
@@ -182,7 +207,7 @@ fn configuration_needs_an_8bit_format() {
 #[test]
 fn configurations_compare_by_what_is_configured() {
     let build = |formats: &[TextureFormat], width, height| {
-        create_surface_configuration(formats, LIMIT as u32, width, height, &PresentSettings).expect("an 8-bit format is offered").0
+        create_surface_configuration(formats, LIMIT as u32, width, height, &PresentSettings::default()).expect("an 8-bit format is offered").0
     };
 
     // Both clamp to 8192×4608.

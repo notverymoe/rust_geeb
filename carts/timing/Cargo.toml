@@ -1,0 +1,35 @@
+[package]
+name = "timing"
+description = "A timing cart that runs GEEB's loop freely, slows frames on purpose, and records every run's timing for milestone 3's replay."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+geeb = { workspace = true, features = ["diagnostics"] }
+log = { workspace = true }
+
+# Reading the browser's frame times, and downloading the samples. All three
+# crates are already in the tree through `geeb`; only web-sys features are
+# added.
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+wasm-bindgen = { workspace = true }
+js-sys = { workspace = true }
+web-sys = { workspace = true, features = [
+    "AnimationTimeline",
+    "Blob",
+    "BlobPropertyBag",
+    "Document",
+    "DocumentTimeline",
+    "Element",
+    "EventTarget",
+    "HtmlAnchorElement",
+    "HtmlElement",
+    "Node",
+    "Url",
+    "Window",
+] }
+
+[lints]
+workspace = true

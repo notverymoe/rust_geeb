@@ -67,10 +67,15 @@ impl WgpuCtx {
 
 /// The simulated results queued by [`WgpuCtx::simulate_acquire`], oldest
 /// first.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct SimulatedQueue(VecDeque<SimulatedAcquire>);
 
 impl SimulatedQueue {
+
+    /// Returns an empty queue.
+    pub(super) const fn new() -> Self {
+        Self(VecDeque::new())
+    }
 
     /// Takes the oldest queued result, as the surface result it simulates,
     /// or `None` if nothing is queued.

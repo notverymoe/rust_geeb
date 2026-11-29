@@ -29,7 +29,7 @@
 //!   and allowing [`DT_TOLERANCE`]. A Draw long after the last tick,
 //!   following another drawing run, is a redraw GEEB should have ticked.
 
-use geeb::time::Duration;
+use geeb::time::{Duration, Instant};
 
 use crate::{DT_TOLERANCE, MAX_DT, MIN_DT};
 
@@ -63,6 +63,10 @@ pub(crate) struct Run {
 
     /// Wall-clock time since the previous run started.
     pub(crate) since_previous: Duration,
+
+    /// When the run started, by the cart's clock: on entering `tick`, or
+    /// `draw` for a run that didn't tick.
+    pub(crate) started: Instant,
 }
 
 impl Run {
