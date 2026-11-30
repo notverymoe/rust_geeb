@@ -12,6 +12,18 @@
 - **Other v29/v30 changes:** `bind_group_layouts` and `VertexState::buffers` take `Option`s; depth state fields are `Option`; `max_inter_stage_shader_components` became `max_inter_stage_shader_variables`.
 - **`queue.write_buffer` and `write_texture` are staged until the next submit.** Each call allocates its own staging buffer, which is freed once that submission completes. An empty `submit([])` still flushes them, which is why GEEB submits after every callback (or batch of events), even when nothing was recorded.
 - **`InstanceFlags::STRICT_WEBGPU_COMPLIANCE`** limits native to WebGPU's feature set. It's worth having in debug builds.
+- **Surface format order** (milestone 2a, 2026-11-27, from wgpu 30.0.2's source):
+  - Vulkan keeps the driver's order.
+  - The WebGPU backend lists the browser's preferred canvas format first, then the other 8-bit format, then `Rgba16Float` where Chrome's probe passes.
+  - Canvases offer no `*Srgb` formats. GEEB's choice is `select_format` in `geeb_wgpu`.
+- **Pipeline-overridable constants** are set through `PipelineCompilationOptions::constants`, a `&[(&str, f64)]`. The present sets its `u32` `TARGET_ENCODING` override that way, once per pipeline.
+- **Filtering on a single-mip texture** (milestone 2a):
+  - `textureSample` with mag `Nearest` and min `Linear` chooses by scale: nearest when magnifying, which is pixel-exact at integer scales because samples land at (k + 0.5) / s texels, and linear when minifying.
+  - `textureSampleLevel(…, 0.0)` always uses the mag filter, so it can't get that switch.
+- **`Texture::destroy()`** (milestone 2a):
+  - Work already submitted is safe: wgpu frees the texture once the GPU is done with it.
+  - An encoder still holding unsubmitted work that uses the texture fails validation at submit, which is fatal in GEEB. The present destroys the old framebuffer only in `Presenter::prepare`, before any encoder for the run exists.
+- **`TextureView::texture()`** returns the view's texture, so a cart given only the framebuffer's view can still copy into it.
 - **Device loss:** see `milestones/05-device-loss.md`.
 
 ## Colour spaces and HDR

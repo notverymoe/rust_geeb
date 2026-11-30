@@ -1,8 +1,6 @@
 //! What the runtime gets back when it acquires a frame.
 
-use thiserror::Error;
-
-use crate::gpu::GpuState;
+use crate::{gpu::GpuState, present::PresentTarget};
 
 /// Why nothing can be presented this frame.
 ///
@@ -60,21 +58,6 @@ pub enum Acquire<'a> {
     Frame(Frame<'a>),
 }
 
-/// An error that stops frames from being acquired again.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum AcquireError {
-    /// Two acquires in a row reported the surface as lost, with the surface
-    /// recreated in between. This usually means the window itself has gone,
-    /// so recreating the surface again would loop.
-    #[error("surface was lost consecutively without config change")]
-    SurfaceLostRepeatedly,
-
-    /// The device was lost, so nothing more can be rendered. The string is
-    /// the message wgpu reported with the loss.
-    #[error("gpu device was lost: {0}")]
-    DeviceLost(String),
-}
-
 /// A surface texture to render into this frame, with the GPU to render it with.
 ///
 /// A frame borrows its [`WgpuCtx`](crate::WgpuCtx) mutably, so the surface
@@ -90,6 +73,10 @@ pub struct Frame<'a> {
 
     /// The GPU the surface is configured on.
     gpu: &'a GpuState,
+
+    /// How the present writes to this texture: the view format, and who
+    /// encodes. Its surface's configuration chose it.
+    present_target: PresentTarget,
 }
 
 impl Frame<'_> {
@@ -104,47 +91,23 @@ impl Frame<'_> {
     /// paced by the compositor's frame callbacks. This crate has no window, so
     /// it can't do that itself.
     pub fn present(self) {
-        let Frame{ texture, gpu } = self;
+        let Frame{ texture, gpu, present_target: _ } = self;
         gpu.queue().present(texture);
     }
 
-    /// Returns the surface texture to render into.
-    ///
-    /// Its `texture` field is the [`wgpu::Texture`] to create views from.
-    #[must_use]
-    pub const fn texture(&self) -> &wgpu::SurfaceTexture {
-        &self.texture
-    }
-
-    /// Returns the GPU the surface is configured on.
+    /// Returns the GPU the surface is configured on, for the device and queue
+    /// to render this frame with.
     #[must_use]
     pub const fn gpu(&self) -> &GpuState {
         self.gpu
-    }
-
-    /// Returns the adapter the device was opened on.
-    #[must_use]
-    pub const fn adapter(&self) -> &wgpu::Adapter {
-        self.gpu.adapter()
-    }
-
-    /// Returns the device to create this frame's GPU resources on.
-    #[must_use]
-    pub const fn device(&self) -> &wgpu::Device {
-        self.gpu.device()
-    }
-
-    /// Returns the queue to submit this frame's command buffers to.
-    #[must_use]
-    pub const fn queue(&self) -> &wgpu::Queue {
-        self.gpu.queue()
     }
 
 }
 
 impl<'a> Frame<'a> {
 
-    /// Wraps a texture acquired from the surface, with the GPU it was acquired on.
+    /// Wraps a texture acquired from the surface, with the GPU it was acquired
+    /// on and the surface's present target.
     ///
     /// Only the context creates frames, so every frame comes from the surface
     /// that's currently configured.
@@ -152,8 +115,25 @@ impl<'a> Frame<'a> {
     pub(crate) const fn new(
         texture: wgpu::SurfaceTexture,
         gpu: &'a GpuState,
+        present_target: PresentTarget,
     ) -> Self {
-        Self{ texture, gpu }
+        Self{ texture, gpu, present_target }
+    }
+
+    /// Creates a view of the frame's texture in the present target's format,
+    /// for the present pass to render into.
+    #[must_use]
+    pub(crate) fn create_view(&self) -> wgpu::TextureView{
+        self.texture.texture.create_view(&wgpu::TextureViewDescriptor{
+            format: Some(self.present_target.format),
+            ..wgpu::TextureViewDescriptor::default()
+        })
+    }
+
+    /// Returns how the present writes to this frame's texture.
+    #[must_use]
+    pub(crate) const fn present_target(&self) -> PresentTarget {
+        self.present_target
     }
 
 }

@@ -8,7 +8,7 @@
 
 **Dependencies:** none new. Research input: `../notes/web.md` ("Saves") and `../notes/android.md`.
 
-`CartEvent` gets its variants here, and `CartCtx` starts serving `event`; event callbacks are submitted like every other callback, and the events delivered together may share one submit.
+`CartEvent` gets its variants here, and with them `Cart::event` delivery through `CartCtx`. Milestone 2's `FramebufferReconfigured` was deferred with the framebuffer's sizing modes (`later-decisions.md`, D14, 2026-11-27). Event callbacks are submitted like every other callback, and the events delivered together may share one submit.
 
 ## Done when
 

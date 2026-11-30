@@ -4,7 +4,7 @@ The one place that maps the docs. Other docs refer to each other only where the 
 
 **Source of truth, in order:** the code, then `CLAUDE.md`, then the brief, then the milestone files (plans, decisions, working notes), then the notes.
 
-**Current milestone:** 2 (`milestones/02-presentation.md`), from 2026-11-26. Its to-do list is `milestones/02-claude.md`. Milestone 1 finished on 2026-11-26.
+**Current milestone:** none. Milestone 2 finished on 2026-11-29 (2a on 2026-11-28, 2b on 2026-11-29), and milestone 1 on 2026-11-26. Milestone 3 is next.
 
 ## Core
 
@@ -19,12 +19,15 @@ Each milestone can have three files:
 - `NN-decisions.md`: decisions not yet in `CLAUDE.md`, the brief or the plan, including work handed over from other milestones, with the date and source. Entries are deleted once recorded elsewhere (handed-over tasks usually go straight into the plan, marked "from milestone N"), and numbers are never reused, so each file keeps its next number;
 - `NN-claude.md`: the working notes and to-do list, for the current milestone only.
 
+A milestone that grows splits into lettered parts (see the brief's "Milestone plan"): each part has its own plan, `NNx-name.md`, and the parts share `NN-decisions.md` and `NN-claude.md`.
+
 Work with no milestone yet goes in `later-decisions.md`.
 
 | # | Milestone | Plan |
 |---|---|---|
 | 1 | Runtime skeleton (done) | `01-runtime-skeleton.md` |
-| 2 | Presentation | `02-presentation.md` |
+| 2a | Presentation paths (done) | `02a-presentation-paths.md` |
+| 2b | Scaling and resizing (done) | `02b-scaling.md` |
 | 3 | Frame timing baseline | `03-frame-timing.md` |
 | 4 | HDR output | `04-hdr-output.md` |
 | 5 | Device loss | `05-device-loss.md` |
@@ -37,7 +40,7 @@ Work with no milestone yet goes in `later-decisions.md`.
 | – | Carts after the milestones | `carts.md` |
 | – | Later | `later-decisions.md` |
 
-A milestone gets `NN-decisions.md` once it has had a decision. Open entries as of 2026-11-26: milestone 5 (when the DOM error hook shows), milestone 7 (cancelling a close) and "Later"; the other decisions files are stubs that only keep the next number.
+A milestone gets `NN-decisions.md` once it has had a decision. Open entries as of 2026-11-29: milestone 5 (when the DOM error hook shows), milestone 7 (cancelling a close) and "Later"; the other decisions files are stubs that only keep the next number, or, for finished milestones, map old entries to where they're recorded.
 
 ## Notes
 
@@ -45,8 +48,8 @@ Outcomes from research, and the dependency notes: pinned versions, feature gotch
 
 **Platform:**
 - `notes/wgpu.md`: the wgpu 30.0.2 API facts GEEB relies on, colour spaces, and known bugs.
-- `notes/winit.md`: winit beta.4's event loop, web behaviour, and Wayland frame pacing (milestone 3).
-- `notes/web.md`: WebGPU support per browser, clocks and user activation, and web saves (milestone 7).
+- `notes/winit.md`: winit beta.4's event loop, XWayland pacing, web behaviour, and Wayland frame pacing (milestone 3).
+- `notes/web.md`: WebGPU support per browser, logging, clocks and user activation, and web saves (milestone 7).
 - `notes/build.md`: the wasm size pipeline (milestone 8), native compile times, and cargo's unused-dependency lint.
 - `notes/android.md`: Play requirements, the lifecycle and checkpoints, Back and pad input, and driver bugs (milestones 6 and 7).
 - `notes/hdr.md`: HDR on Wayland and Windows through Vulkan, the luminance model, metadata, and the test matrix (milestone 4).

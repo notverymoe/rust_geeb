@@ -19,5 +19,6 @@ How to build and package for Android (the tooling, and NativeActivity or GameAct
 - The order of winit's lifecycle callbacks on suspend, resume and Back is logged, as input to milestone 7. Timestamps compare when a save starts and finishes with Java's `onPause` and `onStop`.
 - A frame blocked in acquire or present doesn't cause an ANR. Acquire comes before `tick`, so a block there holds the main thread as long as one in present. *(Acquire added from milestone 1, 2026-11-25.)*
 - CI checks the Android target from here on, so it keeps building.
+- GEEB's log level has an Android source. There are no environment variables or URL parameters there, so it comes from something else, such as a system property or a manifest flag, behind the same `requested_level` function in `geeb`'s logger that reads `GEEB_LOG` on native and `geeb_log` on web. *(From milestone 2, 2026-11-29.)*
 
 Input and audio on the device aren't part of this milestone. Audio gets checked during milestone 10, and input arrives with the gamepad tester (`carts.md`).

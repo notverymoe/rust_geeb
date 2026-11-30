@@ -9,6 +9,12 @@
 //! Where a step expects a Redraw, a coalesced Draw also passes (see
 //! [`run`](crate::run)), because whether two redraws land within `MIN_DT`
 //! depends on the platform.
+//!
+//! A step whose recovery can block for longer than `MAX_DT` also lists a
+//! slow path: the runs expected when the fallback tick comes due during the
+//! recovery and runs before the redraw. Which path a step took is chosen by
+//! its first run and logged, so a recovery that has become slow stays
+//! visible without failing the step.
 
 use geeb::{
     diagnostics::{Diagnostic, SimulatedAcquire},
@@ -28,6 +34,7 @@ pub(crate) const STEPS: &[Step] = &[
         name: "baseline",
         action: Action::None,
         expect: &[Redraw, Redraw],
+        slow_expect: None,
         colour: COLOR_GREY,
         duration: Duration::from_secs(1),
     },
@@ -37,6 +44,7 @@ pub(crate) const STEPS: &[Step] = &[
         name: "destroy",
         action: Action::Queue(Diagnostic::DestroySurface),
         expect: &[Tick],
+        slow_expect: None,
         colour: COLOR_RED,
         duration: Duration::from_secs(1),
     },
@@ -46,6 +54,7 @@ pub(crate) const STEPS: &[Step] = &[
         name: "create",
         action: Action::Queue(Diagnostic::CreateSurface),
         expect: &[Draw, Redraw],
+        slow_expect: None,
         colour: COLOR_GREEN,
         duration: Duration::from_secs(1),
     },
@@ -55,6 +64,7 @@ pub(crate) const STEPS: &[Step] = &[
         name: "timeout",
         action: Action::Queue(Diagnostic::SurfaceResult(SimulatedAcquire::Timeout)),
         expect: &[Redraw],
+        slow_expect: None,
         colour: COLOR_BLUE,
         duration: Duration::from_secs(1),
     },
@@ -65,6 +75,7 @@ pub(crate) const STEPS: &[Step] = &[
         name: "occluded",
         action: Action::Queue(Diagnostic::SurfaceResult(SimulatedAcquire::Occluded)),
         expect: &[Tick, Draw, Redraw],
+        slow_expect: None,
         colour: COLOR_YELLOW,
         duration: Duration::from_secs(1),
     },
@@ -74,6 +85,7 @@ pub(crate) const STEPS: &[Step] = &[
         name: "outdated",
         action: Action::Queue(Diagnostic::SurfaceResult(SimulatedAcquire::Outdated)),
         expect: &[Redraw, Redraw],
+        slow_expect: None,
         colour: COLOR_PURPLE,
         duration: Duration::from_secs(1),
     },
@@ -84,6 +96,7 @@ pub(crate) const STEPS: &[Step] = &[
         name: "validation",
         action: Action::Queue(Diagnostic::SurfaceResult(SimulatedAcquire::Validation)),
         expect: &[Tick, Draw, Redraw],
+        slow_expect: None,
         colour: COLOR_CYAN,
         duration: Duration::from_secs(1),
     },
@@ -91,10 +104,16 @@ pub(crate) const STEPS: &[Step] = &[
     // requested straight away, which runs on the new surface. That
     // successful acquire also clears the lost flag, so `Ending::LostTwice`
     // still needs two losses in a row.
+    //
+    // Recreating the surface blocks the event loop. Where that takes longer
+    // than `MAX_DT` (over 50 ms on X11 under XWayland, 2026-11-29), the
+    // fallback tick is due as soon as it returns and runs before the redraw,
+    // which then only draws. The surface still recovers, so that passes too.
     Step {
         name: "lost",
         action: Action::Queue(Diagnostic::SurfaceResult(SimulatedAcquire::Lost)),
         expect: &[Redraw],
+        slow_expect: Some(&[Tick, Draw]),
         colour: COLOR_ORANGE,
         duration: Duration::from_secs(1),
     },
@@ -105,6 +124,7 @@ pub(crate) const STEPS: &[Step] = &[
         name: "stall",
         action: Action::Stall(STALL),
         expect: &[Tick, Draw, Redraw],
+        slow_expect: None,
         colour: COLOR_PINK,
         duration: Duration::from_secs(1),
     },
@@ -122,6 +142,11 @@ pub(crate) struct Step {
     /// Redraw also accepts a coalesced Draw.
     pub(crate) expect: &'static [RunKind],
 
+    /// The kinds of run expected instead when the recovery blocks for
+    /// longer than `MAX_DT`, so the fallback tick runs before the redraw.
+    /// `None` for steps whose recovery never blocks.
+    pub(crate) slow_expect: Option<&'static [RunKind]>,
+
     /// The colour the framebuffer is cleared to while this step runs.
     pub(crate) colour: wgpu::Color,
 
@@ -137,6 +162,23 @@ impl Step {
     /// exception: it runs after `destroy`, when only ticks arrive.
     pub(crate) const fn arms_on_redraw(&self) -> bool {
         !matches!(self.action, Action::Queue(Diagnostic::CreateSurface))
+    }
+
+    /// Returns whether the first run after the action shows the slow path:
+    /// the step has one, and `kind` matches its first run but not the usual
+    /// path's.
+    pub(crate) fn takes_slow_path(&self, kind: RunKind) -> bool {
+        self.slow_expect.is_some_and(|slow| {
+            slow.first() == Some(&kind) && self.expect.first() != Some(&kind)
+        })
+    }
+
+    /// Returns the runs to check against, for the path the step took.
+    pub(crate) const fn expected(&self, slow: bool) -> &'static [RunKind] {
+        match self.slow_expect {
+            Some(slow_expect) if slow => slow_expect,
+            _ => self.expect,
+        }
     }
 }
 
@@ -159,9 +201,10 @@ pub(crate) enum Phase {
     /// Waiting for a run the action can start on.
     Arm,
 
-    /// The action has run. `seen` counts the runs checked since then, and
-    /// `ok` is whether they all passed.
-    Watch { seen: usize, ok: bool },
+    /// The action has run. `seen` counts the runs checked since then, `ok`
+    /// is whether they all passed, and `slow` is whether the first run chose
+    /// the step's slow path.
+    Watch { seen: usize, ok: bool, slow: bool },
 
     /// The checks have run. Waiting out the rest of the step.
     Settle,

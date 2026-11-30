@@ -1,7 +1,8 @@
 //! Simulated surface results, for testing how the runtime recovers.
 
-#[cfg(feature = "diagnostics")]
-use crate::WgpuCtx;
+use std::collections::VecDeque;
+
+use super::WgpuCtx;
 
 /// A surface result to report on the next acquire, in place of the real one.
 ///
@@ -9,7 +10,6 @@ use crate::WgpuCtx;
 /// same name. The simulated result goes through the same handling as a real
 /// one, so `Outdated` is followed by a real reconfigure and retry, and `Lost`
 /// counts towards [`AcquireError::SurfaceLostRepeatedly`](crate::AcquireError::SurfaceLostRepeatedly).
-#[cfg(feature = "diagnostics")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SimulatedAcquire {
@@ -30,7 +30,6 @@ pub enum SimulatedAcquire {
     Validation,
 }
 
-#[cfg(feature = "diagnostics")]
 impl SimulatedAcquire {
 
     /// Returns the wgpu surface result this simulates.
@@ -50,7 +49,6 @@ impl SimulatedAcquire {
 
 }
 
-#[cfg(feature = "diagnostics")]
 impl WgpuCtx {
 
     /// Queues `result` for an upcoming acquire that reaches the surface to
@@ -62,7 +60,22 @@ impl WgpuCtx {
     /// configured on a ready GPU at a non-zero size. Until then, acquiring
     /// skips as usual and the results stay queued.
     pub fn simulate_acquire(&mut self, result: SimulatedAcquire) {
-        self.simulated.push_back(result);
+        self.simulated.0.push_back(result);
+    }
+
+}
+
+/// The simulated results queued by [`WgpuCtx::simulate_acquire`], oldest
+/// first.
+#[derive(Debug, Default)]
+pub(super) struct SimulatedQueue(VecDeque<SimulatedAcquire>);
+
+impl SimulatedQueue {
+
+    /// Takes the oldest queued result, as the surface result it simulates,
+    /// or `None` if nothing is queued.
+    pub(super) fn take(&mut self) -> Option<wgpu::CurrentSurfaceTexture> {
+        self.0.pop_front().map(SimulatedAcquire::into_surface_texture)
     }
 
 }

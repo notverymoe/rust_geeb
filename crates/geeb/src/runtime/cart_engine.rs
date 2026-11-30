@@ -3,9 +3,9 @@
 
 use std::error::Error;
 
-use geeb_wgpu::{Frame, GpuState};
+use geeb_wgpu::{Frame, GpuState, Presenter};
 
-use crate::{Cart, CartCtx, CartInit, cart::Requests, runtime::{present_pipeline::PresentState, tick_clock::TickClock}, time::{Duration, Instant}};
+use crate::{Cart, CartCtx, CartEvent, CartInit, cart::Requests, runtime::tick_clock::TickClock, time::{Duration, Instant}};
 
 /// Where the cart is in its lifecycle.
 #[derive(Debug)]
@@ -33,7 +33,7 @@ pub(crate) struct CartEngine<T: Cart> {
 
     /// The virtual framebuffer and the pass that presents it, created with
     /// the cart.
-    present: Option<PresentState>,
+    presenter: Option<Presenter>,
 
     /// Decides which runs tick, measures `dt`, and schedules the fallback
     /// tick.
@@ -70,14 +70,18 @@ impl<T: Cart> CartEngine<T> {
     ) -> Self {
         Self {
             state,
-            present: None,
+            presenter: None,
             timer: TickClock::new(min_dt, max_dt),
         }
 
     }
 
-    /// Creates the framebuffer, runs the cart's init, submits init's work,
-    /// and returns the requests init made.
+    /// Creates the presenter and its framebuffer, runs the cart's init,
+    /// submits init's work, and returns the requests init made.
+    ///
+    /// The framebuffer is a fixed 640×360 `Rgba16Float` for now. The presenter
+    /// is prepared before init runs, as at the start of every run, so init
+    /// sees the framebuffer in the same state as any other callback does.
     ///
     /// The timer is reset once init returns, so the first `dt` doesn't
     /// include the time init took.
@@ -100,17 +104,20 @@ impl<T: Cart> CartEngine<T> {
             CartState::Failed => return Err(CartStartError::AlreadyFailed),
         };
 
-        let present = PresentState::new(gpu.device());
+        let mut presenter = Presenter::new(gpu.device(), 640, 360, wgpu::TextureFormat::Rgba16Float);
+        presenter.prepare(gpu.device(), None);
+        // NOTE we elide the "reconfigure" here, since the cart has never seen it anyway
+        
         let mut encoder = gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let mut requests = Requests::default();
         self.state = CartState::Running(init(&mut CartCtx::new(
             &mut requests,
             gpu,
             &mut encoder,
-            &present.framebuffer,
+            presenter.framebuffer().view(),
             false
         ))?);
-        self.present = Some(present);
+        self.presenter = Some(presenter);
         self.timer.reset();
         gpu.queue().submit([encoder.finish()]);
         Ok(requests)
@@ -126,6 +133,14 @@ impl<T: Cart> CartEngine<T> {
     /// the last tick. The fallback tick only calls `tick`, unless it starts
     /// within `min_dt` of the last tick, in which case nothing runs.
     ///
+    /// Before the cart is called, the presenter is prepared for the run,
+    /// which applies any pending framebuffer replacement. No encoder is open
+    /// at that point, so nothing unsubmitted refers to the old texture. A run
+    /// that calls nothing doesn't prepare, so a replacement and the run that
+    /// first sees it always coincide. When the framebuffer was replaced, the
+    /// cart gets [`CartEvent::FramebufferReconfigured`] first, in the same
+    /// encoder, before `tick` and `draw`.
+    ///
     /// A redraw also records the present pass into the same submit, but
     /// doesn't present: the caller does that once this returns.
     ///
@@ -136,7 +151,7 @@ impl<T: Cart> CartEngine<T> {
         gpu: &GpuState,
         frame: Option<&Frame<'_>>
     ) -> Option<Requests> {
-        let (CartState::Running(cart), Some(present)) = (&mut self.state, &mut self.present) else { return None; };
+        let (CartState::Running(cart), Some(presenter)) = (&mut self.state, &mut self.presenter) else { return None; };
 
         let dt = self.timer.begin_run(frame.is_some());
 
@@ -145,6 +160,8 @@ impl<T: Cart> CartEngine<T> {
             return None;
         }
 
+        let reconfigured = presenter.prepare(gpu.device(), frame);
+
         let mut requests = Requests::default();
         let mut encoder  = gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 
@@ -152,16 +169,19 @@ impl<T: Cart> CartEngine<T> {
             &mut requests,
             gpu,
             &mut encoder,
-            &present.framebuffer,
+            presenter.framebuffer().view(),
             frame.is_some()
         );
 
+        if reconfigured {
+            cart.event(&mut ctx, CartEvent::FramebufferReconfigured);
+        }
         if let Some(dt) = dt {
             cart.tick(&mut ctx, dt);
         }
         if let Some(frame) = frame {
             cart.draw(&mut ctx);
-            present.record(&mut encoder, frame);
+            presenter.record(&mut encoder, frame);
         }
         
         gpu.queue().submit([encoder.finish()]);

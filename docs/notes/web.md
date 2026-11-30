@@ -16,8 +16,15 @@ Researched 2026-11-20/21. Re-check browser support with each release.
   - **`--enable-unsafe-webgpu` alone isn't enough, and fails quietly** (milestone 1, 2026-11-26). It turns WebGPU on, but without Vulkan enabled Chrome hands out its software fallback adapter (SwiftShader, a CPU Vulkan implementation). That renders correctly, only slowly and unevenly, so it looks like the GPU is working. The tell is the adapter: wgpu reports `device_type: Cpu`, which the diagnostic cart logs. *(Unverified: `chrome://gpu` should also show it, under its Dawn section.)*
 - **HDR on web: none.** Firefox accepts no `rgba16float` canvas and has no canvas `colorSpace`, and wgpu's WebGPU backend offers no scRGB.
 - **The canvas:** use `getPreferredCanvasFormat()` (`bgra8unorm` on desktop, `rgba8unorm` on Android) with `alphaMode: "opaque"`. Canvases offer no sRGB formats, so GEEB's present shader encodes.
+- **Firefox can report a wrong canvas size for one event** (milestone 2b, 2026-11-29). On a zoom reset it reported 1972×1047, larger than the screen, then corrected itself in the next event, with nothing visible. Resizes apply at the next acquire, so if the correction arrives first, the odd size is never configured. Watch for it outside the clamp test; if it ever causes a visible glitch, it's Firefox's.
+- **Chrome shifts some page colours by one code** (milestone 2a, 2026-11-28, Linux, KWin, Spectacle). A plain `#808080` page reads 127 in Chrome. Firefox and native read 128. The likely cause is Chrome colour-managing everything it composites. When checking GEEB's output in a Chrome screenshot, compare it with a plain DOM colour on the same machine rather than with the exact value.
 - **Optional features** (timestamp queries, `float32-filterable`, `shader-f16`, subgroups) vary by browser, OS and GPU, so detect each one. Firefox has no subgroups.
 - **Stay on core WebGPU,** not compatibility mode. GEEB needs compute and storage.
+
+## Logging
+
+- **GEEB's log level** comes from the page URL's `geeb_log` query parameter (`?geeb_log=trace`), as it comes from `GEEB_LOG` on native.
+- **Chrome hides `TRACE` and `DEBUG` by default** (2026-11-29). GEEB's logger sends both to `console.debug`, which Chrome's console only shows when its level filter includes Verbose. Turn Verbose on alongside `?geeb_log=trace` or `debug`, or the extra lines look missing.
 
 ## Timing and activation
 
