@@ -5,7 +5,7 @@
 
 /// Places the framebuffer on the surface: returns the viewport as
 /// `(x, y, width, height)` in surface pixels, for a `dst_w` × `dst_h`
-/// surface and a `src_w` × `src_h` framebuffer (D9).
+/// surface and a `src_w` × `src_h` framebuffer.
 ///
 /// The scale is the largest that fits both axes. With `integer_scale`, a
 /// scale above 1 is floored to a whole number, so every texel covers the same

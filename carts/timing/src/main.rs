@@ -1,6 +1,6 @@
 //! A timing cart: runs GEEB's loop freely for a set time, slows frames on
 //! purpose, records the timing of every run, and saves the samples for
-//! milestone 3's replay (`docs/milestones/03-decisions.md`, D9).
+//! later replay (`docs/notes/hitch-compensation.md`).
 //!
 //! > **AI disclosure:** this cart's code and documentation were drafted by an
 //! > AI assistant.
@@ -56,17 +56,17 @@
 //! | `entry_us` | When the run's first callback started, by the cart's clock. |
 //! | `dt_us` | The `dt` GEEB passed to `tick`. |
 //! | `redraw_requested_us` | When GEEB received `RedrawRequested`. |
-//! | `acquired_us` | When the acquire returned. On native GEEB reads the tick's time just after it; on web `dt` comes from the document timeline (D10). |
+//! | `acquired_us` | When the acquire returned. On native GEEB reads the tick's time just after it; on web `dt` comes from the document timeline. |
 //! | `present_called_us` | When the previous frame's present was called. |
 //! | `present_took_us` | How long the previous frame's present took. |
 //! | `interval_us` | `acquired_us` minus the previous drawing run's. |
-//! | `wait_us` | `acquired_us` minus `present_called_us`: how long the loop waited on the display or the GPU (D6's wait). |
+//! | `wait_us` | `acquired_us` minus `present_called_us`: how long the loop waited on the display or the GPU (hitch compensation's wait). |
 //! | `cart_us` | How long the cart's own callbacks took, busy-waits included. |
 //! | `event` | The disruption this run carried, if any: `slow:1.60` (one frame of 1.6 typical intervals), `spread:1.25x3:2/3` (the second of three frames of 1.25), `block:70ms`. |
 //! | `timeline_ms` | Web only: `document.timeline.currentTime` during the run. |
 //! | `raf_ms` | Web only: the timestamp the cart's own `requestAnimationFrame` callback received for this frame. |
 //! | `typical_us` | The typical interval before this run. |
-//! | `late_us` | D6's lateness after this run: how far the loop had fallen behind the display, less its drain, and reset by a run that waited (see [`analysis`]). |
+//! | `late_us` | Hitch compensation's lateness after this run: how far the loop had fallen behind the display, less its drain, and reset by a run that waited (see [`analysis`]). |
 //! | `flags` | Any of `warmup`, `after_tick`, `slow`, `burst` and `stall`, as [`analysis`] defines them. |
 //!
 //! A disruption's own run carries the `event`, but the slow interval it
@@ -126,13 +126,13 @@ const RUN_TIME: Duration = Duration::from_secs(30);
 const MIN_DT: Duration = Duration::from_millis(1);
 
 /// The largest `dt`, and the fallback tick's interval, matching GEEB's
-/// default (D11). An interval, acquire or present longer than this is
+/// default. An interval, acquire or present longer than this is
 /// flagged as a stall.
 const MAX_DT: Duration = Duration::from_millis(53);
 
 /// The swapchain's maximum frame latency, 1 or 2: GEEB's
 /// `PresentSettings::maximum_frame_latency`, matching GEEB's default. Set it
-/// to 1 to compare: milestone 3a found no difference on Wayland, and frames
+/// to 1 to compare: on Wayland it measured no difference, and frames
 /// queue past it on XWayland. It has no effect on web.
 const FRAME_LATENCY: u32 = 2;
 
@@ -144,8 +144,8 @@ const FULLSCREEN: bool = true;
 /// by busy-waiting, or `None` to run freely.
 ///
 /// Longer than the refresh interval, it makes the loop CPU-bound, for checking
-/// D6's pacing gate: on a VRR display, pick a value inside its range (10 ms
-/// on a 240 Hz display), and at a fixed 60 Hz, 20 ms.
+/// hitch compensation's pacing gate: on a VRR display, pick a value inside
+/// its range (10 ms on a 240 Hz display), and at a fixed 60 Hz, 20 ms.
 const CPU_WORK: Option<Duration> = None;
 
 /// How long the cart records before the first disruption.
@@ -172,9 +172,9 @@ const DISRUPT_EVERY: Duration = Duration::from_millis(1500);
 ///   tick.
 /// - Three and two frames of 1.25: a slowdown spread over several frames.
 ///   With adaptive sync, or a queued frame to absorb them, none is slow on
-///   its own, and D6's lateness should catch three, but not two, with its
-///   drain. At a fixed rate with nothing queued, each is a missed refresh
-///   instead.
+///   its own, and hitch compensation's lateness should catch three, but not
+///   two, with its drain. At a fixed rate with nothing queued, each is a
+///   missed refresh instead.
 /// - One frame of 1.3: just under the slow test with adaptive sync, or where
 ///   the swapchain absorbs it.
 /// - 20 ms past `max_dt`: a long block, which the `max_dt` clamp cuts short.

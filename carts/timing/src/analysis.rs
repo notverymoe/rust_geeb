@@ -9,7 +9,8 @@
 //! - **`after_tick`:** a fallback tick came between this run and the
 //!   previous one, so the interval spans redraws that stopped. It isn't
 //!   judged further.
-//! - **`slow`:** the interval is over 1.5 typical intervals, D6's slow test.
+//! - **`slow`:** the interval is over 1.5 typical intervals, hitch
+//!   compensation's slow test.
 //! - **`burst`:** the interval is under 0.75 typical intervals, within four
 //!   intervals of a slow one or of the loop falling behind: a catch-up frame.
 //!   Falling behind is the drift passing half a typical interval, so a
@@ -20,8 +21,8 @@
 //! The typical interval is worked out as the cart keeps it live (see
 //! [`Typical`]), except that burst intervals don't feed it here. The cart
 //! only uses its own to size disruptions, which come long after a burst has
-//! settled. These flags are for finding events in the samples, not D6
-//! itself: 3b replays D6 over the raw columns.
+//! settled. These flags are for finding events in the samples, not hitch
+//! compensation itself, which would replay over the raw columns.
 //!
 //! # Lateness and drift
 //!
@@ -30,10 +31,11 @@
 //! tick and when the typical interval restarts.
 //!
 //! - **The drift** is what actually happened, and feeds the `burst` flag.
-//! - **Lateness** is D6's, written to the samples file: it also resets on a
-//!   run that waited at least 5% of the typical interval, because a loop
-//!   that waits on the display isn't behind it. Where the two differ, D6
-//!   saw the loop waiting while it was in fact behind.
+//! - **Lateness** is hitch compensation's, written to the samples file: it
+//!   also resets on a run that waited at least 5% of the typical interval,
+//!   because a loop that waits on the display isn't behind it. Where the two
+//!   differ, hitch compensation saw the loop waiting while it was in fact
+//!   behind.
 
 use std::fmt::{self, Display, Write as _};
 
@@ -49,7 +51,7 @@ use crate::{
 mod tests;
 
 /// How many typical intervals an interval has to exceed to count as slow,
-/// as in D6.
+/// as in hitch compensation.
 const SLOW_FACTOR: f64 = 1.5;
 
 /// How many typical intervals an interval has to stay under to count as a
@@ -65,11 +67,11 @@ const BURST_WINDOW: u32 = 4;
 const BEHIND_FACTOR: f64 = 0.5;
 
 /// The drain per interval of lateness and the drift, in typical intervals,
-/// as in D6.
+/// as in hitch compensation.
 const DRAIN_FACTOR: f64 = 0.05;
 
 /// How long a wait has to be, in typical intervals, for the loop to count
-/// as waiting, as D6's pacing gate and lateness reset count it.
+/// as waiting, as hitch compensation's pacing gate and lateness reset count it.
 const WAITING_FACTOR: f64 = 0.05;
 
 /// How many runs each disruption's line in the summary shows, beyond its
@@ -189,9 +191,9 @@ pub(crate) struct Derived {
     /// The typical interval before this run, once it's known.
     pub(crate) typical: Option<Duration>,
 
-    /// D6's lateness after this run: how far the loop had fallen behind the
-    /// display, less the drain, unless it waited (see the module
-    /// documentation).
+    /// Hitch compensation's lateness after this run: how far the loop had
+    /// fallen behind the display, less the drain, unless it waited (see the
+    /// module documentation).
     pub(crate) late: Duration,
 
     /// The run's flags.
@@ -268,7 +270,7 @@ pub(crate) fn analyse(samples: &[Sample]) -> Vec<Derived> {
         }
 
         // Catch-up frames would drag the average down, as floored ticks would
-        // D6's, so they don't feed it.
+        // hitch compensation's, so they don't feed it.
         if !derived.flags.contains(Flags::BURST) {
             typical.observe(interval);
         }
@@ -369,8 +371,8 @@ pub(crate) fn percentile<T: Copy>(sorted: &[T], fraction: f64) -> Option<T> {
     sorted.get(rank - 1).copied()
 }
 
-/// Says how often the loop waited on steady runs, as D6's pacing gate sees
-/// it.
+/// Says how often the loop waited on steady runs, as hitch compensation's
+/// pacing gate sees it.
 fn waiting(samples: &[Sample], derived: &[Derived], steady: &[usize]) -> String {
     let (mut waited, mut known) = (0_u32, 0_u32);
     for &index in steady {
@@ -386,7 +388,7 @@ fn waiting(samples: &[Sample], derived: &[Derived], steady: &[usize]) -> String 
     }
     format!(
         "waiting: the loop waited at least {:.0}% of the typical interval on {waited} of {known} steady runs ({:.0}%); \
-         D6's pacing gate only arms the floor for a loop that waits",
+         hitch compensation's pacing gate only arms the floor for a loop that waits",
         WAITING_FACTOR * 100.0,
         f64::from(waited) * 100.0 / f64::from(known),
     )

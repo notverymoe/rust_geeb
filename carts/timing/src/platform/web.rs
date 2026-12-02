@@ -1,8 +1,7 @@
 //! Web: the browser's own frame times, and the samples downloaded as a file.
 //!
-//! Milestone 3a chose the web tick's timestamp from these times: GEEB now
-//! takes a redraw's time from the document timeline (D10), so the cart
-//! records it to check `dt` against. Browsers
+//! GEEB takes a redraw's time from the document timeline, chosen from
+//! these times, so the cart records it to check `dt` against. Browsers
 //! pass `requestAnimationFrame` callbacks the frame's vsync-aligned time
 //! rather than when the callback runs, and winit doesn't pass it on, but
 //! `document.timeline.currentTime` should read the same value during the

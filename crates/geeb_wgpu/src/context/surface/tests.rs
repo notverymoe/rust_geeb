@@ -184,14 +184,14 @@ fn configured_latency(requested: u32) -> u32 {
 }
 
 /// The frame latency comes from the settings, so a cart's choice reaches the
-/// surface (D8).
+/// surface.
 #[test]
 fn configuration_takes_the_frame_latency() {
     assert_eq!(configured_latency(1), 1);
     assert_eq!(configured_latency(2), 2);
 }
 
-/// A latency outside 1 and 2 is clamped to the nearer of them (D8).
+/// A latency outside 1 and 2 is clamped to the nearer of them.
 #[test]
 fn frame_latency_is_clamped() {
     assert_eq!(configured_latency(0), 1);

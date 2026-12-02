@@ -1,0 +1,30 @@
+# Crates
+
+**Set:** 2026-12-02.
+
+## Layout
+
+- A virtual manifest at the root, and every crate in one flat `crates/`, each folder named after its crate.
+- Carts consume GEEB rather than make it up, so they stay in `carts/`.
+- `template/` stays excluded from the workspace.
+- Everything lives in the one workspace.
+
+## Kinds
+
+Names are hyphenated and carry the kind. The kind prefix is terse; the name after it is written in full.
+
+- **`geeb`:** the facade carts depend on.
+- **`geeb-core-*`:** the engine crates `geeb` is built from, such as `geeb-core-wgpu`. The engine owns devices (winit, wgpu, gilrs, Kira), the loop, the job system, the framebuffer and the present.
+- **`geeb-unsafe-*`:** the only crates that may contain `unsafe`, each small and named for what it does (HDR metadata, Android input). They omit `forbid(unsafe_code)`, add `#![warn(clippy::multiple_unsafe_ops_per_block)]`, and put a `// SAFETY:` comment on every block. CI's `forbid-unsafe` job should use the prefix to exempt them, once the first one exists (today it checks every crate root). The prefix is long on purpose: an audit boundary should be hard to miss.
+- **Add-ons:** everything optional, with names in full. Format add-ons such as PNG decoding run inside load jobs.
+  - **`geeb-util-*`:** the simple ones, small helpers that record into the cart's passes or wrap one thing thinly, such as sprites, texture upload, mesh upload, a depth target and tonemapping.
+  - **`geeb-*`:** the larger ones, with their own formats or state, such as glTF, fonts, animation and collision.
+  - They depend on wgpu and plain data rather than `geeb`, unless they need a GEEB integration. They never depend on `geeb-core-*` (a CI check for this comes with the first add-on).
+  - They may assume they run inside GEEB: a linear `Rgba16Float` framebuffer, with 1.0 as paper white.
+  - There's no umbrella 2D or rendering crate. Each add-on stays small.
+
+## Open
+
+- **Which tier PNG decoding goes in:** decided during B4's job system.
+
+`geeb_wgpu` predates this scheme; it becomes `geeb-core-wgpu` when B0 closes.

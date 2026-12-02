@@ -1,5 +1,5 @@
 //! The present target: the format the present renders into, and who applies
-//! the sRGB encoding (D6, D7).
+//! the sRGB encoding.
 //!
 //! Surface configuration produces it, each [`Frame`](crate::Frame) carries
 //! it, and the present's pipeline is built for it.
@@ -7,7 +7,7 @@
 /// Who applies the sRGB encoding when the framebuffer is presented.
 ///
 /// Matched exhaustively in [`shader_constant`](Self::shader_constant), so a
-/// new encoding (milestone 4's HDR ones) fails to compile until it has a
+/// new encoding (the HDR ones, say) fails to compile until it has a
 /// number for the present shader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PresentEncoding {
@@ -40,7 +40,7 @@ impl PresentEncoding {
 }
 
 /// How the present writes to the current surface: the format it renders
-/// into, and who encodes (D7).
+/// into, and who encodes.
 ///
 /// Only surface configuration creates one, and each [`Frame`](crate::Frame)
 /// carries the one its surface was configured with. The

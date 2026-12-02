@@ -42,7 +42,7 @@ pub(crate) struct Timing {
     pub(crate) redraw_requested: Duration,
 
     /// When the acquire returned. On native GEEB reads the tick's time just
-    /// after it; on web `dt` comes from the document timeline (D10).
+    /// after it; on web `dt` comes from the document timeline.
     pub(crate) acquired: Duration,
 
     /// The previous frame's present, or `None` if no frame has presented yet.

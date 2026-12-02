@@ -11,9 +11,9 @@ use geeb::time::{Duration, Instant};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Disruption {
     /// One frame whose work takes this many typical intervals. Above 1.5,
-    /// its interval is slow to D6. Below, a queued frame or adaptive sync
-    /// may absorb it, but at a fixed refresh rate with nothing queued, any
-    /// frame over one interval misses a refresh.
+    /// its interval is slow to hitch compensation. Below, a queued frame or
+    /// adaptive sync may absorb it, but at a fixed refresh rate with nothing
+    /// queued, any frame over one interval misses a refresh.
     Slow(f64),
 
     /// Several frames in a row, each taking `periods` typical intervals.

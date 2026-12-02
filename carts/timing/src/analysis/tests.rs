@@ -104,8 +104,8 @@ fn catch_up_after_a_spread_slowdown_is_a_burst() {
     assert_eq!(marks[15], Flags::BURST);
 }
 
-/// In a loop that never waits, a spread slowdown keeps adding to D6's
-/// lateness, past the half interval that arms its floor.
+/// In a loop that never waits, a spread slowdown keeps adding to hitch
+/// compensation's lateness, past the half interval that arms its floor.
 #[test]
 fn lateness_grows_when_the_loop_does_not_wait() {
     let mut intervals = settled();
@@ -116,7 +116,8 @@ fn lateness_grows_when_the_loop_does_not_wait() {
 }
 
 /// A loop that waits on the display isn't behind it, so every run that
-/// waited resets D6's lateness, while the drift still flags the catch-up.
+/// waited resets hitch compensation's lateness, while the drift still flags
+/// the catch-up.
 #[test]
 fn waiting_resets_lateness_but_not_the_flags() {
     let mut intervals = settled();

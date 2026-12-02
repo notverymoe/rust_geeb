@@ -1,6 +1,6 @@
 [package]
 name = "timing"
-description = "A timing cart that runs GEEB's loop freely, slows frames on purpose, and records every run's timing for milestone 3's replay."
+description = "A timing cart that runs GEEB's loop freely, slows frames on purpose, and records every run's timing for later replay."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

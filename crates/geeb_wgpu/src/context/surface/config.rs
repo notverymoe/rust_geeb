@@ -14,7 +14,7 @@ use crate::{PresentSettings, SurfaceConfigurationError, present::{PresentEncodin
 /// it, from the formats the surface offers, the device's
 /// `max_texture_dimension_2d` and the requested size in physical pixels.
 ///
-/// This is the one place a configuration is built (D3): the first configure
+/// This is the one place a configuration is built: the first configure
 /// and every resize call it. The format and encoding come from
 /// [`select_format`], and the size is clamped by [`aspect_clamp_max_dim`].
 /// The maximum frame latency comes from the settings, clamped to 1 or 2.
@@ -68,7 +68,7 @@ pub(super) fn create_surface_configuration(
 }
 
 /// Scales `width` × `height` down so neither axis exceeds `dim_limit`,
-/// keeping the aspect ratio (D1).
+/// keeping the aspect ratio.
 ///
 /// A size within the limit is returned unchanged. Otherwise both axes are
 /// scaled by `dim_limit / max(width, height)` and floored, so the longer axis
@@ -101,7 +101,7 @@ pub(super) fn aspect_clamp_max_dim(
 }
 
 /// Chooses the SDR surface format from the formats the surface offers, and
-/// who encodes for it (D6).
+/// who encodes for it.
 ///
 /// An 8-bit `*Srgb` format beats every plain unorm one, wherever it sits in
 /// the list, because the hardware then encodes. Within each of those two

@@ -267,7 +267,7 @@ impl UnconfiguredSurface {
     /// Configures the surface for presenting and returns it as a [`Presentation`].
     ///
     /// The surface uses an 8-bit RGBA or BGRA format with the sRGB colour
-    /// space, chosen by [`select_format`](config::select_format) (D6): an
+    /// space, chosen by [`select_format`](config::select_format): an
     /// `*Srgb` format where the surface offers one, so the hardware encodes,
     /// and otherwise a plain unorm one, so the present shader encodes.
     /// Canvases offer no sRGB formats, so web always takes the shader path.

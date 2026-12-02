@@ -4,7 +4,6 @@ exclude = ["template"]
 members = [
     "crates/*",
     "carts/*",
-#    "platform/*"
 ]
 
 [workspace.package]
@@ -41,7 +40,7 @@ basisu = { version = "=0.1.0", default-features = false, features = ["std", "zst
 gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
 
 # Native only. Drives the async GPU request to completion.
-pollster = { version = "=1.0.1", default-features = false }
+pollster = { version = "1.0", default-features = false }
 
 # Web only. wasm-bindgen is pinned exactly because wasm-bindgen-cli must match it.
 wasm-bindgen = { version = "=0.2.130" }

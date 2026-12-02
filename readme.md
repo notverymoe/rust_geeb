@@ -11,22 +11,26 @@ It targets small projects, somewhere between fantasy consoles and PS1-era games,
 
 ## Platforms
 
-- Windows and Linux
+- Linux
 - Web (WebGPU only)
+- Windows is designed for, but untested until I have a Windows machine.
 - Android is planned, but not yet supported.
+
+GEEB is being built towards a single demo game, Blackout, and features it doesn't need wait.
 
 ## AI disclosure
 
-GEEB's runtime engine code is written by hand. AI assistance is limited to:
+GEEB's runtime engine code is written by hand, apart from small pieces I've asked for. AI assistance is limited to:
 
 - answering questions and giving design advice
 - reviewing code
 - writing unit tests
-- enhancing documentation
+- drafting and maintaining the documentation in `docs/`, under my direction
+- writing the diagnostic and timing carts, which are test tools rather than part of the engine
 
 The original build and CI configuration in the initial commit were drafted with AI assistance.
 
-`CLAUDE.md` is the brief the assistant works from, and `docs/design-brief.md` holds the design work in progress.
+`CLAUDE.md` is the brief the assistant works from, and `docs/` holds the design and plans.
 Both are kept in the repository so the assistant's role is visible.
 
 I have ethical concerns about the use of AI, such as the lack of explicit consent and
