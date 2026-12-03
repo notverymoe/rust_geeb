@@ -1,6 +1,6 @@
 # Hitch compensation (deferred)
 
-**Checked:** 2026-12-01. **For:** the shmup's S3, only if its scroll shows catch-up bursts. Every measurement so far is an artificial stall on an idle GPU. The timing cart's logs (`target/timing/`) are the replay input. B0's measured runs are in [b0-claude.md](../milestones/b0-claude.md) until it closes.
+**Checked:** 2026-12-03. **For:** the shmup's S3, only if its scroll shows catch-up bursts. Every measurement so far is an artificial stall on an idle GPU. The timing cart's logs (`target/timing/`) are the replay input.
 
 ## The problem
 
@@ -26,6 +26,13 @@ Start with lateness, the floor, `depth` and the pacing gate. Add the rest only i
 
 ## Measured
 
+The timing cart's runs, 2026-11-30, NVIDIA RTX 2070 SUPER, driver 615.78.08. The AMD runs are in "Later".
+
+- **Native Wayland (KWin), fixed rate (60 or 180 Hz): no bursts.** Frame callbacks pace the loop and nothing queues in the swapchain, so a slow frame rounds up to whole refreshes and the next is steady.
+- **Native Wayland with adaptive sync at 180 Hz: exactly one burst frame** (0.8–2.5 ms) after every slow frame. Its display time is inferred, not measured; present timing would confirm it.
+- **XWayland: bursts after slow frames,** as expected on Windows, because the acquire blocks for the rest of the refresh. At frame latency 1, a 2.5× frame is still followed by two short frames, so more is queued than the latency asks for.
+- **gamescope (nested):** bursts about 0.25 ms apart, then one block in acquire for the rest of the cycle: about 720 presents a second for 90 shown. Game time stays exact; the cost is power.
+- **Web:** `performance.now()` shows bursts after slow frames and after the browser's own stalls (26–42 ms, then a short frame); the document timeline shows neither, and both add up to the same time.
 - **The gate at 5% was too low:** at 180 Hz, the 0.5 ms compositor turnaround is above it. Waits run at least 88% of the interval on steady runs, at most 11% on the run that decides whether to arm, and 18–47% on burst frames where acquire blocks. Half the interval sits in the gap.
 - **The wait reset has to stay:** without it, lateness lingered about 38 frames after a missed refresh at a fixed rate, and a spontaneous late callback looked like a burst.
 - **The EWMA catching up:** three 1.4× frames lifted the average 14%. Proposed: don't feed the average while lateness is above zero.

@@ -1,9 +1,9 @@
 //! [`CartCtx`], what a cart reaches during a callback, and the requests it
 //! collects for the runtime to apply.
 
-use geeb_wgpu::GpuState;
+use geeb_core_wgpu::GpuState;
 
-use crate::runtime::frame_timing::FrameTiming;
+use crate::runtime::{frame_timing::FrameTiming, perfmon::PerfMon};
 
 #[cfg(feature = "diagnostics")]
 use crate::runtime::diagnostics::Diagnostic;
@@ -46,6 +46,9 @@ pub struct CartCtx<'a> {
     /// The virtual framebuffer the cart renders into.
     pub(crate) framebuffer: &'a wgpu::TextureView,
 
+    /// The frame-time statistics, kept by the runtime.
+    pub(crate) perf_mon: &'a PerfMon,
+
     /// Whether this run draws: a surface texture has been acquired, and
     /// `draw` is called.
     #[cfg(feature = "diagnostics")]
@@ -67,6 +70,7 @@ impl<'a> CartCtx<'a> {
         gpu: &'a GpuState,
         encoder: &'a mut wgpu::CommandEncoder,
         framebuffer: &'a wgpu::TextureView,
+        perf_mon: &'a PerfMon,
         drawn_tick: bool,
         frame_timing: &'a FrameTiming,
     ) -> Self {
@@ -81,6 +85,7 @@ impl<'a> CartCtx<'a> {
             gpu,
             encoder,
             framebuffer,
+            perf_mon,
             #[cfg(feature = "diagnostics")]
             drawn_tick,
             #[cfg(feature = "diagnostics")]
@@ -142,6 +147,17 @@ impl<'a> CartCtx<'a> {
     #[must_use]
     pub const fn encoder(&mut self) -> &mut wgpu::CommandEncoder {
         self.encoder
+    }
+
+    /// Returns the frame-time statistics: the average time between recent
+    /// frames.
+    ///
+    /// It's there in every build, for frame-time readouts and performance
+    /// overlays. In `tick` and `draw` it already includes the frame being
+    /// drawn. Game logic should use `dt` instead.
+    #[must_use]
+    pub const fn perf_mon(&self) -> &PerfMon {
+        self.perf_mon
     }
 
     /// Returns whether this run draws. During

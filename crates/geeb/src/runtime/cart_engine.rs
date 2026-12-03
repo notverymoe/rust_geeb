@@ -3,12 +3,12 @@
 
 use std::error::Error;
 
-use geeb_wgpu::{Frame, GpuState, Presenter};
+use geeb_core_wgpu::{Frame, GpuState, Presenter};
 
 use crate::{
     Cart, CartCtx, CartEvent, CartInit,
     cart::Requests,
-    runtime::{frame_timing::FrameTiming, tick_clock::TickClock},
+    runtime::{frame_timing::FrameTiming, perfmon::PerfMon, tick_clock::TickClock},
     time::{Duration, Timestamp},
 };
 
@@ -86,7 +86,12 @@ impl<T: Cart> CartEngine<T> {
     /// Returns [`CartStartError::InitFailed`] if init fails, after which the
     /// cart can't be started again. The other variants mean the cart wasn't
     /// waiting to be created.
-    pub(crate) fn init(&mut self, gpu: &GpuState, frame_timing: &FrameTiming) -> Result<Requests, CartStartError> {
+    pub(crate) fn init(
+        &mut self,
+        gpu: &GpuState,
+        perf_mon: &PerfMon,
+        frame_timing: &FrameTiming,
+    ) -> Result<Requests, CartStartError> {
         let init = match std::mem::replace(&mut self.state, CartState::Failed) {
             CartState::NotReady(init) => init,
             CartState::Running(cart) => {
@@ -107,6 +112,7 @@ impl<T: Cart> CartEngine<T> {
             gpu,
             &mut encoder,
             presenter.framebuffer().view(),
+            perf_mon,
             false,
             frame_timing,
         ))?);
@@ -119,7 +125,7 @@ impl<T: Cart> CartEngine<T> {
     /// Runs the cart once, submits its work, and returns the requests it
     /// made.
     ///
-    /// `ran_at` is the run's time: [`Timestamp::now_animation`] on a redraw,
+    /// `ran_at` is the run's time: [`Timestamp::for_redraw`] on a redraw,
     /// and [`Timestamp::now_fallback`] on the fallback tick. `frame` is the
     /// acquired surface texture on a redraw, and `None` on the fallback
     /// tick. The [`TickClock`] decides whether the run ticks. A
@@ -146,6 +152,7 @@ impl<T: Cart> CartEngine<T> {
         ran_at: Timestamp,
         gpu: &GpuState,
         frame: Option<&Frame<'_>>,
+        perf_mon: &PerfMon,
         frame_timing: &FrameTiming,
     ) -> Option<Requests> {
         let (CartState::Running(cart), Some(presenter)) = (&mut self.state, &mut self.presenter) else {
@@ -169,6 +176,7 @@ impl<T: Cart> CartEngine<T> {
             gpu,
             &mut encoder,
             presenter.framebuffer().view(),
+            perf_mon,
             frame.is_some(),
             frame_timing,
         );
@@ -211,5 +219,11 @@ impl<T: Cart> CartEngine<T> {
     /// `max_dt`, so the fallback tick is due.
     pub(crate) fn is_tick_due(&self) -> bool {
         self.is_running() && self.timer.tick_due()
+    }
+
+    /// Returns the largest `dt`, which is also the fallback tick's interval.
+    #[must_use]
+    pub(crate) const fn max_dt(&self) -> Duration {
+        self.timer.max_dt()
     }
 }

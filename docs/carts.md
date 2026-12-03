@@ -5,7 +5,7 @@ Each cart is its own crate under `carts/`, depending on `geeb` as a game would. 
 ## Built
 
 - **`diagnostics`:** a pass/fail script of fault-injection steps (surface loss, simulated acquire results, startup delays) through `geeb`'s `diagnostics` feature, then a soak.
-- **`timing`:** runs freely, moves a square in whole pixels, stalls on purpose (single slow frames, spread slowdowns, a CPU-bound mode), and dumps each redraw's timing for replay.
+- **`timing`:** runs freely, moves a square in whole pixels, stalls on purpose (single slow frames, spread slowdowns, a CPU-bound mode), and dumps each redraw's timing for replay. Its summary also checks `PerfMon`'s average against a replay of the logged frames.
 
 Claude maintains these and the planned diagnostic carts below. [Blackout](target.md), the target, is the maintainer's.
 

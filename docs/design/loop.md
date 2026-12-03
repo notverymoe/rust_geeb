@@ -26,12 +26,19 @@
 - **`max_dt` defaults to 53 ms,** which avoids every whole number of refreshes from 60 to 240 Hz, so a three-refresh hitch doesn't race the fallback deadline. Below about 19 fps the game runs slow, which is accepted.
 - **Types:** time is a `Duration` throughout. `geeb::time` re-exports `Instant` and `Duration` (`std::time` on native, `web_time` on web).
 - **Tick timestamps:**
-  - Native reads `Instant::now()` just after the acquire.
+  - Native redraws use the acquire's own `Instant::now()` reading, the one `FrameTiming` records, so diagnostics and `dt` share a stamp.
   - Web redraws read `document.timeline.currentTime`, which is vsync-aligned and has no catch-up bursts. Fallback ticks read `performance.now()` minus the timeline's lag behind it (about 12 ms in Firefox, 0.3 ms in Chrome).
   - Times never go backwards.
   - Fingerprinting resistance (`privacy.resistFingerprinting`) and its coarser clock aren't designed for: players who play games online don't use it.
-- **Frame latency:** `PresentSettings::maximum_frame_latency`, default 2, clamped to 1 or 2. It has no effect on web.
-- **Frame statistics** *(not built; B0b)*: a representative average frame time, with room for the lows.
+- **Frame latency:** `PresentSettings::maximum_frame_latency`, default 2, clamped to 1 or 2 (a hint the backend can narrow further; per-backend ranges in [wgpu.md](../apis/wgpu.md)). It made no difference on Wayland, where frame callbacks pace the loop; Windows is where 1 and 2 should differ. It has no effect on web.
+- **Frame statistics:** `CartCtx::perf_mon(&self) -> &PerfMon`, in every build, reporting only.
+  - `PerfMon::average_frame_time(&self) -> Option<Duration>`: the average over a sliding window of `CartConfig::period_frame_time_avg` (default 1 s), from the same stamps as `dt`. Each redraw that acquires is recorded before the cart runs, draw-only ones included; fallback ticks aren't.
+  - The interval crossing the window's start counts whole, so a hitch longer than the period still shows.
+  - A fallback tick at least half of `max_dt` after the last present returned (or before any present) means nothing was drawing, so it empties the window; a sooner one follows a hitch and keeps it. Both sides of that check are `Timestamp`s, so on web it isn't thrown by the timeline's lag.
+  - The average is `None` until a full period has passed, at startup and after an idle stretch.
+  - The lows come later, as more methods, over a longer window: a 1% low over one second at 60 Hz is under one frame.
+  - Checked exact against the timing cart's replay on native and in Firefox (2026-12-03).
+- **Per-frame timing,** behind `diagnostics`: `CartCtx::frame_timing(&self) -> &FrameTiming`, for timing carts. A per-redraw log line from the runtime was rejected: it floods the browser console and makes its format a contract.
 
 ## Startup
 
@@ -55,7 +62,7 @@
 ## The cart context
 
 - One `CartCtx<'a>` serves every callback. Fields are borrowed and getters return `&'a`, so a cart can hold the device and framebuffer while the encoder is borrowed.
-- **Now:** the device, the queue, an encoder per callback (submitted by GEEB), the framebuffer and control requests. Frame timing is there too, behind `diagnostics`.
+- **Now:** the device, the queue, an encoder per callback (submitted by GEEB), the framebuffer, control requests, and the frame statistics. Per-frame timing is there too, behind `diagnostics` (both under `dt` above).
 - **Joining later:** input (B1), load jobs (B4), saves (B5), audio (B6).
 - A method whose meaning depends on the callback says so in a "Meaningful in:" doc line, not in its types.
 

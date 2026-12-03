@@ -48,6 +48,8 @@ pub mod time;
 
 pub use cart::{Cart, CartCtx, CartEvent, CartInit, CartReport, PreparedCart};
 
+pub use runtime::perfmon::PerfMon;
+
 /// Requests and startup settings that exercise the runtime's failure paths.
 ///
 /// A diagnostic cart queues a [`Diagnostic`](crate::diagnostics::Diagnostic)
@@ -58,5 +60,5 @@ pub use cart::{Cart, CartCtx, CartEvent, CartInit, CartReport, PreparedCart};
 pub mod diagnostics {
     pub use crate::runtime::diagnostics::{Diagnostic, PendingSurface, StartupDiagnostics};
     pub use crate::runtime::frame_timing::{FrameCheckpoints, FrameTiming};
-    pub use geeb_wgpu::SimulatedAcquire;
+    pub use geeb_core_wgpu::SimulatedAcquire;
 }

@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Formats staged Rust files with rustfmt before each commit, using the
+# repository's rustfmt.toml.
+#
+# Enable once per clone: git config core.hooksPath .githooks
+# Skip for one commit:   git commit --no-verify
+#
+# Each file's staged version is formatted through stdin, so rustfmt never
+# follows `mod` declarations into other files, and only what's being
+# committed is formatted. A file that also has unstaged edits is left alone,
+# since re-staging it would commit those edits too; the commit stops instead.
+
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+edition=$(sed -n 's/^edition *= *"\([0-9]*\)".*/\1/p' Cargo.toml | head -n 1)
+staged=$(mktemp)
+formatted=$(mktemp)
+trap 'rm -f "$staged" "$formatted"' EXIT
+
+partial=()
+while IFS= read -r -d '' file; do
+    git show ":$file" > "$staged"
+    if ! rustfmt --edition "$edition" --config-path rustfmt.toml < "$staged" > "$formatted"; then
+        echo "pre-commit: rustfmt failed on $file" >&2
+        exit 1
+    fi
+
+    if cmp -s "$staged" "$formatted"; then
+        continue
+    fi
+
+    if ! git diff --quiet -- "$file"; then
+        partial+=("$file")
+        continue
+    fi
+
+    cp "$formatted" "$file"
+    git add -- "$file"
+    echo "pre-commit: formatted $file"
+done < <(git diff --cached --name-only --diff-filter=ACMR -z -- '*.rs')
+
+if (( ${#partial[@]} > 0 )); then
+    echo "pre-commit: these files need formatting but also have unstaged edits:" >&2
+    printf '  %s\n' "${partial[@]}" >&2
+    echo "Run cargo fmt, stage the result, and commit again." >&2
+    exit 1
+fi

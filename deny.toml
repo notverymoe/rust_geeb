@@ -26,7 +26,6 @@ allow = [
     "ISC",
     "Zlib",
     "Unicode-3.0",
-    "BSL-1.0",
     "MPL-2.0"
 ]
 confidence-threshold = 0.9

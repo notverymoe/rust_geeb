@@ -31,6 +31,19 @@ pub(crate) struct FrameClock {
 
     /// The callback, kept alive for as long as the cart runs.
     callback: Closure<dyn FnMut(f64)>,
+
+    /// The id of the callback's pending registration, cancelled on drop, so
+    /// the browser never calls the callback after it's freed.
+    pending: Cell<Option<i32>>,
+}
+
+impl Drop for FrameClock {
+    fn drop(&mut self) {
+        if let (Some(id), Some(window)) = (self.pending.take(), web_sys::window()) {
+            // A failed cancel can only mean the registration is already gone.
+            let _ = window.cancel_animation_frame(id);
+        }
+    }
 }
 
 impl FrameClock {
@@ -39,7 +52,7 @@ impl FrameClock {
         let latest = Rc::new(Cell::new(None));
         let sink = Rc::clone(&latest);
         let callback: Closure<dyn FnMut(f64)> = Closure::new(move |timestamp: f64| sink.set(Some(timestamp)));
-        Self { latest, callback }
+        Self { latest, callback, pending: Cell::new(None) }
     }
 
     /// Returns this frame's times, and registers the callback for the next
@@ -54,7 +67,7 @@ impl FrameClock {
         if let Some(window) = &window {
             // A failed registration only leaves the next frame's timestamp
             // missing, which the summary counts.
-            let _ = window.request_animation_frame(self.callback.as_ref().unchecked_ref());
+            self.pending.set(window.request_animation_frame(self.callback.as_ref().unchecked_ref()).ok());
         }
         FrameTimes { timeline, raf: self.latest.take() }
     }

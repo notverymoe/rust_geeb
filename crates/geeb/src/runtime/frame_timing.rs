@@ -3,9 +3,8 @@
 //!
 //! The runtime marks each stage as `on_redraw` reaches it, so every reading
 //! is taken in one place, on every platform. These are measurements, read
-//! with `Instant::now()`. A tick's time is read separately, as a
-//! `Timestamp`, GEEB's internal tick time: on native it's read just after the
-//! acquire, so it's within microseconds of [`FrameCheckpoints::acquired`],
+//! with `Instant::now()`. A redraw's tick time is a `Timestamp`, GEEB's
+//! internal tick time: on native it's [`FrameCheckpoints::acquired`] itself,
 //! and on web it's the document timeline, which counts refreshes. Carts see
 //! the readings through
 //! [`CartCtx::frame_timing`](crate::CartCtx::frame_timing), with the
@@ -105,8 +104,9 @@ impl FrameCheckpoints {
     ///
     /// It's the point just after every call that can block, so it's the
     /// reading most tightly locked to whatever paces the loop. On native,
-    /// GEEB reads the tick's time just after it, so `dt` tracks it to within
-    /// microseconds. On web, `dt` comes from the document timeline instead.
+    /// it's also the tick's time, so `dt` and the average frame time are
+    /// measured from exactly this reading. On web, they come from the
+    /// document timeline instead.
     #[must_use]
     pub const fn acquired(&self) -> Instant {
         self.acquired

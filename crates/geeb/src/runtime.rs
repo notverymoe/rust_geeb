@@ -15,7 +15,7 @@
 //! - `wgpu_mailbox` and `async_mailbox`: delivering wgpu's results and
 //!   messages to the event loop.
 
-use geeb_wgpu::WgpuCtx;
+use geeb_core_wgpu::WgpuCtx;
 use std::{cell::Cell, rc::Rc, sync::Arc};
 use winit::{
     application::ApplicationHandler,
@@ -27,6 +27,7 @@ use winit::{
 
 mod async_mailbox;
 pub(crate) mod frame_timing;
+pub(crate) mod perfmon;
 pub(crate) mod tick_clock;
 mod wgpu_mailbox;
 
@@ -46,7 +47,8 @@ use crate::{
     Cart,
     cart::{CartInit, CartReport, Requests},
     config::{CartConfig, WindowSettings},
-    runtime::{cart_engine::CartEngine, frame_timing::FrameTiming, wgpu_mailbox::WgpuMailbox},
+    runtime::{cart_engine::CartEngine, frame_timing::FrameTiming, perfmon::PerfMon, wgpu_mailbox::WgpuMailbox},
+    time::Timestamp,
 };
 
 /// The winit application that runs a cart.
@@ -85,6 +87,15 @@ pub(crate) struct Runtime<T: Cart> {
     /// marked by `on_redraw` and lent to every context.
     frame_timing: FrameTiming,
 
+    /// The frame-time statistics, fed by each redraw that acquires and
+    /// emptied by idle fallback ticks, and lent to every context.
+    perf_mon: PerfMon,
+
+    /// When the last present returned, on the tick clock's scale, so the
+    /// fallback tick can tell an idle stretch from a hitch. `None` before
+    /// the first present.
+    last_present: Option<Timestamp>,
+
     /// Scenarios to run while the GPU request is pending.
     #[cfg(feature = "diagnostics")]
     startup_diagnostics: diagnostics::StartupDiagnostics,
@@ -119,7 +130,10 @@ impl<T: Cart + 'static> Runtime<T> {
             wgpu: WgpuCtx::new(display, config.presentation),
             window_settings: config.window,
             window: None,
+
             frame_timing: FrameTiming::default(),
+            perf_mon: PerfMon::new(config.period_frame_time_avg),
+            last_present: None,
 
             #[cfg(feature = "diagnostics")]
             startup_diagnostics: config.diagnostics,
@@ -261,7 +275,7 @@ impl<T: Cart + 'static> Runtime<T> {
         let Some(gpu) = self.wgpu.gpu() else {
             return;
         };
-        match self.cart.init(gpu, &self.frame_timing) {
+        match self.cart.init(gpu, &self.perf_mon, &self.frame_timing) {
             Ok(requests) => self.handle_requests(event_loop, requests),
             Err(err) => self.report_fatal_err(&err),
         }

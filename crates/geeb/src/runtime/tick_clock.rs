@@ -109,6 +109,13 @@ impl TickClock {
     pub(crate) fn deadline(&self) -> Timestamp {
         self.last_run.after(self.max_dt)
     }
+
+    /// Returns the largest `dt`, which is also the fallback tick's interval,
+    /// after raising it to `min_dt` if it was below.
+    #[must_use]
+    pub(crate) const fn max_dt(&self) -> Duration {
+        self.max_dt
+    }
 }
 
 impl TickClock {

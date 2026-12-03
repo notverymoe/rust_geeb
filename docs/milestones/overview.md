@@ -14,10 +14,7 @@ Milestones build part of GEEB for real and keep the code. GEEB is in alpha, so a
 
 - **1, runtime skeleton** (2026-11-26): one code path survives async GPU setup, surface loss and every simulated acquire result, on native and both browsers. Background ticks keep the cart running with no surface, minimised, and in hidden tabs.
 - **2, presentation** (2026-11-29): both sRGB encode paths are exact (hardware on native, the shader on web). Integer scaling, letterboxing, the bilinear fallback, the surface clamp and fractional scaling (KWin at 132.5%, browser zoom 110–500%) stay pixel-exact.
-
-## B0: frame timing
-
-Started under the old plan as milestone 3, renamed B0 on 2026-12-02: [b0-frame-timing.md](b0-frame-timing.md), [b0-decisions.md](b0-decisions.md), [b0-claude.md](b0-claude.md).
+- **B0, frame timing** (2026-12-03; milestone 3 before the rename): `dt` stays raw, with tick times from the document timeline on web and the acquire's own reading on native, and `max_dt` at 53 ms. Measured on NVIDIA native, XWayland, gamescope, Firefox and Chrome: catch-up bursts follow slow frames only with adaptive sync, on XWayland and in `performance.now()` ([hitch-compensation.md](../notes/hitch-compensation.md)). `PerfMon`'s average frame time matches the timing cart's replay exactly on native and in Firefox. The engine crate is now `geeb-core-wgpu`.
 
 ## The Blackout milestones
 
@@ -50,6 +47,7 @@ Two phases: B1–B6 make a playable 2D prototype with sound, and B7–B11 build 
     - web frame times while decoding PNGs from 256² to 2048², in both browsers, give the loading guidance its numbers;
     - how bad the compiler error is for an `Rc` held across an await.
 - **B5, saves:** atomic saves and preferences, checkpoints and the lifecycle events on desktop and web (focus loss, `visibilitychange`), and the web error page and panic hook ([files.md](../design/files.md), [loop.md](../design/loop.md)). Tried with the save toy.
+  - **`PerfMon` empties on hide:** a hidden Firefox tab still redraws about once a second, and its throttled timers hold the fallback tick back, so the average briefly reads about a second before the idle rule catches it.
   - **Decide first:** how a cart cancels a close (open in [loop.md](../design/loop.md)), and walk the Android checkpoint rules against the design, since Android won't test it until after Blackout.
   - **Checks:**
     - saves survive `kill -9` mid-write in a loop;

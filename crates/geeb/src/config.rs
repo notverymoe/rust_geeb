@@ -9,7 +9,7 @@ use crate::time::Duration;
 #[cfg(feature = "diagnostics")]
 use crate::runtime::diagnostics::StartupDiagnostics;
 
-pub use geeb_wgpu::PresentSettings;
+pub use geeb_core_wgpu::PresentSettings;
 
 /// How GEEB runs a cart, returned from [`Cart::prepare`](crate::Cart::prepare)
 /// as part of [`PreparedCart`](crate::PreparedCart).
@@ -38,6 +38,14 @@ pub struct CartConfig {
     /// `dt` can be zero, so `tick` must not divide by it.
     pub min_dt: Duration,
 
+    /// How far back [`PerfMon`](crate::PerfMon)'s average frame time looks.
+    /// Defaults to 1 second.
+    ///
+    /// A longer period gives a steadier average that reacts more slowly. The
+    /// average is `None` for this long after startup and after every idle
+    /// stretch, such as a hidden window.
+    pub period_frame_time_avg: Duration,
+
     /// How GEEB presents to the window's surface.
     pub presentation: PresentSettings,
 
@@ -54,7 +62,10 @@ impl Default for CartConfig {
         Self {
             max_dt: Duration::from_millis(53),
             min_dt: Duration::from_millis(1),
+            period_frame_time_avg: Duration::from_secs(1),
+
             presentation: PresentSettings::default(),
+
             window: WindowSettings::default(),
 
             #[cfg(feature = "diagnostics")]

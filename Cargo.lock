@@ -347,7 +347,7 @@ dependencies = [
 name = "geeb"
 version = "0.1.0"
 dependencies = [
- "geeb_wgpu",
+ "geeb-core-wgpu",
  "js-sys",
  "log",
  "pollster",
@@ -362,7 +362,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "geeb_wgpu"
+name = "geeb-core-wgpu"
 version = "0.1.0"
 dependencies = [
  "log",

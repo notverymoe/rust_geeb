@@ -6,6 +6,7 @@
 
 - **Kira 0.12.6,** no default features, plus `cpal`, `ogg` and `vorbis`. It resolves cpal 0.18.2 and Symphonia 0.6, and uses glam 0.34.1, GEEB's glam. It has a single owner and about one minor release a year.
 - **Symphonia 0.6:** `ogg` needs `vorbis`, and a missing codec only fails at runtime. A test should decode a real `.ogg` with exactly GEEB's features.
+  - **MPL-2.0,** which is why `deny.toml` allows it. Its copyleft is per file: changes to Symphonia's own files stay MPL and their source has to be offered, while code that only uses it can be under any licence. It needs a notice in the licence notices before the first public release. Until Kira is used, cargo-deny reports the allowance as unused.
 - **cpal 0.19** is coming (`play` becomes `start`, `Send + Sync` traits, `realtime` without D-Bus), and needs a Kira release.
 - **Always pulled in by Kira:** `atomic-arena`, `glam`, `mint`, `rtrb`, `triple_buffer`, `send_wrapper`, and the `pastey` proc macro. The wasm size is unmeasured.
 

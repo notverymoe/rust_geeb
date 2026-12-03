@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use geeb_wgpu::{GpuError, GpuMessages, GpuState};
+use geeb_core_wgpu::{GpuError, GpuMessages, GpuState};
 use thiserror::Error;
 use wgpu::WasmNotSend;
 use winit::event_loop::EventLoopProxy;

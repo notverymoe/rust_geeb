@@ -1,4 +1,4 @@
-use geeb_wgpu::{GpuError, GpuState};
+use geeb_core_wgpu::{GpuError, GpuState};
 
 use crate::{Cart, runtime::Runtime, time::Duration};
 

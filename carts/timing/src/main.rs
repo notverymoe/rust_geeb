@@ -56,7 +56,7 @@
 //! | `entry_us` | When the run's first callback started, by the cart's clock. |
 //! | `dt_us` | The `dt` GEEB passed to `tick`. |
 //! | `redraw_requested_us` | When GEEB received `RedrawRequested`. |
-//! | `acquired_us` | When the acquire returned. On native GEEB reads the tick's time just after it; on web `dt` comes from the document timeline. |
+//! | `acquired_us` | When the acquire returned. On native it's also GEEB's tick time; on web `dt` comes from the document timeline. |
 //! | `present_called_us` | When the previous frame's present was called. |
 //! | `present_took_us` | How long the previous frame's present took. |
 //! | `interval_us` | `acquired_us` minus the previous drawing run's. |
@@ -68,6 +68,7 @@
 //! | `typical_us` | The typical interval before this run. |
 //! | `late_us` | Hitch compensation's lateness after this run: how far the loop had fallen behind the display, less its drain, and reset by a run that waited (see [`analysis`]). |
 //! | `flags` | Any of `warmup`, `after_tick`, `slow`, `burst` and `stall`, as [`analysis`] defines them. |
+//! | `average_us` | GEEB's average frame time during the run, from `PerfMon`, empty while it has none. |
 //!
 //! A disruption's own run carries the `event`, but the slow interval it
 //! causes shows on the run after it, because an interval ends at an acquire.
@@ -84,6 +85,12 @@
 //! document timeline and from `performance.now()`, and checks that the
 //! timeline reads the same time `requestAnimationFrame` passes its callbacks.
 //!
+//! Last, it checks GEEB's average frame time against a replay of the logged
+//! frames (see [`average`]): how many runs agree, and what each fallback tick
+//! did to the average. The `block` disruption runs past `max_dt`, so its
+//! fallback tick should keep the average; minimise the window during a run
+//! to see an idle one empty it.
+//!
 //! # Reading the code
 //!
 //! Start with the settings below, then the [`Cart`] impl: `tick` and `draw`
@@ -92,12 +99,14 @@
 //! - [`sample`]: one recorded run, and the samples file.
 //! - [`disrupt`]: the disruptions and their schedule.
 //! - [`analysis`]: the flags and the summary.
+//! - [`average`]: the check of GEEB's average frame time.
 //! - [`square`]: the moving square.
 //! - [`platform`]: the browser's frame times, and saving the samples.
 
 #![forbid(unsafe_code)]
 
 mod analysis;
+mod average;
 mod disrupt;
 mod platform;
 mod sample;
@@ -135,6 +144,10 @@ const MIN_DT: Duration = Duration::from_millis(1);
 /// flagged as a stall.
 const MAX_DT: Duration = Duration::from_millis(53);
 
+/// How far back GEEB's average frame time looks, matching GEEB's default.
+/// The summary replays the average over the same window.
+const AVERAGE_PERIOD: Duration = Duration::from_secs(1);
+
 /// The swapchain's maximum frame latency, 1 or 2: GEEB's
 /// `PresentSettings::maximum_frame_latency`, matching GEEB's default. Set it
 /// to 1 to compare: on Wayland it measured no difference, and frames
@@ -143,7 +156,7 @@ const FRAME_LATENCY: u32 = 2;
 
 /// Whether the window starts borderless fullscreen. Adaptive sync usually
 /// only applies to fullscreen windows. Ignored on web.
-const FULLSCREEN: bool = true;
+const FULLSCREEN: bool = false;
 
 /// How long every frame's work takes, from the acquire to the end of `draw`,
 /// by busy-waiting, or `None` to run freely.
@@ -265,6 +278,7 @@ impl Cart for TimingCart {
             config: CartConfig {
                 min_dt: MIN_DT,
                 max_dt: MAX_DT,
+                period_frame_time_avg: AVERAGE_PERIOD,
                 presentation: PresentSettings { maximum_frame_latency: FRAME_LATENCY },
                 window: WindowSettings {
                     title: "GEEB timing".to_owned(),
@@ -359,12 +373,13 @@ impl TimingCart {
         let framebuffer = ctx.framebuffer().texture();
         let pattern: Vec<String> = PATTERN.iter().copied().map(Disruption::name).collect();
         vec![
-            ("format", "geeb timing samples 1".to_owned()),
+            ("format", "geeb timing samples 2".to_owned()),
             ("platform", platform::NAME.to_owned()),
             ("label", LABEL.to_owned()),
             ("run_time", format!("{RUN_TIME:?}")),
             ("min_dt", format!("{MIN_DT:?}")),
             ("max_dt", format!("{MAX_DT:?}")),
+            ("average_period", format!("{AVERAGE_PERIOD:?}")),
             ("frame_latency", FRAME_LATENCY.to_string()),
             ("fullscreen", FULLSCREEN.to_string()),
             ("cpu_work", format!("{CPU_WORK:?}")),
@@ -410,6 +425,7 @@ impl TimingCart {
                 event: None,
                 timeline: frame.timeline,
                 raf: frame.raf,
+                average: ctx.perf_mon().average_frame_time(),
             },
             entered,
             acquired: timing.current().map(FrameCheckpoints::acquired),
@@ -444,7 +460,7 @@ impl TimingCart {
     /// so the run isn't lost.
     fn end(&self, ctx: &mut CartCtx<'_>) {
         let derived = analysis::analyse(&self.samples);
-        for line in analysis::summarise(&self.samples, &derived) {
+        for line in analysis::summarise(&self.samples, &derived).into_iter().chain(average::summarise(&self.samples)) {
             log::info!("{line}");
         }
 

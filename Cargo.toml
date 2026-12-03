@@ -13,7 +13,7 @@ version = "0.1.0"
 
 [workspace.dependencies]
 geeb = { version = "0.1.0", path = "crates/geeb" }
-geeb_wgpu = { version = "0.1.0", path = "crates/geeb_wgpu" }
+geeb-core-wgpu = { version = "0.1.0", path = "crates/geeb_core_wgpu" }
 
 # Logging. GEEB logs through `log`. The `tracing` entry exists only so
 # `geeb` can turn on tracing's log bridge for winit's events.

@@ -4,7 +4,7 @@
 
 ## Layout
 
-- A virtual manifest at the root, and every crate in one flat `crates/`, each folder named after its crate.
+- A virtual manifest at the root, and every crate in one flat `crates/`, each folder named after its crate with underscores (`crates/geeb_core_wgpu` for `geeb-core-wgpu`).
 - Carts consume GEEB rather than make it up, so they stay in `carts/`.
 - `template/` stays excluded from the workspace.
 - Everything lives in the one workspace.
@@ -26,5 +26,3 @@ Names are hyphenated and carry the kind. The kind prefix is terse; the name afte
 ## Open
 
 - **Which tier PNG decoding goes in:** decided during B4's job system.
-
-`geeb_wgpu` predates this scheme; it becomes `geeb-core-wgpu` when B0 closes.

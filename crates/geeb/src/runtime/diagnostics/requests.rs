@@ -23,7 +23,7 @@ pub enum Diagnostic {
 
     /// Makes the next acquire that reaches the surface report this result
     /// instead of acquiring a texture.
-    SurfaceResult(geeb_wgpu::SimulatedAcquire),
+    SurfaceResult(geeb_core_wgpu::SimulatedAcquire),
 }
 
 impl<T: Cart + 'static> Runtime<T> {

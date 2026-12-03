@@ -1,5 +1,5 @@
 [package]
-name = "geeb_wgpu"
+name = "geeb-core-wgpu"
 description = "GPU setup and surface presentation for GEEB, with no windowing dependency."
 version.workspace = true
 edition.workspace = true

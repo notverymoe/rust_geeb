@@ -41,8 +41,8 @@ pub(crate) struct Timing {
     /// When GEEB received `RedrawRequested`.
     pub(crate) redraw_requested: Duration,
 
-    /// When the acquire returned. On native GEEB reads the tick's time just
-    /// after it; on web `dt` comes from the document timeline.
+    /// When the acquire returned. On native it's also GEEB's tick time; on
+    /// web `dt` comes from the document timeline.
     pub(crate) acquired: Duration,
 
     /// The previous frame's present, or `None` if no frame has presented yet.
@@ -77,6 +77,10 @@ pub(crate) struct Sample {
     /// Web only: the timestamp the cart's `requestAnimationFrame` callback
     /// received for this frame, in milliseconds.
     pub(crate) raf: Option<f64>,
+
+    /// GEEB's average frame time during the run, from `PerfMon`, or `None`
+    /// while it has none.
+    pub(crate) average: Option<Duration>,
 }
 
 impl Sample {
@@ -93,7 +97,7 @@ impl Sample {
 /// The samples file's header row. The columns are described in the crate's
 /// documentation.
 pub(crate) const COLUMNS: &str = "run,kind,entry_us,dt_us,redraw_requested_us,acquired_us,present_called_us,present_took_us,\
-interval_us,wait_us,cart_us,event,timeline_ms,raf_ms,typical_us,late_us,flags";
+interval_us,wait_us,cart_us,event,timeline_ms,raf_ms,typical_us,late_us,flags,average_us";
 
 /// Writes the samples file: the `header` pairs as `#` lines, the header row,
 /// then one row per sample, with its derived values beside it.
@@ -110,7 +114,7 @@ pub(crate) fn to_csv(header: &[(&str, String)], samples: &[Sample], derived: &[D
         let present = timing.and_then(|timing| timing.present);
         let _ = writeln!(
             csv,
-            "{run},{:?},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{run},{:?},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             sample.kind,
             micros(Some(sample.entry)),
             micros(sample.dt),
@@ -127,6 +131,7 @@ pub(crate) fn to_csv(header: &[(&str, String)], samples: &[Sample], derived: &[D
             micros(derived.typical),
             micros(Some(derived.late)),
             derived.flags,
+            micros(sample.average),
         );
     }
     csv
@@ -159,12 +164,18 @@ mod tests {
             event: None,
             timeline: None,
             raf: None,
+            average: Some(Duration::from_micros(16_667)),
         };
         let csv = to_csv(&[("label", "test".to_owned())], &[tick, tick], &[Derived::default(); 2]);
         let lines: Vec<&str> = csv.lines().collect();
         assert_eq!(
             lines,
-            ["# label: test", COLUMNS, "0,Tick,5000,50000,,,,,,,20,,,,,0,", "1,Tick,5000,50000,,,,,,,20,,,,,0,",]
+            [
+                "# label: test",
+                COLUMNS,
+                "0,Tick,5000,50000,,,,,,,20,,,,,0,,16667",
+                "1,Tick,5000,50000,,,,,,,20,,,,,0,,16667",
+            ]
         );
     }
 }

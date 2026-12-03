@@ -1,7 +1,7 @@
 //! The frame loop: a redraw that acquires, runs the cart and presents, and
 //! the fallback tick that keeps the cart ticking when no redraw comes.
 
-use geeb_wgpu::{Acquire, SkipReason};
+use geeb_core_wgpu::{Acquire, SkipReason};
 use winit::event_loop::ActiveEventLoop;
 
 use crate::{
@@ -37,9 +37,11 @@ impl<T: Cart + 'static> Runtime<T> {
         let mut surface_lost = false;
         let presented = match self.wgpu.acquire() {
             Ok(Acquire::Frame(frame)) => {
-                self.frame_timing.mark_acquired();
-                let ran_at = Timestamp::now_animation();
-                let Some(requests) = self.cart.run(ran_at, frame.gpu(), Some(&frame), &self.frame_timing) else {
+                let ran_at = Timestamp::for_redraw(self.frame_timing.mark_acquired());
+                self.perf_mon.push_sample(ran_at);
+                let Some(requests) =
+                    self.cart.run(ran_at, frame.gpu(), Some(&frame), &self.perf_mon, &self.frame_timing)
+                else {
                     return false;
                 };
 
@@ -48,6 +50,7 @@ impl<T: Cart + 'static> Runtime<T> {
 
                     self.frame_timing.mark_present_called();
                     frame.present();
+                    self.last_present = Some(Timestamp::now_fallback());
                     self.frame_timing.mark_present_finished();
 
                     window.request_redraw();
@@ -94,11 +97,20 @@ impl<T: Cart + 'static> Runtime<T> {
     /// The tick's work is submitted but never presented. A redraw is then
     /// requested if the surface can present, so the next redraw draws this
     /// tick's update.
+    ///
+    /// A fallback tick at least half of `max_dt` after the last present, or
+    /// before any present, means nothing was drawing, so it empties the
+    /// frame-time statistics. One sooner than that follows a hitch, which
+    /// the statistics keep.
     pub(super) fn on_tick(&mut self, event_loop: &dyn ActiveEventLoop) {
         let Some(gpu) = self.wgpu.gpu() else {
             return;
         };
-        let Some(requests) = self.cart.run(Timestamp::now_fallback(), gpu, None, &self.frame_timing) else { return };
+        let fallback_at = Timestamp::now_fallback();
+        if self.last_present.is_none() || fallback_at.since(self.last_present.unwrap()) >= self.cart.max_dt() / 2 {
+            self.perf_mon.reset();
+        }
+        let Some(requests) = self.cart.run(fallback_at, gpu, None, &self.perf_mon, &self.frame_timing) else { return };
 
         // Restarts the redraw loop after a transient skip. A hidden window just
         // holds the request until it's visible again.

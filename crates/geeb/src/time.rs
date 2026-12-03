@@ -10,17 +10,19 @@ pub use _impl::{Duration, Instant};
 /// A run's time, as the tick clock uses it: when a redraw's frame or a
 /// fallback tick happened.
 ///
-/// It's separate from [`Instant`] so that only [`now_animation`](Self::now_animation)
-/// and [`now_fallback`](Self::now_fallback) can make one, and a plain
-/// `Instant::now()` can't reach the tick clock by mistake. On native both
-/// read `Instant::now()`. On web the animation time is the document
-/// timeline, which counts the display's refreshes, so `dt` shows no
-/// catch-up bursts. Measurements, such as [`FrameTiming`]'s, stay
-/// `Instant`s: the timeline doesn't move during a frame.
+/// It's separate from [`Instant`] so that a plain `Instant::now()` can't
+/// reach the tick clock by mistake: each constructor is named for the time it
+/// stands for, [`for_redraw`](Self::for_redraw) or
+/// [`now_fallback`](Self::now_fallback). On native a redraw's time is the
+/// acquire's own reading, and a fallback tick's is `Instant::now()`. On web a
+/// redraw's time is the document timeline, which counts the display's
+/// refreshes, so `dt` shows no catch-up bursts. Measurements, such as
+/// [`FrameTiming`]'s, stay `Instant`s: the timeline doesn't move during a
+/// frame.
 ///
 /// On web, all `Timestamp`s are on the timeline's scale, which can run
 /// behind `performance.now()` (about 12 ms in Firefox, about 0.3 ms in
-/// Chrome). Each animation reading records that lag, and
+/// Chrome). Each redraw's reading records that lag, and
 /// [`now_fallback`](Self::now_fallback) subtracts it, so a fallback tick's
 /// time is the last frame's time plus the real time since its callback.
 /// Tick times, the fallback deadline and the tick clock's clamp then never
@@ -32,21 +34,28 @@ pub use _impl::{Duration, Instant};
 pub(crate) struct Timestamp(Instant);
 
 impl Timestamp {
-    /// Returns the time of the frame being drawn, for a redraw's tick.
+    /// Returns the time of the frame being drawn, for a redraw's tick, given
+    /// `acquired_at`, when the redraw's acquire returned.
     ///
-    /// On web it's the document timeline: the start of the current frame,
-    /// fixed for the whole frame, and stale outside one, so only a redraw
-    /// should call this. It also records how far the timeline runs behind
-    /// `performance.now()`, for [`now_fallback`](Self::now_fallback). Without
-    /// a timeline it falls back to `now_fallback`.
-    pub(crate) fn now_animation() -> Timestamp {
-        Timestamp(_impl::now_animation())
+    /// On native it's `acquired_at` itself, so `dt` and the frame's
+    /// diagnostics share one reading. On web it's the document timeline,
+    /// and `acquired_at` isn't used: the timeline is the start of the current
+    /// frame, fixed for the whole frame, and stale outside one, so only a
+    /// redraw should call this. It also records how far the timeline runs
+    /// behind `performance.now()`, for [`now_fallback`](Self::now_fallback).
+    /// Without a timeline it falls back to `now_fallback`.
+    #[cfg_attr(
+        not(all(target_family = "wasm", target_os = "unknown")),
+        allow(clippy::missing_const_for_fn, reason = "the web version reads the timeline, which can't be const")
+    )]
+    pub(crate) fn for_redraw(acquired_at: Instant) -> Timestamp {
+        Timestamp(_impl::for_redraw(acquired_at))
     }
 
     /// Returns the current time, for the fallback tick, resets and deadline
     /// checks: anything outside a frame.
     ///
-    /// On web it's `performance.now()` minus the lag the last animation
+    /// On web it's `performance.now()` minus the lag the last redraw's
     /// reading recorded, which puts it on the timeline's scale. Before the
     /// first frame the lag is zero.
     pub(crate) fn now_fallback() -> Timestamp {
@@ -84,16 +93,17 @@ impl Timestamp {
 
 /// Native time: `std::time`, with nothing to convert.
 ///
-/// Both clocks are `Instant::now()`: the acquire blocks or the event loop
-/// waits on whatever paces the loop, so reading the time just after it is
-/// already locked to the display.
+/// A redraw's time is the acquire's own `Instant::now()` reading: the acquire
+/// blocks or the event loop waits on whatever paces the loop, so the time
+/// just after it is already locked to the display.
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod _impl {
     pub use std::time::{Duration, Instant};
 
-    /// Returns the current time.
-    pub(super) fn now_animation() -> Instant {
-        Instant::now()
+    /// Returns `acquired_at` unchanged: the acquire's reading is the frame's
+    /// time.
+    pub(super) const fn for_redraw(acquired_at: Instant) -> Instant {
+        acquired_at
     }
 
     /// Returns the current time.
@@ -125,21 +135,23 @@ mod _impl {
 
     thread_local! {
         /// How far the document timeline ran behind `performance.now()` at
-        /// the last animation reading: the time between the frame's start
-        /// and its callback, plus any offset between the two clocks.
+        /// the last redraw's reading: the time between the frame's start and
+        /// its callback, plus any offset between the two clocks.
         ///
-        /// Only `now_animation` writes it, so a reading outside a frame,
-        /// such as a deadline check, can't move a redraw's time.
+        /// Only `for_redraw` writes it, so a reading outside a frame, such as
+        /// a deadline check, can't move a redraw's time.
         static LAG: Cell<Duration> = const { Cell::new(Duration::ZERO) };
     }
 
     /// Returns the document timeline's time, the start of the current frame,
-    /// and records how far it runs behind `performance.now()`.
+    /// and records how far it runs behind `performance.now()`. The acquire's
+    /// reading isn't used: it's on `performance.now()`'s scale, and has
+    /// catch-up bursts the timeline doesn't.
     ///
     /// The timeline is fixed for the whole frame, and stale outside one.
     /// Without a timeline (the document isn't fully active), it returns
     /// [`now_fallback`] and leaves the lag as it was.
-    pub(super) fn now_animation() -> Instant {
+    pub(super) fn for_redraw(_acquired_at: Instant) -> Instant {
         if let Some(timeline) = web_sys::window()
             .and_then(|window| window.document())
             .and_then(|document| document.timeline().current_time())
@@ -153,7 +165,7 @@ mod _impl {
     }
 
     /// Returns `performance.now()` on the timeline's scale: minus the lag the
-    /// last animation reading recorded.
+    /// last redraw's reading recorded.
     ///
     /// That's the last frame's timeline time plus the real time since its
     /// callback, so it can be compared with redraw times directly. Before

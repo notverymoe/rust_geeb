@@ -8,10 +8,10 @@ publish = false
 
 [features]
 default = []
-diagnostics = ["geeb_wgpu/diagnostics"]
+diagnostics = ["geeb-core-wgpu/diagnostics"]
 
 [dependencies]
-geeb_wgpu = { workspace = true }
+geeb-core-wgpu = { workspace = true }
 
 wgpu = { workspace = true }
 winit   = { workspace = true }

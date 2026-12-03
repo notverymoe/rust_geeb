@@ -26,6 +26,7 @@ fn redraw_after(at: f64, interval: f64, wait: f64) -> Sample {
         event: None,
         timeline: None,
         raf: None,
+        average: None,
     }
 }
 

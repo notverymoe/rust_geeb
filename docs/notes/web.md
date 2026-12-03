@@ -1,6 +1,6 @@
 # Web
 
-**Checked:** 2026-11-20/21, with measurements to 2026-11-30. Re-check browser support each release.
+**Checked:** 2026-11-20/21, with measurements to 2026-12-03. Re-check browser support each release.
 
 ## WebGPU
 
@@ -24,9 +24,11 @@
 - **`performance.now()`** is quantised to 1 ms in Firefox and 100 µs in Chrome. It's finer when cross-origin isolated (20 µs measured in Firefox).
 - **`document.timeline.currentTime`:**
   - Inside a `requestAnimationFrame` callback, it equals the callback's timestamp: vsync-aligned, fixed for the frame, no catch-up bursts.
-  - Firefox rounds it to 1 ms even when isolated.
+  - Firefox rounds it to 1 ms even when isolated, staying within 0.5 ms of the refresh it counts. Chrome's has 0.1 ms steps.
   - It lags `performance.now()` by about 12 ms in Firefox and 0.3 ms in Chrome, at 60 Hz.
-- **Hidden tabs** pause `requestAnimationFrame` and throttle timers to about 1 Hz. Firefox sometimes keeps 50 ms ticks for a while first.
+  - With adaptive sync at 180 Hz, both browsers keep it on a fixed 180 Hz grid.
+  - `performance.now()` at `RedrawRequested` shows catch-up bursts after slow frames and after the browser's own stalls (26–42 ms); the timeline shows neither.
+- **Hidden tabs** throttle timers to about 1 Hz, and Firefox sometimes keeps 50 ms ticks for a while first. Firefox didn't stop `requestAnimationFrame` either: a hidden tab still ran about one frame a second (measured 2026-12-03).
 - **User activation** lasts 5 s. Key presses, clicks and touches count everywhere. A pad press past 75% counts in Chrome but not Firefox, so pad-only players can't unlock audio or fullscreen there. The start gate stays.
 - **Fullscreen and activation:** if the activation has expired by the time GEEB applies a cart's fullscreen request, GEEB has to request it inside the browser's input handler itself. Carts don't see the difference.
 - **Workers:** keep decoding on the main thread. SharedArrayBuffer and wasm threads need COOP and COEP.
