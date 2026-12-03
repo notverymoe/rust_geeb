@@ -29,7 +29,3 @@ Claude's findings from the timing cart's runs (2026-11-30), NVIDIA RTX 2070 SUPE
 - **Resolution:** Chrome's timeline has 0.1 ms steps. Firefox's has 1 ms steps even when isolated (where `performance.now()` sharpens to 20 µs), with no scheduling jitter. Firefox's rounding stays within 0.5 ms of the refresh it counts.
 - **Firefox's timeline runs about 12 ms behind `performance.now()`** (Chrome's 0.3 ms). Mixing the two made fallback ticks fire early and gave the next redraw a short `dt`, until fallback ticks moved onto the timeline's scale. After that fix, a 2.5× frame gives 33 ms then 17 in Firefox, and 33.3 then 16.7 in Chrome.
 - **At 180 Hz with adaptive sync,** both browsers keep the timeline on a fixed 180 Hz grid.
-
-## Still to read
-
-- The AMD machine's native runs (closing B0a).

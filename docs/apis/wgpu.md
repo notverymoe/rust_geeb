@@ -10,6 +10,7 @@
 - **`get_current_texture()`** returns `Success`, `Suboptimal`, `Timeout`, `Occluded`, `Outdated`, `Lost` or `Validation`. `Validation` only arrives through an error scope or the uncaptured handler.
 - **Write `@interpolate(flat)`** on integer varyings.
 - **`write_buffer` and `write_texture`** stage until the next submit, and an empty `submit([])` flushes them.
+- **`desired_maximum_frame_latency`** is clamped by wgpu-core to the backend's range (checked 2026-12-03, 30.0.2): DX12 1–16; Metal 1–2 (2 only before macOS 10.13.2); GLES 2 only; Vulkan the driver's `minImageCount − 1` to `maxImageCount − 1`, so a driver with a minimum of 3 images never goes below 2. WebGPU has no such setting: the web backend ignores it and the browser picks its own depth.
 - **`STRICT_WEBGPU_COMPLIANCE`** limits native to WebGPU's features (worth having in debug builds).
 - **Surface format order:** Vulkan keeps the driver's. On web, the preferred canvas format comes first, then the other 8-bit format, then `Rgba16Float`. Canvases offer no `*Srgb` formats.
 - **Pipeline-overridable constants** are set through `PipelineCompilationOptions::constants`, a `&[(&str, f64)]`.

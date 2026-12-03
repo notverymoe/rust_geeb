@@ -123,7 +123,7 @@ A second demo cart, after Blackout: a horizontal shmup at game-jam scope, entire
 
 ## Later
 
-- **Timing:** present timing on native; render-ahead; `Timeout` backoff; a mailbox override; gamescope and Windows timing runs.
+- **Timing:** present timing on native; render-ahead; `Timeout` backoff; a mailbox override; timing runs on the AMD machine (60 Hz fixed, 240 Hz fixed and with adaptive sync: is NVIDIA's behaviour driver-specific, and where does Mesa's wait land?), gamescope and Windows.
 - **Rendering:** MSAA helpers; a frame rate lock; Firefox canvas `viewFormats`; eye adaptation.
 - **Content:** KTX2 and Basis Universal; MikkTSpace tangents; parry as an add-on.
 - **Errors:** WebGPU error messages that name the fix; whether every uncaptured error stays fatal in release builds.

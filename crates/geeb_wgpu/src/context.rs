@@ -14,7 +14,7 @@
 
 use std::num::NonZeroU32;
 
-use crate::{PresentSettings, gpu::{GpuState, create_instance}};
+use crate::{PresentSettings, gpu::{GpuState, create_instance}, settings::clamp_maximum_frame_latency_to_guaranteed_range};
 
 mod acquire;
 mod lifecycle;
@@ -180,7 +180,7 @@ impl WgpuCtx {
     /// frames at a latency of 1. It has no effect on web.
     #[must_use]
     pub fn maximum_frame_latency(&self) -> u32 {
-        self.settings.maximum_frame_latency.clamp(1, 2)
+        clamp_maximum_frame_latency_to_guaranteed_range(self.settings.maximum_frame_latency)
     }
 
 }

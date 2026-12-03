@@ -1,43 +1,26 @@
 # B0: remaining work
 
-Everything left in B0 (frame timing; milestone 3 before the rename). **B0a** (measuring the loop) is current, and **B0b** (frame statistics) follows it. Each part lists its work in the order it has to happen.
+Everything left in B0 (frame timing; milestone 3 before the rename). **B0a** (measuring the loop) closed on 2026-12-03, and **B0b** (frame statistics) is current. Each part lists its work in the order it has to happen.
 
-The plan is [b0-frame-timing.md](docs/milestones/b0-frame-timing.md), the decisions [b0-decisions.md](docs/milestones/b0-decisions.md), and Claude's findings [b0-claude.md](docs/milestones/b0-claude.md). Updated 2026-12-02. The code wins wherever this disagrees with it.
+The plan is [b0-frame-timing.md](docs/milestones/b0-frame-timing.md), the decisions [b0-decisions.md](docs/milestones/b0-decisions.md), and Claude's findings [b0-claude.md](docs/milestones/b0-claude.md). Updated 2026-12-03. The code wins wherever this disagrees with it.
 
 Who does what: **hers** is runtime code and running things; **Claude's** is tests, docs, the timing cart, and reading the logs.
 
 ## Done so far
 
-- **`PresentSettings::maximum_frame_latency`**, clamped to 1 or 2, with its tests. The default stays 2.
-- **`FrameTiming`**, in `runtime/frame_timing.rs`, with docs and tests (tests not run yet).
+- **`PresentSettings::maximum_frame_latency`**, clamped to 1 or 2 by one shared function, with its tests. The default stays 2.
+- **`FrameTiming`**, in `runtime/frame_timing.rs`, with docs and tests.
 - **The timing cart,** run on NVIDIA native, XWayland, gamescope, and Firefox and Chrome. It uses GEEB's defaults.
-- **The web tick's timestamp** from the document timeline, with the fallback tick on its scale and `TickClock`'s clamp (its test not run yet).
+- **The web tick's timestamp** from the document timeline, with the fallback tick on its scale and `TickClock`'s clamp.
 - **`max_dt` defaults to 53 ms.**
-- **Moved out (2026-12-02):** everything else B0a planned is in "Later" in [overview.md](docs/milestones/overview.md), and the first frame's pipeline build is in B8.
+- **Tests run (2026-12-03):** `cargo test -p geeb` (33, `FrameTiming`'s and `TickClock`'s included) and `cargo test -p timing` (18) pass. Clippy is clean on native and wasm, so the `unused_self` expectation on native `FrameClock::read` is met.
+- **Moved out:** everything else B0a planned is in "Later" in [overview.md](docs/milestones/overview.md), the AMD runs included (2026-12-03), and the first frame's pipeline build is in B8.
 
-## B0a: measuring the loop (current)
-
-### Runtime work (hers)
-
-1. [ ] **One clamp for the frame latency:** `clamp(1, 2)` is written in both `WgpuCtx::maximum_frame_latency` and `create_surface_configuration`. One `pub(crate)` function both call keeps them from drifting.
-
-### Runs (hers; Claude reads the logs)
-
-Release builds (`cargo run -p timing --release`).
-
-1. [ ] **`cargo test -p timing` and `cargo test -p geeb`:** the analysis changes, `FrameTiming`'s tests and `TickClock`'s clamp test haven't run yet.
-2. [ ] **The AMD machine,** native: 60 Hz fixed, 240 Hz fixed and 240 Hz with adaptive sync, at frame latency 2. Is any of NVIDIA's behaviour driver-specific, and where does Mesa's wait land (the event loop, the acquire or the present)?
-
-### Claude's work
-
-1. [ ] **Fixing what the test runs turn up** in the tests Claude wrote (the timing cart's analysis, `FrameTiming`'s tests, `TickClock`'s clamp test), and whether the `unused_self` expectation on native `FrameClock::read` is met.
-2. [ ] **Reading the AMD run** into [b0-claude.md](docs/milestones/b0-claude.md).
-
-## B0b: frame statistics (after B0a)
+## B0b: frame statistics (current)
 
 ### Runtime work (hers)
 
-1. [ ] **A representative average frame time** ([b0-frame-timing.md](docs/milestones/b0-frame-timing.md)): elapsed time over frame count, over about the last second, from the same stamps as `dt`, in a `#[non_exhaustive]` struct with room for the lows. Engine code, not behind `diagnostics`. Every run that presents counts, draw-only runs included; fallback ticks don't; an interval with an idle fallback tick is skipped.
+1. [ ] **A representative average frame time** ([b0-frame-timing.md](docs/milestones/b0-frame-timing.md)): elapsed time over frame count, over about the last second, from the same stamps as `dt`, in a `#[non_exhaustive]` struct with room for the lows. Engine code, not behind `diagnostics`. Every run that presents counts, draw-only runs included; fallback ticks don't; an interval with an idle fallback tick is skipped. The idle check compares `Timestamp`s, so a present's return is stamped as one too.
 
 ### Claude's work
 

@@ -29,3 +29,22 @@ impl Default for PresentSettings {
     }
 
 }
+
+/// Returns `maximum_frame_latency` clamped to 1 or 2, the range GEEB
+/// supports for [`PresentSettings::maximum_frame_latency`].
+///
+/// At 0 the swapchain couldn't queue a frame at all. At 3 or more, each
+/// frame shows a refresh later and the catch-up burst after a slow frame
+/// grows longer, for throughput GEEB has no use for: it aims for steady
+/// pacing, not frames in flight.
+///
+/// The backend can still narrow the result. wgpu treats it as a hint, and on
+/// Vulkan the swapchain asks for one more image than this, within the counts
+/// the driver offers.
+///
+/// The surface configuration and
+/// [`WgpuCtx::maximum_frame_latency`](crate::WgpuCtx::maximum_frame_latency)
+/// both call this, so the latency reported is always the one requested.
+pub(crate) fn clamp_maximum_frame_latency_to_guaranteed_range(maximum_frame_latency: u32) -> u32 {
+    maximum_frame_latency.clamp(1, 2)
+}

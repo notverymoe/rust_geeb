@@ -8,7 +8,7 @@
 
 use wgpu::TextureFormat;
 
-use crate::{PresentSettings, SurfaceConfigurationError, present::{PresentEncoding, PresentTarget}};
+use crate::{PresentSettings, SurfaceConfigurationError, present::{PresentEncoding, PresentTarget}, settings::clamp_maximum_frame_latency_to_guaranteed_range};
 
 /// Builds the surface configuration, and the present target that goes with
 /// it, from the formats the surface offers, the device's
@@ -57,7 +57,7 @@ pub(super) fn create_surface_configuration(
             width,
             height,
             present_mode: wgpu::PresentMode::Fifo,
-            desired_maximum_frame_latency: settings.maximum_frame_latency.clamp(1, 2),
+            desired_maximum_frame_latency: clamp_maximum_frame_latency_to_guaranteed_range(settings.maximum_frame_latency),
             alpha_mode: wgpu::CompositeAlphaMode::Auto,
             view_formats: Vec::new(),
             color_space: wgpu::SurfaceColorSpace::Srgb,
