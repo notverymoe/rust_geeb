@@ -9,7 +9,7 @@ use crate::time::Duration;
 #[cfg(feature = "diagnostics")]
 use crate::runtime::diagnostics::StartupDiagnostics;
 
-pub use geeb_wgpu::PresentSettings as PresentSettings;
+pub use geeb_core_wgpu::PresentSettings;
 
 /// How GEEB runs a cart, returned from [`Cart::prepare`](crate::Cart::prepare)
 /// as part of [`PreparedCart`](crate::PreparedCart).
@@ -17,9 +17,14 @@ pub use geeb_wgpu::PresentSettings as PresentSettings;
 pub struct CartConfig {
     /// The largest `dt` a tick sees, and the fallback tick's interval: when
     /// no run has started for this long, GEEB ticks the cart anyway.
-    /// Defaults to 50 ms. A value below `min_dt` is raised to it.
+    /// Defaults to 53 ms. A value below `min_dt` is raised to it.
     ///
-    /// Below about `1 / max_dt` frames per second (20 fps by default), most
+    /// The default is kept off whole numbers of refreshes at common rates
+    /// (60, 120, 144, 165, 180 and 240 Hz). A frame that misses refreshes then
+    /// never lands exactly on the clamp, where its redraw would race the
+    /// fallback tick.
+    ///
+    /// Below about `1 / max_dt` frames per second (19 fps by default), most
     /// ticks are clamped fallback ticks and game time runs slow. Raising it
     /// lowers that threshold, at the cost of larger `dt`s.
     pub max_dt: Duration,
@@ -32,6 +37,14 @@ pub struct CartConfig {
     /// so some frames repeat the previous state. Zero is allowed, but then
     /// `dt` can be zero, so `tick` must not divide by it.
     pub min_dt: Duration,
+
+    /// How far back [`PerfMon`](crate::PerfMon)'s average frame time looks.
+    /// Defaults to 1 second.
+    ///
+    /// A longer period gives a steadier average that reacts more slowly. The
+    /// average is `None` for this long after startup and after every idle
+    /// stretch, such as a hidden window.
+    pub period_frame_time_avg: Duration,
 
     /// How GEEB presents to the window's surface.
     pub presentation: PresentSettings,
@@ -46,11 +59,14 @@ pub struct CartConfig {
 
 impl Default for CartConfig {
     fn default() -> Self {
-        Self { 
-            max_dt: Duration::from_millis(50),
-            min_dt: Duration::from_millis( 1),
-            presentation: PresentSettings,
-            window:       WindowSettings::default(),
+        Self {
+            max_dt: Duration::from_millis(53),
+            min_dt: Duration::from_millis(1),
+            period_frame_time_avg: Duration::from_secs(1),
+
+            presentation: PresentSettings::default(),
+
+            window: WindowSettings::default(),
 
             #[cfg(feature = "diagnostics")]
             diagnostics: StartupDiagnostics::default(),
@@ -82,17 +98,16 @@ pub struct WindowSettings {
 
 impl Default for WindowSettings {
     fn default() -> Self {
-        Self { 
-            title:      "GEEB".to_owned(), 
-            fullscreen: true, 
-            width:      NonZeroU32::new(1280).unwrap(), 
-            height:     NonZeroU32::new( 720).unwrap() 
+        Self {
+            title: "GEEB".to_owned(),
+            fullscreen: true,
+            width: NonZeroU32::new(1280).unwrap(),
+            height: NonZeroU32::new(720).unwrap(),
         }
     }
 }
 
 impl WindowSettings {
-
     /// Converts the settings into winit's window attributes.
     ///
     /// On web, the size and fullscreen flag are skipped, because winit would
@@ -109,19 +124,20 @@ impl WindowSettings {
             .with_fullscreen(self.fullscreen.then_some(winit::monitor::Fullscreen::Borderless(None)));
 
         #[cfg(all(target_family = "wasm", target_os = "unknown"))]
-        let attributes = attributes.with_platform_attributes(Box::new(
-            winit::platform::web::WindowAttributesWeb::default().with_append(true),
-        ));
+        let attributes = attributes
+            .with_platform_attributes(Box::new(winit::platform::web::WindowAttributesWeb::default().with_append(true)));
 
         attributes
     }
-
 }
 
 #[cfg(test)]
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod tests {
-    use winit::{dpi::{LogicalSize, Size}, monitor::Fullscreen};
+    use winit::{
+        dpi::{LogicalSize, Size},
+        monitor::Fullscreen,
+    };
 
     use super::*;
 

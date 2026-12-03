@@ -1,0 +1,20 @@
+[package]
+name = "geeb-core-wgpu"
+description = "GPU setup and surface presentation for GEEB, with no windowing dependency."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+diagnostics = []
+
+[dependencies]
+wgpu = { workspace = true }
+thiserror = { workspace = true }
+
+log = { workspace = true }
+
+[lints]
+workspace = true

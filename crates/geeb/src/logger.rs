@@ -37,11 +37,7 @@ struct GeebLogger {
 impl GeebLogger {
     /// Returns the maximum level recorded for `target`.
     fn level_for(&self, target: &str) -> LevelFilter {
-        if is_geeb_target(target) {
-            self.geeb_level
-        } else {
-            DEFAULT_LEVEL
-        }
+        if is_geeb_target(target) { self.geeb_level } else { DEFAULT_LEVEL }
     }
 }
 
@@ -64,7 +60,7 @@ impl Log for GeebLogger {
 }
 
 /// Returns whether `target` belongs to GEEB: the `geeb` crate or one of its
-/// modules, or a `geeb_*` crate such as `geeb_wgpu`.
+/// modules, or a `geeb_*` crate such as `geeb_core_wgpu`.
 ///
 /// Targets default to the module path, so this matches whole path segments:
 /// a crate that merely starts with "geeb" doesn't count.
@@ -167,7 +163,7 @@ mod tests {
     /// GEEB's crates and their modules count, matched by whole segment.
     #[test]
     fn geeb_targets() {
-        for target in ["geeb", "geeb::runtime", "geeb_wgpu", "geeb_wgpu::surface"] {
+        for target in ["geeb", "geeb::runtime", "geeb_core_wgpu", "geeb_core_wgpu::surface"] {
             assert!(is_geeb_target(target), "{target}");
         }
         for target in ["wgpu_core::device", "winit", "geebish", "diagnostics"] {
@@ -179,7 +175,7 @@ mod tests {
     #[test]
     fn level_by_target() {
         let logger = GeebLogger { geeb_level: LevelFilter::Trace };
-        assert_eq!(logger.level_for("geeb_wgpu::surface"), LevelFilter::Trace);
+        assert_eq!(logger.level_for("geeb_core_wgpu::surface"), LevelFilter::Trace);
         assert_eq!(logger.level_for("wgpu_core::device"), DEFAULT_LEVEL);
     }
 }

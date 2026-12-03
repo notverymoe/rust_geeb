@@ -1,84 +1,71 @@
-# HDR output (milestone 4)
+# HDR
 
-Researched 2026-11-21, with the wgpu and wgpu-hal 30.0.2 sources read directly. The brief's HDR section holds the agreed design. The planned `platform/` crates are described in `hdr-platform-crates.md`.
+**Checked:** 2026-11-21, against the wgpu and wgpu-hal 30.0.2 sources. **For:** B8, and B11 for PQ. The design is in [rendering.md](../design/rendering.md).
 
-## Platform state
+## Platforms
 
-- **Native is Vulkan only** (decided 2026-11-21). One metadata path covers Windows and Linux. Windows machines with no usable Vulkan driver lose GEEB. The DXGI part of the `windows` crate stays in the build, because wgpu-hal reads Windows HDR display info through it.
-- **Wayland:**
-  - `color-management-v1` (wayland-protocols 1.41+, still in staging as far as could be checked).
-  - **Mesa 25.1+** (RADV, ANV) implements it in the common WSI, and offers HDR colour spaces when the compositor advertises it.
-  - **NVIDIA 595.58.03+** (nvidia-open) ships `VK_EXT_swapchain_colorspace` and `VK_EXT_hdr_metadata`. 580 offers only sRGB on KDE Wayland. The closed-module flavour is unverified.
-  - **KWin** has had HDR since Plasma 6.0, a "Windows HDR apps" setting since 6.6, and is currently on 6.8.
-  - `VK_hdr_layer` isn't needed.
-- **X11, web, Android:** HDR is reported as unavailable.
+- **Native is Vulkan only,** so one metadata path covers Windows and Linux.
+- **Wayland:** `color-management-v1` (wayland-protocols 1.41+, staging). Mesa 25.1+ (RADV, ANV) implements it in the WSI. NVIDIA open modules 595.58.03+ ship `VK_EXT_swapchain_colorspace` and `VK_EXT_hdr_metadata`; 580 offers only sRGB. KWin has had HDR since 6.0. `VK_hdr_layer` isn't needed.
+- **X11, web, Android:** HDR is unavailable.
 
-## Choosing the colour space
+## Choosing a colour space
 
-Choose from `format_capabilities` only, and **never `PASS_THROUGH_EXT`**. Mesa lists PassThrough for every format, so a naive "last match" picks it, and the image shows unmanaged and washed out.
+From `format_capabilities` only, and **never `PASS_THROUGH_EXT`**: Mesa lists it for every format, and it comes out washed out.
 
-1. HDR requested and `Rgba16Float` × `ExtendedSrgbLinear` offered: use it. It's linear, and matches the framebuffer directly.
-2. Otherwise `Rgb10a2Unorm` (or the BGRA variant) × `Bt2100Pq`, with the present PQ-encoding. **Not on NVIDIA:** see below.
-3. Otherwise SDR with `Srgb`.
+1. `Rgba16Float` × `ExtendedSrgbLinear`.
+2. `Rgb10a2Unorm` (or BGRA) × `Bt2100Pq`, PQ-encoded by the present. Not on NVIDIA (see below).
+3. `Srgb`.
 
-Log `format_capabilities` on every start. It's the most useful thing in a bug report. If the OS toggles HDR mid-run, query the capabilities again and reconfigure.
+- Log `format_capabilities` on every start.
+- If the OS toggles HDR mid-run, query again and reconfigure.
 
-## Luminance
+## C and calibration
 
-- **The model (P, S, C):**
-  - P is paper white: framebuffer 1.0, the desktop's SDR white by default, or the player's override.
-  - S is the desktop's SDR white. In GEEB, S and P are the same unless the player overrides P.
-  - C is the content reference the swapchain's encoding declares.
-  - Headroom is peak ÷ P.
-  - On Wayland, content nits = fb × P × C ÷ S. On Windows, scRGB and PQ are absolute, so C = S.
-- **Where the values come from:**
-  - On Linux, `display_hdr_info` is all `None`, so S, the peak and the gamut come from the Wayland preferred image description, through `geeb_wayland_color`.
-  - KWin folds the user's calibration and brightness into those values, and updates them live as the HDR brightness slider moves.
-  - The player's setting stays as the override.
-- **The C values:**
-  - Mesa scRGB: 80, the protocol default, so scRGB 1.0 shows at desktop white.
-  - NVIDIA scRGB: 203. NVIDIA declares `(0, 80, 203)`, the Windows convention. The protocol's own note on Windows scRGB agrees.
-  - PQ, any driver: 203.
-  - The same framebuffer value is therefore about 2.5× dimmer on NVIDIA than on Mesa unless C is applied. **Test this first:** draw a framebuffer 1.0 patch next to the desktop's white on both machines.
+- **On Wayland, the compositor shows the content reference C at the desktop's SDR white,** whatever that white is. So framebuffer 1.0 written as C lands on desktop white without GEEB knowing its luminance.
+- **C on Wayland:** Mesa scRGB is 80 (the protocol default), NVIDIA scRGB is 203 (it declares Windows-style `(0, 80, 203)`), and PQ is 203 on any driver. Without C, the same value is 2.5× dimmer on NVIDIA.
+- **C can't be read back,** so it's a table by driver and encoding. Log where it came from, and allow an override.
+- **The peak isn't known on Linux,** so the headroom comes from the player's calibration. On Windows, `display_hdr_info()` gives the SDR white (C) and the peak, through DXGI; poll it about once a second, since it walks DXGI on every call.
+- **Dropped (2026-12-02): the compositor's preferred image description,** read through an unsafe crate on winit's Wayland connection. It would give the desktop's white, the peak and the gamut live, following KWin's brightness slider. But any protocol error from it kills winit's connection too, and players expect to calibrate HDR anyway.
+- **First test:** a framebuffer 1.0 patch next to the desktop's white on both GPUs at the default calibration. With PQ, a saturated patch beside it catches a missing BT.709 → BT.2020 matrix.
 
-## HDR metadata
+## Metadata
 
-- **Why it's needed:**
-  - Without `VK_EXT_hdr_metadata`, NVIDIA scRGB clips everything above 1.0 (KWin takes 80 nits as the content maximum), and Mesa scRGB gets no headroom.
-  - wgpu 30 has no metadata API, so a `platform/` crate goes through wgpu-hal (option (a)).
-  - Upstreaming it to wgpu is worth doing in parallel, so the crate can be deleted later.
-- **When:** re-send after every configure (each configure creates a new swapchain), and whenever S changes. A change in S doesn't need a reconfigure.
-- **Values, in content units on Wayland** (display nits × C ÷ S):
-  - max luminance and MaxCLL = peak × C ÷ S;
-  - min = min × C ÷ S, or 0;
-  - MaxFALL is nonzero and at most MaxCLL, for example C;
-  - primaries are the display's target primaries, otherwise BT.709 for scRGB and BT.2020 for PQ, with a D65 white point.
-  - On Windows, metadata is in plain display nits, and is optional: Microsoft doesn't recommend sending it.
-- **Validate before sending:** min < max, every value finite, max ≥ 1, MaxCLL and MaxFALL ≥ 1. Invalid metadata gets the client disconnected on NVIDIA.
-- **PQ on NVIDIA is unsafe:** 610.43.x sends zeroed mastering metadata when the app sends none, and KWin (and reportedly wlroots) then disconnects the client, possibly before GEEB's first metadata lands. Prefer scRGB on NVIDIA.
+- **Without `VK_EXT_hdr_metadata`,** NVIDIA scRGB clips above 1.0 and Mesa gets no headroom. wgpu 30 has no API for it, so an unsafe crate sends it through wgpu-hal. Upstreaming it would let that crate go.
+- **Send** after every configure (each makes a new swapchain) and whenever the calibration changes.
+- **Values on Wayland are in content units:** max and MaxCLL = headroom × P × C; min 0; MaxFALL nonzero and at most MaxCLL; primaries BT.709 (scRGB) or BT.2020 (PQ), with D65. On Windows it's plain nits, and optional.
+- **Validate first** (all finite, min < max, max ≥ 1, MaxCLL and MaxFALL ≥ 1, MaxFALL ≤ MaxCLL). Invalid metadata gets the client disconnected on NVIDIA.
+- **PQ on NVIDIA is unsafe:** 610.43.x sends zeroed metadata when the app sends none, and KWin disconnects the client.
 
-## Driver hazards
+## The unsafe crate (not written)
 
-- **NVIDIA 595 had a "dark colours" regression on KDE Wayland even with HDR off** (Blender #155467). Check GEEB's SDR path on 595.
-- **NVIDIA 610+:** crushed blacks with KWin HDR on, and KWin crashes on HDR game launch. Test 595 first, and treat 610+ as separate rows in the matrix.
+- **Device and metadata:**
+  - `open_device` goes through `as_hal::<Vulkan>()`, then `open_with_callback` (only adding the extension if supported), then `create_device_from_hal`. It returns `None` off Vulkan. It must repeat the checks the hal path skips (features, limits, strict WebGPU), so diff wgpu-core's `create_device_and_queue` against `…_from_hal` on every bump.
+  - `HdrSurface` owns the surface and is the only thing that configures it. Metadata goes only from `&mut self`, and only for HDR colour spaces.
+  - About six unsafe blocks.
+- **It must compile on every target,** so GEEB has no `cfg` branches: on wasm, plain `configure` and `Unsupported` metadata.
+- **X11** means HDR is unavailable.
+
+## Drivers
+
+- **NVIDIA 615.78.08** (the dev machine) fixes the KWin HDR crashes, and HDR content played fine (2026-12-02). The crushed blacks reported on 610+ are unconfirmed.
+- **NVIDIA 595** had a "dark colours" regression on KDE Wayland even with HDR off.
 
 ## Test matrix
 
-| GPU and driver | Surface | KWin HDR | Check |
-|---|---|---|---|
-| AMD RADV, Mesa 26.2.x | scRGB F16 | on and off | 1.0 is desktop white; highlights above 1.0 only once metadata is sent |
-| AMD RADV | PQ 10-bit | on | 203-nit white matches the desktop; the brightness slider moves both |
-| NVIDIA 595 (open), and 610+ as separate rows; 580 as a negative control | scRGB F16 | on and off | no clipping above 1.0 with metadata; no dark colours in SDR |
-| NVIDIA | PQ, without metadata | on | expect a disconnect, confirming the hazard |
-| Both | SDR sRGB | on and off | matches XWayland; PassThrough is never chosen |
-| Both | toggle HDR at runtime, and move the window between HDR and SDR outputs | – | `preferred_changed` leads to new metadata or a reconfigure; no crash on `Suboptimal` |
+| GPU | Surface | Check |
+|---|---|---|
+| RADV (Mesa 26.2) | scRGB, KWin HDR on and off | 1.0 is desktop white; headroom only once metadata is sent |
+| RADV | PQ (B11, forced) | 1.0 matches desktop white; the saturated patch isn't oversaturated |
+| NVIDIA 615.78.08 | scRGB, on and off | no clipping with metadata; no dark colours in SDR |
+| NVIDIA | PQ without metadata | expect a disconnect |
+| Both | SDR | matches XWayland; never PassThrough |
+| Both | toggle HDR, move between outputs | new metadata or a reconfigure; no crash on `Suboptimal` |
 
-On both GPUs, check what each driver sends with `WAYLAND_DEBUG=client 2>&1 | grep -E 'set_luminances|set_mastering|set_max_c'`.
+Check what's sent: `WAYLAND_DEBUG=client 2>&1 | grep -E 'set_luminances|set_mastering|set_max_c'`.
 
 ## Open
 
-- Does wgpu plan to fill `display_hdr_info` from Wayland, or add an HDR metadata API?
+- Does wgpu plan Wayland `display_hdr_info`, or a metadata API?
 - Does the white patch confirm C = 203 on NVIDIA and 80 on Mesa?
-- Does NVIDIA 615+ still send zeroed metadata for PQ?
-- Does the protocol or KWin reject a MaxFALL of 0?
-- Which colour spaces do the Windows Vulkan drivers advertise for `Rgba16Float`?
+- Does a MaxFALL of 0 get rejected?
+- Which colour spaces do the Windows Vulkan drivers offer?

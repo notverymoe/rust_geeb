@@ -347,7 +347,7 @@ dependencies = [
 name = "geeb"
 version = "0.1.0"
 dependencies = [
- "geeb_wgpu",
+ "geeb-core-wgpu",
  "js-sys",
  "log",
  "pollster",
@@ -362,7 +362,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "geeb_wgpu"
+name = "geeb-core-wgpu"
 version = "0.1.0"
 dependencies = [
  "log",
@@ -911,9 +911,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"
@@ -943,9 +943,9 @@ dependencies = [
 
 [[package]]
 name = "pollster"
-version = "1.0.1"
+version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc6355899e1c9462875b6757c79f3caa011a1fdae12bbb1a2e72dd1f234f8336"
+checksum = "3c2c80c4e3afbec8224b9d3e641fbf3a5690cc7595b887b0a27a926bb357ed5c"
 
 [[package]]
 name = "portable-atomic"
@@ -1312,6 +1312,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "timing"
+version = "0.1.0"
+dependencies = [
+ "geeb",
+ "js-sys",
+ "log",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

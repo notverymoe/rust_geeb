@@ -27,12 +27,15 @@ macro_rules! geeb_main {
 /// the public API.
 #[doc(hidden)]
 pub mod __private {
+    use crate::{
+        Cart,
+        cart::PreparedCart,
+        runtime::{CartState, Runtime, report_fatal_err_with},
+    };
     use std::{cell::Cell, rc::Rc};
-    use crate::{Cart, cart::PreparedCart, runtime::{CartState, Runtime, report_fatal_err_with}};
 
     /// Prepares the cart `T` and runs GEEB until it exits.
     pub fn run<T: Cart + 'static>() {
-
         #[cfg(all(target_family = "wasm", target_os = "unknown"))]
         crate::logger::install_panic_hook();
 
@@ -41,13 +44,13 @@ pub mod __private {
 
         let report = Rc::new(Cell::new(report));
         let init = CartState::NotReady(init);
-        
+
         #[cfg(all(target_family = "wasm", target_os = "unknown"))]
         if let Err(e) = check_webgpu() {
             report_fatal_err_with(&report, &e);
             return;
         }
-        
+
         let result = Runtime::start(init, config, Rc::clone(&report));
 
         if let Err(e) = result {

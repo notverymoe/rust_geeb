@@ -30,27 +30,25 @@ use tracing as _;
 mod cart;
 pub mod config;
 pub mod entry;
-mod runtime;
 mod logger;
+mod runtime;
 
-pub use wgpu as wgpu;
+pub use wgpu;
 
 /// Time types that work on every platform: `std::time` on native, and
 /// `web_time` on web, where `std::time::Instant::now` panics.
 ///
 /// On web, `Instant` reads `performance.now()`, which browsers coarsen: to
 /// 1 ms in Firefox, and to 100 µs plus jitter in Chrome without cross-origin
-/// isolation. `dt`, and anything a cart measures with these types, has that
-/// resolution there.
-pub mod time {
-    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
-    pub use web_time::{Instant, Duration};
+/// isolation. Anything a cart measures with these types has that resolution
+/// there. A redraw's `dt` comes from the document timeline instead, which
+/// counts the display's refreshes (rounded to 1 ms in Firefox), so a slow
+/// frame isn't followed by a catch-up burst.
+pub mod time;
 
-    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-    pub use std::time::{Instant, Duration};
-}
+pub use cart::{Cart, CartCtx, CartEvent, CartInit, CartReport, PreparedCart};
 
-pub use cart::{Cart, PreparedCart, CartInit, CartReport, CartCtx, CartEvent};
+pub use runtime::perfmon::PerfMon;
 
 /// Requests and startup settings that exercise the runtime's failure paths.
 ///
@@ -60,6 +58,7 @@ pub use cart::{Cart, PreparedCart, CartInit, CartReport, CartCtx, CartEvent};
 /// what happens while the GPU request is pending.
 #[cfg(feature = "diagnostics")]
 pub mod diagnostics {
-    pub use crate::runtime::diagnostics::{PendingSurface, StartupDiagnostics, Diagnostic};
-    pub use geeb_wgpu::SimulatedAcquire;
+    pub use crate::runtime::diagnostics::{Diagnostic, PendingSurface, StartupDiagnostics};
+    pub use crate::runtime::frame_timing::{FrameCheckpoints, FrameTiming};
+    pub use geeb_core_wgpu::SimulatedAcquire;
 }

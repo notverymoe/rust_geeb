@@ -168,9 +168,7 @@ impl Step {
     /// the step has one, and `kind` matches its first run but not the usual
     /// path's.
     pub(crate) fn takes_slow_path(&self, kind: RunKind) -> bool {
-        self.slow_expect.is_some_and(|slow| {
-            slow.first() == Some(&kind) && self.expect.first() != Some(&kind)
-        })
+        self.slow_expect.is_some_and(|slow| slow.first() == Some(&kind) && self.expect.first() != Some(&kind))
     }
 
     /// Returns the runs to check against, for the path the step took.
@@ -227,65 +225,20 @@ pub(crate) fn stall(time: Duration) {
 
 // Dark colours for each step, so a change of step is easy to see.
 
-const COLOR_GREY: wgpu::Color = wgpu::Color {
-    r: 0.20,
-    g: 0.20,
-    b: 0.20,
-    a: 1.00,
-};
+const COLOR_GREY: wgpu::Color = wgpu::Color { r: 0.20, g: 0.20, b: 0.20, a: 1.00 };
 
-const COLOR_RED: wgpu::Color = wgpu::Color {
-    r: 0.33,
-    g: 0.00,
-    b: 0.00,
-    a: 1.00,
-};
+const COLOR_RED: wgpu::Color = wgpu::Color { r: 0.33, g: 0.00, b: 0.00, a: 1.00 };
 
-const COLOR_GREEN: wgpu::Color = wgpu::Color {
-    r: 0.00,
-    g: 0.20,
-    b: 0.00,
-    a: 1.00,
-};
+const COLOR_GREEN: wgpu::Color = wgpu::Color { r: 0.00, g: 0.20, b: 0.00, a: 1.00 };
 
-const COLOR_BLUE: wgpu::Color = wgpu::Color {
-    r: 0.00,
-    g: 0.00,
-    b: 0.25,
-    a: 1.00,
-};
+const COLOR_BLUE: wgpu::Color = wgpu::Color { r: 0.00, g: 0.00, b: 0.25, a: 1.00 };
 
-const COLOR_YELLOW: wgpu::Color = wgpu::Color {
-    r: 0.25,
-    g: 0.25,
-    b: 0.00,
-    a: 1.00,
-};
+const COLOR_YELLOW: wgpu::Color = wgpu::Color { r: 0.25, g: 0.25, b: 0.00, a: 1.00 };
 
-const COLOR_PURPLE: wgpu::Color = wgpu::Color {
-    r: 0.20,
-    g: 0.00,
-    b: 0.25,
-    a: 1.00,
-};
+const COLOR_PURPLE: wgpu::Color = wgpu::Color { r: 0.20, g: 0.00, b: 0.25, a: 1.00 };
 
-const COLOR_CYAN: wgpu::Color = wgpu::Color {
-    r: 0.00,
-    g: 0.20,
-    b: 0.20,
-    a: 1.00,
-};
+const COLOR_CYAN: wgpu::Color = wgpu::Color { r: 0.00, g: 0.20, b: 0.20, a: 1.00 };
 
-const COLOR_ORANGE: wgpu::Color = wgpu::Color {
-    r: 0.30,
-    g: 0.12,
-    b: 0.00,
-    a: 1.00,
-};
+const COLOR_ORANGE: wgpu::Color = wgpu::Color { r: 0.30, g: 0.12, b: 0.00, a: 1.00 };
 
-const COLOR_PINK: wgpu::Color = wgpu::Color {
-    r: 0.30,
-    g: 0.00,
-    b: 0.15,
-    a: 1.00,
-};
+const COLOR_PINK: wgpu::Color = wgpu::Color { r: 0.30, g: 0.00, b: 0.15, a: 1.00 };

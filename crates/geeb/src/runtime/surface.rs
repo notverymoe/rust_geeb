@@ -5,10 +5,12 @@ use std::sync::Arc;
 
 use winit::{event_loop::ActiveEventLoop, window::Window};
 
-use crate::{Cart, runtime::{Runtime, wgpu_mailbox}};
+use crate::{
+    Cart,
+    runtime::{Runtime, wgpu_mailbox},
+};
 
 impl<T: Cart + 'static> Runtime<T> {
-
     /// Creates the window from the window settings. Failing to create it is
     /// fatal.
     pub(super) fn initialize_window(&mut self, event_loop: &dyn ActiveEventLoop) {
@@ -36,10 +38,10 @@ impl<T: Cart + 'static> Runtime<T> {
 
                 #[cfg(feature = "diagnostics")]
                 self.apply_pending_surface();
-            },
+            }
             Ok(None) => {
                 // Already requested / fulfilled
-            },
+            }
             Err(err) => {
                 self.report_fatal_err(&err);
             }
@@ -51,9 +53,11 @@ impl<T: Cart + 'static> Runtime<T> {
     ///
     /// Does nothing once something has failed, since GEEB is exiting.
     pub(super) fn handle_wgpu_receive(&mut self) {
-        if self.failed { return; }
+        if self.failed {
+            return;
+        }
         match self.mailbox.try_recv_gpu() {
-            Ok(None) => {},
+            Ok(None) => {}
             Ok(Some((Ok(gpu), messages))) => {
                 if let Err(e) = self.wgpu.gpu_arrived(gpu, messages) {
                     self.report_fatal_err(&e);
@@ -76,12 +80,14 @@ impl<T: Cart + 'static> Runtime<T> {
     /// fatal errors. Messages already waiting in the same drain as the first
     /// failure are still logged; only the first reaches the cart's report.
     pub(super) fn handle_wgpu_mailbox(&mut self) {
-        if self.failed { return; }
+        if self.failed {
+            return;
+        }
         while let Some(event) = self.mailbox.next_message() {
             match event {
                 wgpu_mailbox::WgpuMailboxMessage::ErrorMessage(msg) => {
                     self.report_fatal_disp(&msg);
-                },
+                }
                 wgpu_mailbox::WgpuMailboxMessage::LostMessage(msg) => {
                     self.report_fatal_disp(&msg);
                     self.wgpu.device_lost(msg);
@@ -97,14 +103,17 @@ impl<T: Cart + 'static> Runtime<T> {
     /// the real error.
     pub(super) fn on_surface_lost(&mut self) {
         self.handle_wgpu_mailbox();
-        if self.failed { return; }
+        if self.failed {
+            return;
+        }
 
-        let Some(window) = self.window.clone() else { return; };
+        let Some(window) = self.window.clone() else {
+            return;
+        };
 
         let size = window.surface_size();
         self.create_surface(Arc::clone(&window).into(), size.width, size.height);
 
         window.request_redraw();
     }
-
 }

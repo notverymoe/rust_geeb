@@ -3,9 +3,14 @@
 
 use std::error::Error;
 
-use geeb_wgpu::{Frame, GpuState, Presenter};
+use geeb_core_wgpu::{Frame, GpuState, Presenter};
 
-use crate::{Cart, CartCtx, CartEvent, CartInit, cart::Requests, runtime::tick_clock::TickClock, time::{Duration, Instant}};
+use crate::{
+    Cart, CartCtx, CartEvent, CartInit,
+    cart::Requests,
+    runtime::{frame_timing::FrameTiming, perfmon::PerfMon, tick_clock::TickClock},
+    time::{Duration, Timestamp},
+};
 
 /// Where the cart is in its lifecycle.
 #[derive(Debug)]
@@ -58,22 +63,12 @@ pub(crate) enum CartStartError {
 }
 
 impl<T: Cart> CartEngine<T> {
-
     /// Creates the engine for a cart that hasn't been created yet.
     ///
     /// `min_dt` is the shortest interval between ticks. `max_dt` is the
     /// largest `dt`, and the fallback tick's interval.
-    pub(crate) fn new(
-        state: CartState<T, Box<CartInit<T>>>,
-        min_dt: Duration,
-        max_dt: Duration,
-    ) -> Self {
-        Self {
-            state,
-            presenter: None,
-            timer: TickClock::new(min_dt, max_dt),
-        }
-
+    pub(crate) fn new(state: CartState<T, Box<CartInit<T>>>, min_dt: Duration, max_dt: Duration) -> Self {
+        Self { state, presenter: None, timer: TickClock::new(min_dt, max_dt) }
     }
 
     /// Creates the presenter and its framebuffer, runs the cart's init,
@@ -94,20 +89,22 @@ impl<T: Cart> CartEngine<T> {
     pub(crate) fn init(
         &mut self,
         gpu: &GpuState,
+        perf_mon: &PerfMon,
+        frame_timing: &FrameTiming,
     ) -> Result<Requests, CartStartError> {
         let init = match std::mem::replace(&mut self.state, CartState::Failed) {
             CartState::NotReady(init) => init,
             CartState::Running(cart) => {
                 self.state = CartState::Running(cart);
-                return Err(CartStartError::AlreadyInitialized)
-            },
+                return Err(CartStartError::AlreadyInitialized);
+            }
             CartState::Failed => return Err(CartStartError::AlreadyFailed),
         };
 
         let mut presenter = Presenter::new(gpu.device(), 640, 360, wgpu::TextureFormat::Rgba16Float);
         presenter.prepare(gpu.device(), None);
         // NOTE we elide the "reconfigure" here, since the cart has never seen it anyway
-        
+
         let mut encoder = gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let mut requests = Requests::default();
         self.state = CartState::Running(init(&mut CartCtx::new(
@@ -115,10 +112,12 @@ impl<T: Cart> CartEngine<T> {
             gpu,
             &mut encoder,
             presenter.framebuffer().view(),
-            false
+            perf_mon,
+            false,
+            frame_timing,
         ))?);
         self.presenter = Some(presenter);
-        self.timer.reset();
+        self.timer.reset_at(Timestamp::now_fallback());
         gpu.queue().submit([encoder.finish()]);
         Ok(requests)
     }
@@ -126,8 +125,10 @@ impl<T: Cart> CartEngine<T> {
     /// Runs the cart once, submits its work, and returns the requests it
     /// made.
     ///
-    /// `frame` is the acquired surface texture on a redraw, and `None` on
-    /// the fallback tick. The [`TickClock`] decides whether the run ticks. A
+    /// `ran_at` is the run's time: [`Timestamp::for_redraw`] on a redraw,
+    /// and [`Timestamp::now_fallback`] on the fallback tick. `frame` is the
+    /// acquired surface texture on a redraw, and `None` on the fallback
+    /// tick. The [`TickClock`] decides whether the run ticks. A
     /// redraw calls `tick` and then `draw`, but skips `tick` when it follows
     /// an undrawn fallback tick, or when it starts less than `min_dt` after
     /// the last tick. The fallback tick only calls `tick`, unless it starts
@@ -148,12 +149,17 @@ impl<T: Cart> CartEngine<T> {
     /// or if the run neither ticks nor draws.
     pub(crate) fn run(
         &mut self,
+        ran_at: Timestamp,
         gpu: &GpuState,
-        frame: Option<&Frame<'_>>
+        frame: Option<&Frame<'_>>,
+        perf_mon: &PerfMon,
+        frame_timing: &FrameTiming,
     ) -> Option<Requests> {
-        let (CartState::Running(cart), Some(presenter)) = (&mut self.state, &mut self.presenter) else { return None; };
+        let (CartState::Running(cart), Some(presenter)) = (&mut self.state, &mut self.presenter) else {
+            return None;
+        };
 
-        let dt = self.timer.begin_run(frame.is_some());
+        let dt = self.timer.begin_run_at(ran_at, frame.is_some());
 
         // Check if we actually run anything, otherwise return
         if dt.is_none() && frame.is_none() {
@@ -163,14 +169,16 @@ impl<T: Cart> CartEngine<T> {
         let reconfigured = presenter.prepare(gpu.device(), frame);
 
         let mut requests = Requests::default();
-        let mut encoder  = gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let mut encoder = gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 
         let mut ctx = CartCtx::new(
             &mut requests,
             gpu,
             &mut encoder,
             presenter.framebuffer().view(),
-            frame.is_some()
+            perf_mon,
+            frame.is_some(),
+            frame_timing,
         );
 
         if reconfigured {
@@ -183,7 +191,7 @@ impl<T: Cart> CartEngine<T> {
             cart.draw(&mut ctx);
             presenter.record(&mut encoder, frame);
         }
-        
+
         gpu.queue().submit([encoder.finish()]);
 
         Some(requests)
@@ -191,7 +199,7 @@ impl<T: Cart> CartEngine<T> {
 
     /// Returns when the fallback tick is due while the cart is running, and
     /// `None` otherwise, when the event loop should wait for events.
-    pub(crate) fn run_deadline(&self) -> Option<Instant> {
+    pub(crate) fn run_deadline(&self) -> Option<Timestamp> {
         self.is_running().then_some(self.timer.deadline())
     }
 
@@ -213,4 +221,9 @@ impl<T: Cart> CartEngine<T> {
         self.is_running() && self.timer.tick_due()
     }
 
+    /// Returns the largest `dt`, which is also the fallback tick's interval.
+    #[must_use]
+    pub(crate) const fn max_dt(&self) -> Duration {
+        self.timer.max_dt()
+    }
 }

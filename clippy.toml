@@ -1,1 +1,5 @@
 avoid-breaking-exported-api = false
+
+# Names `doc_markdown` would otherwise want in backticks. ".." keeps clippy's
+# default list (WebGPU, WebAssembly, OpenGL, macOS and the like).
+doc-valid-idents = ["KWin", "XWayland", "SteamOS", "scRGB", ".."]

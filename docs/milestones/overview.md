@@ -1,0 +1,130 @@
+# Milestones
+
+**Set:** 2026-12-02. Each milestone is defined by what [Blackout](../target.md) can do once it's done. Plans stay wide here, and get specific when work starts. Terms are defined in the [index](../index.md#terms).
+
+Milestones build part of GEEB for real and keep the code. GEEB is in alpha, so a finished milestone fixes no API: later ones can rework anything, the `Cart` trait included.
+
+## Files per milestone
+
+- **`bN-name.md`:** the plan: what Blackout can do after it, the scope, and done-when.
+- **`bN-decisions.md`:** its decisions, each standing on its own. A changed decision is rewritten in place, not amended by a later one, so there are no chains to follow. At close they fold into `design/`, and the file is deleted.
+- **`bN-claude.md`:** Claude's findings, for the current milestone only, with no checklist; the work itself is in the root `todo.md`.
+
+## Done
+
+- **1, runtime skeleton** (2026-11-26): one code path survives async GPU setup, surface loss and every simulated acquire result, on native and both browsers. Background ticks keep the cart running with no surface, minimised, and in hidden tabs.
+- **2, presentation** (2026-11-29): both sRGB encode paths are exact (hardware on native, the shader on web). Integer scaling, letterboxing, the bilinear fallback, the surface clamp and fractional scaling (KWin at 132.5%, browser zoom 110–500%) stay pixel-exact.
+- **B0, frame timing** (2026-12-03; milestone 3 before the rename): `dt` stays raw, with tick times from the document timeline on web and the acquire's own reading on native, and `max_dt` at 53 ms. Measured on NVIDIA native, XWayland, gamescope, Firefox and Chrome: catch-up bursts follow slow frames only with adaptive sync, on XWayland and in `performance.now()` ([hitch-compensation.md](../notes/hitch-compensation.md)). `PerfMon`'s average frame time matches the timing cart's replay exactly on native and in Firefox. The engine crate is now `geeb-core-wgpu`.
+
+## The Blackout milestones
+
+Two phases: B1–B6 make a playable 2D prototype with sound, and B7–B11 build the 3D presentation.
+
+| # | Milestone | Blackout can… |
+|---|---|---|
+| B1 | Input | read the pad and keyboard, on Linux and web |
+| B2 | Sprites | run the top-down prototype, minimap included |
+| B3 | VFS | find and read its files, on native and web |
+| B4 | Job system | load its level and textures without stalling a frame |
+| B5 | Saves | keep its preferences and best runs, and survive being closed |
+| B6 | Audio | be heard: footsteps, noise pings and ambience |
+| B7 | Static 3D | be walked in first person under one light |
+| B8 | HDR output | present in HDR or SDR, switchable and calibrated by the player |
+| B9 | Tonemapping | map its scene into the display's range, in SDR and HDR |
+| B10 | Lighting | show the storm |
+| B11 | PQ output | present HDR where a driver offers PQ but not scRGB |
+
+- **B1, input:** pads and keyboards, through gilrs on desktop and web ([input.md](../design/input.md)). Keep it to the smallest design Blackout needs. Tried with the gamepad tester.
+- **B2, sprites:** pixel-perfect sprite utilities, as an add-on.
+  - One draw per sprite, with culling (a scissor rect for the minimap). Sprite data sits in one storage buffer indexed by `instance_index`, so batching later only merges draws.
+  - Positions in whole framebuffer pixels, source rects in texels, nearest sampling.
+  - Depth testing against a target the cart owns, with a helper to create one. Depth can vary across a quad, so sloped walls, characters and grass cut into each other.
+  - Translucent sprites still need back-to-front submission, so carts can order their own calls.
+  - Textures come from cart code until B4 loads them.
+- **B3, VFS:** the `/data/` and `/save/` roots, path rules, sources (files on native, fetch on web), and finding the save directory ([files.md](../design/files.md)).
+- **B4, job system:** load jobs on both executor drivers, over the VFS ([files.md](../design/files.md)). PNG decoding and texture upload are add-ons, used from jobs. Tried with the load thrasher.
+  - **Checks:**
+    - web frame times while decoding PNGs from 256² to 2048², in both browsers, give the loading guidance its numbers;
+    - how bad the compiler error is for an `Rc` held across an await.
+- **B5, saves:** atomic saves and preferences, checkpoints and the lifecycle events on desktop and web (focus loss, `visibilitychange`), and the web error page and panic hook ([files.md](../design/files.md), [loop.md](../design/loop.md)). Tried with the save toy.
+  - **`PerfMon` empties on hide:** a hidden Firefox tab still redraws about once a second, and its throttled timers hold the fallback tick back, so the average briefly reads about a second before the idle rule catches it.
+  - **Decide first:** how a cart cancels a close (open in [loop.md](../design/loop.md)), and walk the Android checkpoint rules against the design, since Android won't test it until after Blackout.
+  - **Checks:**
+    - saves survive `kill -9` mid-write in a loop;
+    - a web save over GEEB's cap fails cleanly (the cap is set here);
+    - after a fatal error, the cart's GPU work in `Checkpoint` and `Exiting` raises no second report;
+    - a fatal error, and a deliberate panic, show in the page in both browsers.
+- **B6, audio:** GEEB's audio API over Kira: pitch-varied sounds, streamed music and ambience, buses, a listener and emitters, and web's gesture gate. Audio pauses and resumes with B5's lifecycle events. Decide whether GEEB writes its own Kira backend ([kira.md](../apis/kira.md)).
+- **B7, static 3D:** glTF meshes for the kit, mesh upload, mipmapped textures, and first-person walking. One directional light, in SDR.
+- **B8, HDR output:** the unsafe crate and the wgpu-hal device path, the scRGB present, the HDR/SDR toggle and the player's calibration (paper white and headroom), plus device loss's essentials (one fatal report, on the final device-creation path). Linux on Wayland, on both GPUs; web stays SDR. Its design is in [rendering.md](../design/rendering.md), its facts in [hdr.md](../notes/hdr.md) and [device-loss.md](../notes/device-loss.md).
+  - **Checks:**
+    - a framebuffer 1.0 patch beside the desktop's white at the default calibration, on each GPU;
+    - `WAYLAND_DEBUG=client` shows each driver forwarding the metadata;
+    - one report from each way of losing the device;
+    - a KWin fractional-scaling spot check on the AMD machine.
+- **B9, tonemapping:** a tonemap pass, as an add-on, targeting the headroom B8 provides, with one function for SDR and HDR. Ship one simple curve first, as authored below its knee (BT.2390 on maxRGB, or the knee with crosstalk), and compare the others later on the lit scene ([tonemapping.md](../notes/tonemapping.md)).
+- **B10, lighting:** the cart adds point lights, fog, lights-out and lightning, through B9's tonemap.
+- **B11, PQ output:** a 10-bit PQ surface with BT.2020 primaries, chosen when scRGB isn't offered. The present converts BT.709 to BT.2020, clamps, then PQ-encodes. It's what HDR on Android, gamescope and some Windows drivers is likely to need ([hdr.md](../notes/hdr.md)).
+  - **A forced-PQ override** for testing, since both dev GPUs prefer scRGB. Never chosen on NVIDIA: PQ without metadata gets the client disconnected.
+  - **Checks:** a framebuffer 1.0 patch matches the desktop's white, and a saturated patch beside it isn't oversaturated, which a missing matrix would cause.
+
+## Add-ons, when Blackout needs them
+
+- **Bitmap fonts:** before the end screen.
+- **Animation:** glTF skins and clips, sampled on the CPU into a joint palette that's uploaded each frame, with skinning in the vertex shader.
+
+## After Blackout
+
+- **Windows,** once there's a test PC: Blackout, and Windows HDR.
+- **Android:** bring-up, the lifecycle on a device, the pad backend (required to play) and audio on the device. Compliant Vulkan drivers only, Snapdragon first. It also needs a log-level source (no environment or URL there), and CI checks the Android target from bring-up on ([android.md](../notes/android.md)).
+- **B12, resolution options:** Blackout can be played at 320×180, 320×240, 320×200 shown at 4:3 (non-square pixels) or native fullscreen, as well as 640×360, chosen by the player. 3D hides non-integer scaling better than pixel art, so the 4:3 sizes live here and not in the shmup.
+  - **Decide first:** where the size lives.
+    - In GEEB's framebuffer: the scene samples straight onto the screen, but the pixel-space UI (minimap, meters, items held) has to fit 320×200, and the framebuffer is replaced on each change.
+    - In Blackout's scene target: GEEB stays fixed at 640×360 and the UI keeps one layout, but the scene is scaled twice, by 1.5× (or 1.5× by 1.8× for 320×200) into the framebuffer before the integer scale. Nothing in GEEB changes.
+  - **Sharp bilinear** for the non-integer scales: 320×240 is ×4.5 at 1080p, and 320×200's rows are always 1.2× taller than its columns.
+  - **Native fullscreen:** B2's sprites are placed in whole framebuffer pixels, so the minimap and meters need a scale, or come out tiny at 2160p.
+  - **Checks:**
+    - each size at 1080p and 1440p, by eye, for shimmer while turning, and the UI readable at 320×200;
+    - switching size mid-game, on native and in both browsers, with browser zoom at 110% and 150%;
+    - if the framebuffer takes the sizes, one `FramebufferReconfigured` per switch, before that run's `tick`.
+
+## The shmup
+
+A second demo cart, after Blackout: a horizontal shmup at game-jam scope, entirely 2D and SDR on the default 640×360 framebuffer, integer-scaled and letterboxed. Each S milestone is defined by what the shmup can do once it's done, and gives a "Later" item the workload it was waiting for. Collision stays as circle tests, with swept tests only if fast bullets tunnel; no physics add-on.
+
+| # | Milestone | The shmup can… |
+|---|---|---|
+| S1 | One stage | be played solo through one stage, on Linux and web |
+| S2 | Bullets | fill the screen with bullets at a steady frame rate |
+| S3 | Pacing | scroll without visible judder |
+| S4 | Co-op | be played by two, with pads joining and leaving |
+
+- **S1, one stage:** built on what Blackout shipped (input, sprites, the VFS, jobs, saves for high scores, audio), with no new engine work. It's the baseline S2 and S3 measure against.
+  - **Checks:**
+    - the web build's size without the 3D, HDR or animation add-ons, against Blackout's, which shows whether the add-on split keeps WASM small;
+    - windows of any shape (resized, browser tabs, 16:10, ultrawide) stay integer-scaled and letterboxed.
+- **S2, bullets:** sprite batching, merging B2's one draw per sprite into instanced draws over the storage buffer it already uses.
+  - **Decide first:** the bullet count to hold, from S1's patterns.
+  - **Checks:** frame times at that count, before and after batching, on both GPUs and in both browsers.
+- **S3, pacing:** frame-time lows first, then hitch compensation and `dt` snapping only if the scroll stutters ([hitch-compensation.md](../notes/hitch-compensation.md)).
+  - **Decide first:** how the scroll speed is set. Positions are whole framebuffer pixels, so a speed that doesn't divide into the refresh rate judders even with perfect pacing; that has to be told apart from pacing faults before any fix is judged.
+  - **Checks:**
+    - the scroll by eye at 60 Hz and each display's highest rate, fixed and with adaptive sync, on native and in both browsers;
+    - frame-time lows with and without each fix, on a stage replayed from recorded input.
+- **S4, co-op:** two players, one device each, building on the assignment settled with the gamepad tester in B1 ([input.md](../design/input.md)).
+  - **Decide first:** what happens when a player's pad disconnects mid-stage.
+  - **Checks:** pads plugged and unplugged mid-stage, a pad beside the keyboard, and two pads of the same model, on native and in both browsers.
+
+## Watched, not planned
+
+- **WASM size:** CI's `wasm` job reports each cart's size; note it at each milestone's close ([build.md](../notes/build.md)).
+
+## Later
+
+- **Timing:** present timing on native; render-ahead; `Timeout` backoff; a mailbox override; timing runs on the AMD machine (60 Hz fixed, 240 Hz fixed and with adaptive sync: is NVIDIA's behaviour driver-specific, and where does Mesa's wait land?), gamescope and Windows.
+- **Rendering:** MSAA helpers; a frame rate lock; Firefox canvas `viewFormats`; eye adaptation.
+- **Content:** KTX2 and Basis Universal; MikkTSpace tangents; parry as an add-on.
+- **Errors:** WebGPU error messages that name the fix; whether every uncaptured error stays fatal in release builds.
+- **Distribution:** licence notices before the first public release ([distribution.md](../notes/distribution.md)).
+- **Tools in games:** a launch flag (native) or URL parameter (web) runs one of GEEB's tool carts, starting with key rebinding, against the game's `/save/`. It needs the entry point to move above `geeb`.
+- **Tooling:** a `cargo-deny` ban on duplicate `glam` versions; `cargo-vet` after Blackout.

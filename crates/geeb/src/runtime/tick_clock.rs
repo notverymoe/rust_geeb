@@ -1,7 +1,7 @@
 //! Tick timing: which runs tick, each tick's `dt`, and when the fallback
 //! tick is due.
 
-use crate::time::{Instant, Duration};
+use crate::time::{Duration, Timestamp};
 
 #[cfg(test)]
 mod tests;
@@ -18,19 +18,19 @@ mod tests;
 /// hidden windows and tabs, without overlapping live redraws.
 pub(crate) struct TickClock {
     /// When the last tick started. `dt` is measured from here.
-    last_tick: Instant,
+    last_tick: Timestamp,
 
     /// When the last run started, whether or not it ticked. The fallback
     /// tick is due `max_dt` after it.
-    last_run:  Instant,
+    last_run: Timestamp,
 
     /// The shortest interval between ticks. A run that starts sooner after
     /// the last tick doesn't tick, so `dt` is never below this.
-    min_dt:    Duration,
+    min_dt: Duration,
 
     /// The largest `dt`, and the fallback tick's interval. Never below
     /// `min_dt`.
-    max_dt:    Duration,
+    max_dt: Duration,
 
     /// Whether a tick has run that no run has drawn yet. The next drawing
     /// run draws it instead of ticking again.
@@ -38,26 +38,23 @@ pub(crate) struct TickClock {
 }
 
 impl TickClock {
-
     /// Creates a clock whose last tick and last run are now.
     ///
     /// `max_dt` is raised to `min_dt` if it's smaller.
     #[must_use]
     pub(crate) fn new(min_dt: Duration, max_dt: Duration) -> Self {
-        Self {
-            last_tick: Instant::now(),
-            last_run:  Instant::now(),
-            min_dt,
-            max_dt: max_dt.max(min_dt),
-            undrawn_tick: false,
-        }
+        let initial = Timestamp::now_fallback();
+        Self { last_tick: initial, last_run: initial, min_dt, max_dt: max_dt.max(min_dt), undrawn_tick: false }
     }
-
 }
 
 impl TickClock {
-
-    /// Starts a run now, and returns its `dt` if it ticks.
+    /// Starts a run at `at`, and returns its `dt` if it ticks.
+    ///
+    /// A run earlier than the last run is treated as starting at the last
+    /// run, so the clock never goes backwards. On web, a redraw's time is the
+    /// start of its frame, which can come just before a fallback tick that
+    /// ran ahead of the redraw's callback.
     ///
     /// `draws` is whether the run acquired a surface texture, so `draw`
     /// follows. The run ticks unless one of these holds:
@@ -72,47 +69,14 @@ impl TickClock {
     /// `dt` is the time since the last tick, clamped to `max_dt`, and never
     /// below `min_dt`. A tick that doesn't draw marks itself undrawn.
     #[must_use]
-    pub(crate) fn begin_run(&mut self, draws: bool) -> Option<Duration> {
-        self.begin_run_at(Instant::now(), draws)
-    }
-
-    /// Measures the next `dt` and the fallback deadline from now, for
-    /// example once the cart is initialised.
-    ///
-    /// Whether a tick is undrawn is left as it is: a reset doesn't draw it,
-    /// so the next drawing run still should.
-    pub(crate) fn reset(&mut self) {
-        self.reset_at(Instant::now());
-    }
-
-    /// Returns whether no run has started for `max_dt`, so the fallback tick
-    /// is due.
-    #[must_use]
-    pub(crate) fn tick_due(&self) -> bool {
-        self.tick_due_by(Instant::now())
-    }
-
-    /// Returns when the fallback tick is due if no run starts before then:
-    /// `max_dt` after the last run.
-    #[must_use]
-    pub(crate) fn deadline(&self) -> Instant {
-        self.last_run + self.max_dt
-    }
-
-}
-
-impl TickClock {
-
-    /// [`begin_run`](Self::begin_run), with the clock read by the caller.
-    #[must_use]
-    fn begin_run_at(&mut self, at: Instant, draws: bool) -> Option<Duration> {
-        self.last_run = at;
+    pub(crate) fn begin_run_at(&mut self, at: Timestamp, draws: bool) -> Option<Duration> {
+        self.last_run = at.max(self.last_run);
         if self.undrawn_tick && draws {
             self.undrawn_tick = false;
             return None;
         }
 
-        let elapsed = self.last_run.saturating_duration_since(self.last_tick);
+        let elapsed = self.last_run.since(self.last_tick);
         if elapsed >= self.min_dt {
             self.undrawn_tick = !draws;
             self.last_tick = self.last_run;
@@ -122,16 +86,42 @@ impl TickClock {
         }
     }
 
-    /// [`reset`](Self::reset), with the clock read by the caller.
-    const fn reset_at(&mut self, at: Instant) {
+    /// Measures the next `dt` and the fallback deadline from `at`, for
+    /// example once the cart is initialised.
+    ///
+    /// Whether a tick is undrawn is left as it is: a reset doesn't draw it,
+    /// so the next drawing run still should.
+    pub(crate) const fn reset_at(&mut self, at: Timestamp) {
         self.last_tick = at;
-        self.last_run  = at;
+        self.last_run = at;
     }
 
+    /// Returns whether no run has started for `max_dt`, so the fallback tick
+    /// is due.
+    #[must_use]
+    pub(crate) fn tick_due(&self) -> bool {
+        self.tick_due_by(Timestamp::now_fallback())
+    }
+
+    /// Returns when the fallback tick is due if no run starts before then:
+    /// `max_dt` after the last run.
+    #[must_use]
+    pub(crate) fn deadline(&self) -> Timestamp {
+        self.last_run.after(self.max_dt)
+    }
+
+    /// Returns the largest `dt`, which is also the fallback tick's interval,
+    /// after raising it to `min_dt` if it was below.
+    #[must_use]
+    pub(crate) const fn max_dt(&self) -> Duration {
+        self.max_dt
+    }
+}
+
+impl TickClock {
     /// [`tick_due`](Self::tick_due), with the clock read by the caller.
     #[must_use]
-    fn tick_due_by(&self, at: Instant) -> bool {
+    fn tick_due_by(&self, at: Timestamp) -> bool {
         at >= self.deadline()
     }
-
 }

@@ -1,49 +1,31 @@
-# Build: wasm size, native compile times, cargo lints
+# Build
 
-Researched 2026-11-21. This is the starting point for milestone 8, which measures rather than assumes.
+**Checked:** 2026-11-21. Measure, don't assume.
 
-## Wasm (milestone 8)
+## Size in CI
 
-- **Pin the tools in CI:** `wasm-bindgen-cli` exactly matching GEEB's `=0.2.130`, and binaryen (133 at the time; 130's `-Oz` segfaulted on a large build).
-- **Rust enables** `multivalue`, `mutable-globals`, `reference-types`, `sign-ext`, `nontrapping-fptoint` and `bulk-memory` by default on wasm32 (1.87+). Current Chrome and Firefox support all of them. `wasm-opt` needs the matching `--enable-*` flags.
-- **The starting pipeline:**
+- **CI's `wasm` job reports each cart's size** in its summary, raw and gzipped. These are the modules before `wasm-bindgen` and `wasm-opt`, so they track the trend, not the shipped size.
+- **Baseline (2026-12-02):** about 2.0 MiB raw and 490 KiB gzipped per cart, with the `diagnostics` feature on.
 
-```toml
-[profile.wasm-release]
-inherits = "release"
-opt-level = "z"        # measure against "s"
-lto = "fat"
-codegen-units = 1
-panic = "abort"
-strip = "debuginfo"    # keep names until the twiggy analysis is done
-```
+## Wasm
 
-```
-wasm-bindgen --target web --remove-name-section --remove-producers-section
-wasm-opt -Oz --converge --strip-debug --strip-producers --low-memory-unused \
-  --enable-bulk-memory --enable-nontrapping-float-to-int --enable-reference-types \
-  --enable-sign-ext --enable-multivalue --enable-mutable-globals
-```
-
-- **Try, don't adopt by default:** `--gufa-optimizing` (slow, and has had bugs), and `-C target-feature=+simd128`. SIMD128 helps png, basisu and glam, and every WebGPU browser supports it. Avoid `--flatten` on its own.
-- **Nightly only:** `-Zlocation-detail=none`, `-Zfmt-debug=none`, and `-Zbuild-std=std,panic_abort` with `panic = "immediate-abort"` (about 11% smaller in one third-party report). The old `-Zbuild-std-features=panic_immediate_abort` is now a compile error. Measure in a `nightly-size` CI job pinned to a dated nightly; don't adopt.
-- **Tools:** `twiggy`, `wasm-tools strip` and `validate`, and `cargo-bloat` for native.
-- **Open:** `z` against `s`, `-Oz` against `-Os` against `--converge`, and what immediate-abort and SIMD128 actually do to GEEB's size.
+- **Pin in CI:** `wasm-bindgen-cli` exactly matching `=0.2.130`, and binaryen 133 (130's `-Oz` segfaulted).
+- **Rust 1.87+ enables** multivalue, mutable-globals, reference-types, sign-ext, nontrapping-fptoint and bulk-memory on wasm32. `wasm-opt` needs the matching `--enable-*` flag for each.
+- **The `wasm-release` profile** is in the root `Cargo.toml`. Still to measure: `opt-level` `"z"` against `"s"`.
+- **After the build:** `wasm-bindgen` for the web target, dropping the name and producers sections; then `wasm-opt -Oz` with `--converge`, stripping debug info and producers, with `--low-memory-unused` and the `--enable-*` flags above.
+- **Try:** `+simd128` (helps png and glam; every WebGPU browser has it) and `--gufa-optimizing` (slow).
+- **Nightly only, measure, don't adopt:** `-Zlocation-detail=none`, `-Zfmt-debug=none`, and `-Zbuild-std` with `panic = "immediate-abort"` (about 11% smaller in one report).
+- **Tools:** `twiggy`, `wasm-tools`, and `cargo-bloat` for native.
 
 ## Native compile times
 
-- **Linker:** `mold` or `wild`.
-- **Dev profile:** `debug = "line-tables-only"`, dependencies at `opt-level` 1 or 2, and `codegen-units = 256`.
-- **Worth measuring:** Cranelift for dev builds (nightly), and `sccache`.
-- **`target-cpu`:** ship with `x86-64-v2` or no setting. `v3` drops pre-Haswell CPUs, and `native` is never for distributed builds.
+- **Linker:** mold or wild.
+- **Dev profile ideas** (the current profile is in the root `Cargo.toml`): `debug = "line-tables-only"` and `codegen-units = 256`.
+- **Worth measuring:** Cranelift (nightly) and sccache.
+- **`target-cpu`:** `x86-64-v2` or nothing. Never `native` for distributed builds.
 
-## Cargo's unused-dependency lint
+## Cargo lints
 
-- **Cargo 1.100 (2026-11-12) stabilised `[lints.cargo]`,** with `cargo::unused_dependencies` warning by default. It only warns when every target that could use the dependency is built.
-- **`tracing` is a dependency only for its `log` feature,** which bridges winit's events into `log`. `use tracing as _;` in `geeb/src/lib.rs` should count as a use (unverified). Fallbacks, in order: `extern crate tracing as _;`, then `unused_dependencies = "allow"` in `geeb`'s manifest only, with a comment. Check on native and on wasm32.
-- **Don't add `tracing-log`:** it bridges the other way.
-- **The other cargo lints** (`unused_workspace_dependencies`, with no per-dependency exemption, `missing_lints_inheritance`, `unused_workspace_package_fields`) are also said to warn by default; their names weren't re-checked. Platform-only dependencies go in target-specific tables, so the lint sees them used.
-
-## CI
-
-- `actions/checkout` v7.0.1 is pinned by SHA `3d3c42e5aac5ba805825da76410c181273ba90b1`, verified against the upstream tag with `git ls-remote` on 2026-11-21.
+- **`[lints.cargo]` is stable since 1.100,** with `unused_dependencies` warning by default.
+- **`tracing`** is only there for its `log` feature. Try `use tracing as _;`, then `extern crate tracing as _;`, then allow the lint in `geeb`'s manifest only. Never add `tracing-log`.
+- **Platform-only dependencies** go in target tables, so the lint sees them used.

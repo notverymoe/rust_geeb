@@ -69,10 +69,12 @@ mod soak;
 use std::fmt::Display;
 
 use geeb::{
-    Cart, CartCtx, PreparedCart, geeb_main, wgpu,
+    Cart, CartCtx, PreparedCart,
     config::{CartConfig, WindowSettings},
     diagnostics::{Diagnostic, PendingSurface, SimulatedAcquire, StartupDiagnostics},
+    geeb_main,
     time::{Duration, Instant},
+    wgpu,
 };
 
 use pattern::Pattern;
@@ -96,10 +98,8 @@ const MAX_DT: Duration = Duration::from_millis(50);
 /// Set `gpu_request_delay` to something like
 /// `Some(Duration::from_secs(2))` when testing a [`PendingSurface`] scenario,
 /// so the request stays pending long enough for it to matter.
-const STARTUP: StartupDiagnostics = StartupDiagnostics {
-    gpu_request_delay: None,
-    pending_surface: PendingSurface::Keep,
-};
+const STARTUP: StartupDiagnostics =
+    StartupDiagnostics { gpu_request_delay: None, pending_surface: PendingSurface::Keep };
 
 /// How long the soak lasts, by the wall clock. Zero skips it.
 ///
@@ -138,7 +138,7 @@ enum Ending {
 
     /// Lose the surface on two acquires in a row. The report should receive
     /// `SurfaceLostRepeatedly`.
-    LostTwice
+    LostTwice,
 }
 
 /// The diagnostic cart's state.
@@ -216,10 +216,7 @@ impl Cart for DiagnosticCart {
                 min_dt: MIN_DT,
                 max_dt: MAX_DT,
                 diagnostics: STARTUP,
-                window: WindowSettings {
-                    fullscreen: false,
-                    ..Default::default()
-                },
+                window: WindowSettings { fullscreen: false, ..Default::default() },
                 ..CartConfig::default()
             },
             report: Some(Box::new(Self::check_ending)),
@@ -234,6 +231,7 @@ impl Cart for DiagnosticCart {
             dt: Some(dt),
             since_tick: now.duration_since(self.last_tick),
             since_previous: now.duration_since(self.last_run),
+            started: now,
         };
         self.last_tick = now;
         self.last_run = now;
@@ -259,6 +257,7 @@ impl Cart for DiagnosticCart {
                 dt: None,
                 since_tick: now.duration_since(self.last_tick),
                 since_previous: now.duration_since(self.last_run),
+                started: now,
             };
             self.last_run = now;
             self.last_kind = Some(RunKind::Draw);
@@ -319,13 +318,21 @@ impl DiagnosticCart {
     /// the device's limits, so each log records what it ran with and runs
     /// can be compared across machines and browsers.
     fn log_settings(ctx: &CartCtx<'_>) {
-        log::info!("settings: min_dt {MIN_DT:?}, max_dt {MAX_DT:?}, startup {STARTUP:?}, soak {SOAK:?}, ending {ENDING:?}");
-        log::info!("leave the window alone until \"script done\": resizing, minimising or maximising it makes steps that expect a Tick fail");
+        log::info!(
+            "settings: min_dt {MIN_DT:?}, max_dt {MAX_DT:?}, startup {STARTUP:?}, soak {SOAK:?}, ending {ENDING:?}"
+        );
+        log::info!(
+            "leave the window alone until \"script done\": resizing, minimising or maximising it makes steps that expect a Tick fail"
+        );
 
         let info = ctx.adapter().get_info();
         log::info!(
             "adapter: {} ({:?}, {:?}), driver: {} {}",
-            info.name, info.device_type, info.backend, info.driver, info.driver_info,
+            info.name,
+            info.device_type,
+            info.backend,
+            info.driver,
+            info.driver_info,
         );
 
         // A software adapter renders correctly, just slowly, so a run on one
@@ -396,10 +403,7 @@ impl DiagnosticCart {
             return;
         }
         self.unwatched_misses += 1;
-        log::info!(
-            "  FAIL unwatched run: {}, dt misses time since the last tick",
-            run.describe(),
-        );
+        log::info!("  FAIL unwatched run: {}, dt misses time since the last tick", run.describe());
     }
 
     /// Runs the startup gate, and returns whether the script can run.
@@ -419,7 +423,8 @@ impl DiagnosticCart {
             let ok = expected == (*runs > 0);
             log::info!(
                 "{} startup: {runs} runs before the first draw, which was a {:?} run",
-                if ok { "PASS" } else { "FAIL" }, run.kind,
+                if ok { "PASS" } else { "FAIL" },
+                run.kind,
             );
             self.startup = Startup::Started;
             // The first step's time starts now, not at init.
@@ -477,7 +482,11 @@ impl DiagnosticCart {
                 if seen + 1 < expect.len() {
                     Phase::Watch { seen: seen + 1, ok, slow }
                 } else {
-                    if ok { self.passed += 1 } else { self.failed += 1 }
+                    if ok {
+                        self.passed += 1;
+                    } else {
+                        self.failed += 1;
+                    }
                     log::info!("{} {}", if ok { "PASS" } else { "FAIL" }, step.name);
                     Phase::Settle
                 }
@@ -488,7 +497,9 @@ impl DiagnosticCart {
                 if self.step == STEPS.len() {
                     log::info!(
                         "script done: {} passed, {} failed, {} dt misses in unwatched runs",
-                        self.passed, self.failed, self.unwatched_misses,
+                        self.passed,
+                        self.failed,
+                        self.unwatched_misses,
                     );
                     if self.failed > 0 {
                         log::info!(

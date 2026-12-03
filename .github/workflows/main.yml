@@ -37,6 +37,48 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features --target wasm32-unknown-unknown --locked
       - run: cargo clippy -p geeb --all-targets --target wasm32-unknown-unknown --locked
       - run: cargo build-web --workspace --all-targets --all-features --locked
+      # Reports each cart's size in the job summary, to watch the trend. These
+      # are the modules before wasm-bindgen and wasm-opt, so they're larger
+      # than what ships, but need no extra tools.
+      - name: Report wasm sizes
+        run: |
+          shopt -s nullglob
+          {
+            echo "| Cart | Raw | Gzipped |"
+            echo "|---|---|---|"
+            for f in target/wasm32-unknown-unknown/wasm-release/*.wasm; do
+              raw=$(stat -c %s "$f")
+              gz=$(gzip -9 -c "$f" | wc -c)
+              echo "| $(basename "$f" .wasm) | $(numfmt --to=iec-i --suffix=B "$raw") | $(numfmt --to=iec-i --suffix=B "$gz") |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo fmt --all --check
+
+  # todo.md is the working list: tracked on working branches, never merged.
+  # Only pull requests into main are checked, so work-in-progress pushes
+  # stay green. The checkout is the merge result, so this sees what would
+  # land.
+  no-todo:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fail if todo.md would be merged
+        run: |
+          if [ -e todo.md ]; then
+            echo "::error file=todo.md::todo.md is the working list; remove it before merging"
+            exit 1
+          fi
 
   deny:
     runs-on: ubuntu-latest

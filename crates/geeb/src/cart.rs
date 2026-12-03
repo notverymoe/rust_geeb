@@ -103,7 +103,7 @@ pub trait Cart: Sized {
     /// `dt` is the time since the previous `tick`, between `min_dt` and
     /// `max_dt`. Time beyond `max_dt` is dropped, so a hitch slows the game
     /// rather than jumping it forward. Game time keeps up with the wall clock
-    /// down to about `1 / max_dt` frames per second (20 by default), and runs
+    /// down to about `1 / max_dt` frames per second (19 by default), and runs
     /// slow below that. Browsers throttle hidden tabs to about one tick a
     /// second, so game time there advances by about `max_dt` each second.
     ///

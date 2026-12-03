@@ -15,13 +15,21 @@
 //! - `wgpu_mailbox` and `async_mailbox`: delivering wgpu's results and
 //!   messages to the event loop.
 
+use geeb_core_wgpu::WgpuCtx;
 use std::{cell::Cell, rc::Rc, sync::Arc};
-use geeb_wgpu::WgpuCtx;
-use winit::{application::ApplicationHandler, error::EventLoopError, event::WindowEvent, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}, window::Window};
+use winit::{
+    application::ApplicationHandler,
+    error::EventLoopError,
+    event::WindowEvent,
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
+    window::Window,
+};
 
 mod async_mailbox;
-mod wgpu_mailbox;
+pub(crate) mod frame_timing;
+pub(crate) mod perfmon;
 pub(crate) mod tick_clock;
+mod wgpu_mailbox;
 
 mod cart_engine;
 pub(crate) use cart_engine::CartState;
@@ -35,11 +43,16 @@ pub(crate) use report::report_fatal_err_with;
 #[cfg(feature = "diagnostics")]
 pub(crate) mod diagnostics;
 
-use crate::{Cart, cart::{CartInit, CartReport, Requests}, config::{CartConfig, WindowSettings}, runtime::{cart_engine::CartEngine, wgpu_mailbox::WgpuMailbox}};
+use crate::{
+    Cart,
+    cart::{CartInit, CartReport, Requests},
+    config::{CartConfig, WindowSettings},
+    runtime::{cart_engine::CartEngine, frame_timing::FrameTiming, perfmon::PerfMon, wgpu_mailbox::WgpuMailbox},
+    time::Timestamp,
+};
 
 /// The winit application that runs a cart.
 pub(crate) struct Runtime<T: Cart> {
-
     /// The cart, its framebuffer and its timing. It's dropped first, so the
     /// cart's GPU resources go before the device and surface in `wgpu`.
     cart: CartEngine<T>,
@@ -62,7 +75,7 @@ pub(crate) struct Runtime<T: Cart> {
     mailbox: WgpuMailbox,
 
     /// The GPU and surface state.
-    wgpu:    WgpuCtx,
+    wgpu: WgpuCtx,
 
     /// The settings the window is created with.
     window_settings: WindowSettings,
@@ -70,14 +83,25 @@ pub(crate) struct Runtime<T: Cart> {
     /// The window, created on the first `can_create_surfaces`.
     window: Option<Arc<dyn Window>>,
 
+    /// The timing of the frame being drawn and the last one presented,
+    /// marked by `on_redraw` and lent to every context.
+    frame_timing: FrameTiming,
+
+    /// The frame-time statistics, fed by each redraw that acquires and
+    /// emptied by idle fallback ticks, and lent to every context.
+    perf_mon: PerfMon,
+
+    /// When the last present returned, on the tick clock's scale, so the
+    /// fallback tick can tell an idle stretch from a hitch. `None` before
+    /// the first present.
+    last_present: Option<Timestamp>,
+
     /// Scenarios to run while the GPU request is pending.
     #[cfg(feature = "diagnostics")]
     startup_diagnostics: diagnostics::StartupDiagnostics,
 }
 
-
 impl<T: Cart + 'static> Runtime<T> {
-
     /// Creates the event loop and runs the cart on it until GEEB exits.
     ///
     /// Fatal errors inside the event loop are reported through `report` and
@@ -87,7 +111,7 @@ impl<T: Cart + 'static> Runtime<T> {
     ///
     /// Returns an error if the event loop can't be created or run.
     pub(crate) fn start(
-        cart:   CartState<T, Box<CartInit<T>>>,
+        cart: CartState<T, Box<CartInit<T>>>,
         config: CartConfig,
         report: Rc<Cell<CartReport>>,
     ) -> Result<(), EventLoopError> {
@@ -103,19 +127,21 @@ impl<T: Cart + 'static> Runtime<T> {
             proxy,
 
             mailbox: WgpuMailbox::new(),
-            wgpu:    WgpuCtx::new(display, config.presentation),
+            wgpu: WgpuCtx::new(display, config.presentation),
             window_settings: config.window,
-            window:  None,
+            window: None,
+
+            frame_timing: FrameTiming::default(),
+            perf_mon: PerfMon::new(config.period_frame_time_avg),
+            last_present: None,
 
             #[cfg(feature = "diagnostics")]
-            startup_diagnostics: config.diagnostics
+            startup_diagnostics: config.diagnostics,
         })
     }
-
 }
 
 impl<T: Cart + 'static> ApplicationHandler for Runtime<T> {
-
     fn can_create_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
         if self.exit_if_failed(event_loop) {
             return;
@@ -150,7 +176,7 @@ impl<T: Cart + 'static> ApplicationHandler for Runtime<T> {
             return;
         }
         if let Some(deadline) = self.cart.run_deadline() {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+            event_loop.set_control_flow(ControlFlow::WaitUntil(deadline.to_instant()));
         } else {
             event_loop.set_control_flow(ControlFlow::Wait);
         }
@@ -161,7 +187,9 @@ impl<T: Cart + 'static> ApplicationHandler for Runtime<T> {
 
         if !self.failed && self.wgpu.has_gpu() && self.cart.is_awaiting_init() {
             self.initialize_cart(event_loop);
-            if !self.failed && let Some(window) = &self.window {
+            if !self.failed
+                && let Some(window) = &self.window
+            {
                 window.request_redraw();
             }
         }
@@ -183,11 +211,9 @@ impl<T: Cart + 'static> ApplicationHandler for Runtime<T> {
 
         self.exit_if_failed(event_loop);
     }
-
 }
 
 impl<T: Cart + 'static> Runtime<T> {
-
     /// Delivers everything wgpu has sent from outside the event loop: the
     /// GPU request's result first, then any uncaptured errors and device
     /// loss.
@@ -211,18 +237,12 @@ impl<T: Cart + 'static> Runtime<T> {
         }
         self.failed
     }
-
 }
 
 impl<T: Cart + 'static> Runtime<T> {
-
     /// Handles a window event once the mailboxes have been drained and
     /// nothing has failed.
-    fn on_window_event(
-        &mut self,
-        event_loop: &dyn ActiveEventLoop,
-        event: winit::event::WindowEvent,
-    ) {
+    fn on_window_event(&mut self, event_loop: &dyn ActiveEventLoop, event: winit::event::WindowEvent) {
         match event {
             WindowEvent::SurfaceResized(size) => {
                 let Some(window) = &self.window else { return };
@@ -231,7 +251,7 @@ impl<T: Cart + 'static> Runtime<T> {
                     return;
                 }
                 window.request_redraw();
-            },
+            }
             WindowEvent::CloseRequested => {
                 event_loop.exit();
             }
@@ -241,27 +261,23 @@ impl<T: Cart + 'static> Runtime<T> {
 
             _ => {} // Unhandled
         }
-
     }
-
 }
 
 // // Cart Lifecycle // //
 
 impl<T: Cart + 'static> Runtime<T> {
-
     /// Creates the framebuffer and runs the cart's init.
     ///
     /// Calling this when the cart isn't waiting to be created is fatal, and
     /// so is an error from init.
-    fn initialize_cart(
-        &mut self,
-        event_loop: &dyn ActiveEventLoop,
-    ) {
-        let Some(gpu) = self.wgpu.gpu() else { return; };
-        match self.cart.init(gpu) {
+    fn initialize_cart(&mut self, event_loop: &dyn ActiveEventLoop) {
+        let Some(gpu) = self.wgpu.gpu() else {
+            return;
+        };
+        match self.cart.init(gpu, &self.perf_mon, &self.frame_timing) {
             Ok(requests) => self.handle_requests(event_loop, requests),
-            Err(err) => self.report_fatal_err(&err)
+            Err(err) => self.report_fatal_err(&err),
         }
     }
 
@@ -270,11 +286,7 @@ impl<T: Cart + 'static> Runtime<T> {
         not(feature = "diagnostics"),
         expect(clippy::unused_self, reason = "only the diagnostics feature's requests need the runtime")
     )]
-    fn handle_requests(
-        &mut self,
-        event_loop: &dyn ActiveEventLoop,
-        requests: Requests
-    ) {
+    fn handle_requests(&mut self, event_loop: &dyn ActiveEventLoop, requests: Requests) {
         if requests.exit {
             event_loop.exit();
         }
