@@ -403,7 +403,7 @@ impl DiagnosticCart {
             return;
         }
         self.unwatched_misses += 1;
-        log::info!("  FAIL unwatched run: {}, dt misses time since the last tick", run.describe(),);
+        log::info!("  FAIL unwatched run: {}, dt misses time since the last tick", run.describe());
     }
 
     /// Runs the startup gate, and returns whether the script can run.
@@ -483,9 +483,9 @@ impl DiagnosticCart {
                     Phase::Watch { seen: seen + 1, ok, slow }
                 } else {
                     if ok {
-                        self.passed += 1
+                        self.passed += 1;
                     } else {
-                        self.failed += 1
+                        self.failed += 1;
                     }
                     log::info!("{} {}", if ok { "PASS" } else { "FAIL" }, step.name);
                     Phase::Settle
