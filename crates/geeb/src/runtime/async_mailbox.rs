@@ -13,10 +13,7 @@ use winit::event_loop::EventLoopProxy;
 /// Creates a mailbox whose sender wakes the event loop through `proxy`.
 pub(crate) fn create_winit_mailbox<T>(proxy: EventLoopProxy) -> (WinitMailboxRx<T>, WinitMailboxTx<T>) {
     let mailbox = Arc::new(Mutex::new(None));
-    (
-        WinitMailboxRx{mailbox: Arc::clone(&mailbox)},
-        WinitMailboxTx{mailbox, proxy}
-    )
+    (WinitMailboxRx { mailbox: Arc::clone(&mailbox) }, WinitMailboxTx { mailbox, proxy })
 }
 
 /// The sending half of a mailbox. Clones share the same slot.
@@ -40,7 +37,6 @@ impl<T> Clone for WinitMailboxTx<T> {
 }
 
 impl<T> WinitMailboxTx<T> {
-
     /// Stores `v` and wakes the event loop, if the slot is empty.
     ///
     /// The first value is kept until it's received, so a value sent while
@@ -60,7 +56,6 @@ impl<T> WinitMailboxTx<T> {
             Err(v)
         }
     }
-
 }
 
 /// The receiving half of a mailbox.
@@ -71,12 +66,10 @@ pub(crate) struct WinitMailboxRx<T> {
 }
 
 impl<T> WinitMailboxRx<T> {
-
     /// Takes the waiting value, if there is one, emptying the slot.
     pub(crate) fn try_recv(&mut self) -> Option<T> {
         self.mailbox.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
-
 }
 
 /// Drives `request` to completion and delivers its output to the returned
@@ -87,7 +80,7 @@ impl<T> WinitMailboxRx<T> {
 /// `wasm_bindgen_futures::spawn_local`.
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub(crate) fn winit_mailbox_awaiting_on<T: WasmNotSend + 'static>(
-    proxy: EventLoopProxy, 
+    proxy: EventLoopProxy,
     request: impl Future<Output = T> + WasmNotSend + 'static,
 ) -> WinitMailboxRx<T> {
     let (rx, tx) = create_winit_mailbox(proxy);
@@ -106,9 +99,9 @@ pub(crate) fn winit_mailbox_awaiting_on<T: WasmNotSend + 'static>(
 /// `wasm_bindgen_futures::spawn_local`.
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 pub(crate) fn winit_mailbox_awaiting_on<T: WasmNotSend + 'static>(
-    proxy: EventLoopProxy, 
+    proxy: EventLoopProxy,
     request: impl Future<Output = T> + WasmNotSend + 'static,
-) -> WinitMailboxRx<T> {        
+) -> WinitMailboxRx<T> {
     let (rx, tx) = create_winit_mailbox(proxy);
     wasm_bindgen_futures::spawn_local(async move {
         let _ = tx.try_send(request.await);

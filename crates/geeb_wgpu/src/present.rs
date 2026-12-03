@@ -77,7 +77,6 @@ pub struct Presenter {
 }
 
 impl Presenter {
-
     /// Creates the presenter, with a framebuffer of the given size and
     /// format.
     ///
@@ -86,13 +85,7 @@ impl Presenter {
     /// first [`prepare`](Self::prepare) with a frame, because the pipeline
     /// depends on the surface's `PresentTarget`.
     #[must_use]
-    pub fn new(
-        device: &wgpu::Device,
-        width: u32,
-        height: u32,
-        format: wgpu::TextureFormat,
-    ) -> Self {
-
+    pub fn new(device: &wgpu::Device, width: u32, height: u32, format: wgpu::TextureFormat) -> Self {
         let framebuffer = Framebuffer::new(device, width, height, format);
 
         let shader = device.create_shader_module(SHADER_SOURCE);
@@ -125,21 +118,13 @@ impl Presenter {
             ..Default::default()
         });
 
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor{
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Nearest,
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
 
-        Self {
-            shader,
-            bind_group_layout,
-            pipeline_layout,
-            sampler,
-            framebuffer,
-            binding: None,
-            pipeline: None,
-        }
+        Self { shader, bind_group_layout, pipeline_layout, sampler, framebuffer, binding: None, pipeline: None }
     }
 
     /// Asks for the framebuffer to be replaced with one of a new size, and
@@ -150,12 +135,7 @@ impl Presenter {
     /// requests before then collapse into one, and the last one wins. A
     /// `None` format keeps the format of an earlier pending request, or
     /// otherwise the current framebuffer's.
-    pub fn reconfigure(
-        &mut self,
-        width: u32,
-        height: u32,
-        format: Option<wgpu::TextureFormat>,
-    ) {
+    pub fn reconfigure(&mut self, width: u32, height: u32, format: Option<wgpu::TextureFormat>) {
         self.framebuffer.reconfigure(width, height, format);
     }
 
@@ -183,11 +163,7 @@ impl Presenter {
     ///
     /// Returns whether the framebuffer was replaced, so the runtime can tell
     /// the cart its old view is gone.
-    pub fn prepare(
-        &mut self,
-        device:  &wgpu::Device,
-        frame:   Option<&Frame<'_>>,
-    ) -> bool {
+    pub fn prepare(&mut self, device: &wgpu::Device, frame: Option<&Frame<'_>>) -> bool {
         let result = self.framebuffer.apply(device);
         if let Some(frame) = frame {
             self.initialize_for(device, frame.present_target());
@@ -207,13 +183,9 @@ impl Presenter {
     ///
     /// Panics if `prepare` has never been called with a frame, so there's no
     /// bind group or pipeline yet.
-    pub fn record(
-        &mut self,
-        encoder: &mut wgpu::CommandEncoder,
-        frame:   &Frame<'_>,
-    ) {
+    pub fn record(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &Frame<'_>) {
         let pipeline = self.pipeline.as_ref().expect("Presenter::record called before Presenter::prepare had a frame");
-        let binding  = self.binding.as_ref().expect("Presenter::record called before Presenter::prepare had a frame");
+        let binding = self.binding.as_ref().expect("Presenter::record called before Presenter::prepare had a frame");
 
         let view = &frame.create_view();
 
@@ -223,20 +195,17 @@ impl Presenter {
                 view,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
             })],
             ..Default::default()
         });
 
         let (vp_x, vp_y, vp_w, vp_h) = calculate_viewport(
-            view.texture().width()  as f32,
+            view.texture().width() as f32,
             view.texture().height() as f32,
-            self.framebuffer.texture().width()  as f32,
+            self.framebuffer.texture().width() as f32,
             self.framebuffer.texture().height() as f32,
-            true
+            true,
         );
         pass.set_viewport(vp_x, vp_y, vp_w, vp_h, 0.0, 1.0);
 
@@ -244,39 +213,21 @@ impl Presenter {
         pass.set_bind_group(0, &binding.bind_group, &[]);
         pass.draw(0..3, 0..1);
     }
-
 }
 
 impl Presenter {
-
     /// Rebuilds whatever is stale for `present_target`: the bind group if
     /// its generation no longer matches the framebuffer's, and the pipeline
     /// if it was built for a different target.
-    fn initialize_for(
-        &mut self,
-        device: &wgpu::Device,
-        present_target: PresentTarget
-    ) {
+    fn initialize_for(&mut self, device: &wgpu::Device, present_target: PresentTarget) {
         if self.binding.as_ref().map(|b| b.generation) != Some(self.framebuffer.generation()) {
             log::trace!("present bind group rebuilt for framebuffer generation {}", self.framebuffer.generation());
-            self.binding = Some(PresentBinding::new(
-                device,
-                &self.bind_group_layout,
-                &self.sampler,
-                &self.framebuffer,
-            ));
+            self.binding = Some(PresentBinding::new(device, &self.bind_group_layout, &self.sampler, &self.framebuffer));
         }
 
         if self.pipeline.as_ref().map(|p| p.present_target) != Some(present_target) {
             log::trace!("present pipeline rebuilt for {present_target:?}");
-            self.pipeline = Some(PresentPipeline::new(
-                device,
-                &self.shader,
-                &self.pipeline_layout,
-                present_target,
-            ));
+            self.pipeline = Some(PresentPipeline::new(device, &self.shader, &self.pipeline_layout, present_target));
         }
-
     }
-
 }

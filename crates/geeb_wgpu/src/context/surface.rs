@@ -8,7 +8,9 @@
 
 use std::num::NonZeroU32;
 
-use crate::{Acquire, Frame, PresentSettings, SkipReason, SurfaceConfigurationError, gpu::GpuState, present::PresentTarget};
+use crate::{
+    Acquire, Frame, PresentSettings, SkipReason, SurfaceConfigurationError, gpu::GpuState, present::PresentTarget,
+};
 
 mod config;
 
@@ -49,7 +51,7 @@ pub(super) struct Presentation {
     /// The surface being presented to.
     surface: wgpu::Surface<'static>,
     /// The configuration most recently applied to `surface`.
-    config:  wgpu::SurfaceConfiguration,
+    config: wgpu::SurfaceConfiguration,
     /// How this configuration is responding to suboptimal frames.
     suboptimal: SuboptimalState,
     /// How the present writes to this surface's textures, chosen along with
@@ -58,7 +60,6 @@ pub(super) struct Presentation {
 }
 
 impl Presentation {
-
     /// Acquires the next texture from the surface.
     ///
     /// This returns wgpu's result unchanged. [`acquire`](Self::acquire)
@@ -72,11 +73,9 @@ impl Presentation {
     const fn target(&self) -> PresentTarget {
         self.present_target
     }
-
 }
 
 impl Presentation {
-
     /// Acquires a texture and turns the surface's result into an [`Acquire`].
     ///
     /// A reconfigure scheduled by a suboptimal frame runs first. `simulated`,
@@ -116,41 +115,35 @@ impl Presentation {
     /// `Outdated` maps to [`SkipReason::Outdated`]: [`acquire`](Self::acquire)
     /// reconfigures and retries an outdated surface once before classifying,
     /// so an `Outdated` reaching this function is the second one in a row.
-    fn acquire_classify<'a>(
-        &mut self,
-        result: wgpu::CurrentSurfaceTexture,
-        gpu: &'a GpuState
-    ) -> Acquire<'a> {
+    fn acquire_classify<'a>(&mut self, result: wgpu::CurrentSurfaceTexture, gpu: &'a GpuState) -> Acquire<'a> {
         match result {
-            wgpu::CurrentSurfaceTexture::Success(texture) => {
-                Acquire::Frame(Frame::new(texture, gpu, self.target()))
-            },
+            wgpu::CurrentSurfaceTexture::Success(texture) => Acquire::Frame(Frame::new(texture, gpu, self.target())),
             wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
                 self.mark_suboptimal();
                 Acquire::Frame(Frame::new(texture, gpu, self.target()))
-            },
+            }
             // This may be device loss in disguise; see `Acquire::SurfaceLost`.
             wgpu::CurrentSurfaceTexture::Lost => {
                 log::trace!("surface lost");
                 Acquire::SurfaceLost
-            },
+            }
             wgpu::CurrentSurfaceTexture::Validation => {
                 log::trace!("surface acquire failed validation: skipping the frame");
                 Acquire::Skip(SkipReason::Validation)
-            },
+            }
             wgpu::CurrentSurfaceTexture::Timeout => {
                 log::trace!("surface acquire timed out: skipping the frame");
                 Acquire::Skip(SkipReason::Timeout)
-            },
+            }
             wgpu::CurrentSurfaceTexture::Occluded => {
                 log::trace!("surface occluded: skipping the frame");
                 Acquire::Skip(SkipReason::Occluded)
-            },
+            }
             // The first `Outdated` was already retried in `acquire`.
             wgpu::CurrentSurfaceTexture::Outdated => {
                 log::trace!("surface still outdated after reconfiguring: skipping the frame");
                 Acquire::Skip(SkipReason::Outdated)
-            },
+            }
         }
     }
 
@@ -217,11 +210,9 @@ impl Presentation {
         self.suboptimal = SuboptimalState::Fine;
         self.surface.configure(device, &self.config);
     }
-
 }
 
 impl Presentation {
-
     /// Records that the surface returned a suboptimal frame.
     ///
     /// If no suboptimal frame has been seen since the last configuration, a
@@ -244,7 +235,6 @@ impl Presentation {
             self.suboptimal = SuboptimalState::Tolerated;
         }
     }
-
 }
 
 /// A surface that exists but hasn't been configured, so it can't present yet.
@@ -257,7 +247,6 @@ impl Presentation {
 pub(super) struct UnconfiguredSurface(wgpu::Surface<'static>);
 
 impl UnconfiguredSurface {
-
     /// Wraps a newly created surface that hasn't been configured.
     #[must_use]
     pub(super) const fn new(surface: wgpu::Surface<'static>) -> Self {
@@ -299,16 +288,10 @@ impl UnconfiguredSurface {
             limits.max_texture_dimension_2d,
             width.get(),
             height.get(),
-            settings
+            settings,
         )?;
         log::trace!("surface configured: {}x{}, {target:?}", config.width, config.height);
         self.0.configure(gpu.device(), &config);
-        Ok(Presentation {
-            surface: self.0,
-            config,
-            suboptimal: SuboptimalState::Fine,
-            present_target: target,
-        })
+        Ok(Presentation { surface: self.0, config, suboptimal: SuboptimalState::Fine, present_target: target })
     }
-
 }

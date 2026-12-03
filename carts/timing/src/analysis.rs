@@ -210,73 +210,78 @@ pub(crate) fn analyse(samples: &[Sample]) -> Vec<Derived> {
     let mut after_tick = false;
     let mut since_behind: Option<u32> = None;
 
-    samples.iter().map(|sample| {
-        let mut derived = Derived::default();
-        let Some(timing) = sample.timing else {
-            // Only the fallback tick has no readings. The next interval spans
-            // it.
-            after_tick = true;
-            return derived;
-        };
-        let spans_tick = std::mem::take(&mut after_tick);
-        derived.interval = previous.map(|previous| timing.acquired.saturating_sub(previous));
-        derived.typical = typical.get();
-        previous = Some(timing.acquired);
+    samples
+        .iter()
+        .map(|sample| {
+            let mut derived = Derived::default();
+            let Some(timing) = sample.timing else {
+                // Only the fallback tick has no readings. The next interval spans
+                // it.
+                after_tick = true;
+                return derived;
+            };
+            let spans_tick = std::mem::take(&mut after_tick);
+            derived.interval = previous.map(|previous| timing.acquired.saturating_sub(previous));
+            derived.typical = typical.get();
+            previous = Some(timing.acquired);
 
-        // An interval across a fallback tick is always over `max_dt`, since
-        // the tick only runs once redraws have stopped for that long, so only
-        // the acquire and the present count there.
-        let blocked = (!spans_tick && derived.interval.is_some_and(|interval| interval > MAX_DT))
-            || timing.acquired.saturating_sub(timing.redraw_requested) > MAX_DT
-            || timing.present.is_some_and(|present| present.took > MAX_DT);
-        if blocked {
-            derived.flags.insert(Flags::STALL);
-        }
+            // An interval across a fallback tick is always over `max_dt`, since
+            // the tick only runs once redraws have stopped for that long, so only
+            // the acquire and the present count there.
+            let blocked = (!spans_tick && derived.interval.is_some_and(|interval| interval > MAX_DT))
+                || timing.acquired.saturating_sub(timing.redraw_requested) > MAX_DT
+                || timing.present.is_some_and(|present| present.took > MAX_DT);
+            if blocked {
+                derived.flags.insert(Flags::STALL);
+            }
 
-        let Some(interval) = derived.interval else { return derived };
-        if spans_tick {
-            derived.flags.insert(Flags::AFTER_TICK);
-            late = Duration::ZERO;
-            drift = Duration::ZERO;
-            since_behind = None;
-            return derived;
-        }
-
-        match derived.typical {
-            None => {
-                // Before the typical interval is known, and while it restarts,
-                // there's nothing to be late against.
-                derived.flags.insert(Flags::WARMUP);
+            let Some(interval) = derived.interval else { return derived };
+            if spans_tick {
+                derived.flags.insert(Flags::AFTER_TICK);
                 late = Duration::ZERO;
                 drift = Duration::ZERO;
+                since_behind = None;
+                return derived;
             }
-            Some(average) => {
-                let slow = interval > average.mul_f64(SLOW_FACTOR);
-                if slow {
-                    derived.flags.insert(Flags::SLOW);
-                }
-                if interval < average.mul_f64(SHORT_FACTOR) && since_behind.is_some_and(|runs| runs < BURST_WINDOW) {
-                    derived.flags.insert(Flags::BURST);
-                }
 
-                let excess = |so_far: Duration| (so_far + interval).saturating_sub(average + average.mul_f64(DRAIN_FACTOR));
-                drift = excess(drift);
-                let waited = sample.wait().is_some_and(|wait| wait >= average.mul_f64(WAITING_FACTOR));
-                late = if waited { Duration::ZERO } else { excess(late) };
+            match derived.typical {
+                None => {
+                    // Before the typical interval is known, and while it restarts,
+                    // there's nothing to be late against.
+                    derived.flags.insert(Flags::WARMUP);
+                    late = Duration::ZERO;
+                    drift = Duration::ZERO;
+                }
+                Some(average) => {
+                    let slow = interval > average.mul_f64(SLOW_FACTOR);
+                    if slow {
+                        derived.flags.insert(Flags::SLOW);
+                    }
+                    if interval < average.mul_f64(SHORT_FACTOR) && since_behind.is_some_and(|runs| runs < BURST_WINDOW)
+                    {
+                        derived.flags.insert(Flags::BURST);
+                    }
 
-                let behind = slow || drift > average.mul_f64(BEHIND_FACTOR);
-                since_behind = if behind { Some(0) } else { since_behind.map(|runs| runs.saturating_add(1)) };
+                    let excess =
+                        |so_far: Duration| (so_far + interval).saturating_sub(average + average.mul_f64(DRAIN_FACTOR));
+                    drift = excess(drift);
+                    let waited = sample.wait().is_some_and(|wait| wait >= average.mul_f64(WAITING_FACTOR));
+                    late = if waited { Duration::ZERO } else { excess(late) };
+
+                    let behind = slow || drift > average.mul_f64(BEHIND_FACTOR);
+                    since_behind = if behind { Some(0) } else { since_behind.map(|runs| runs.saturating_add(1)) };
+                }
             }
-        }
 
-        // Catch-up frames would drag the average down, as floored ticks would
-        // hitch compensation's, so they don't feed it.
-        if !derived.flags.contains(Flags::BURST) {
-            typical.observe(interval);
-        }
-        derived.late = late;
-        derived
-    }).collect()
+            // Catch-up frames would drag the average down, as floored ticks would
+            // hitch compensation's, so they don't feed it.
+            if !derived.flags.contains(Flags::BURST) {
+                typical.observe(interval);
+            }
+            derived.late = late;
+            derived
+        })
+        .collect()
 }
 
 /// A disruption, and the runs its line in the summary shows.
@@ -292,12 +297,16 @@ struct Episode {
 /// Returns each disruption in the samples, with its frames and the runs
 /// that follow them.
 fn episodes(samples: &[Sample]) -> Vec<Episode> {
-    samples.iter().enumerate().filter_map(|(start, sample)| {
-        let event = sample.event.filter(|event| event.frame == 0)?;
-        let length = event.disruption.frames() as usize + EPISODE_RUNS;
-        let runs = (start..samples.len()).filter(|&index| samples[index].timing.is_some()).take(length).collect();
-        Some(Episode { event, runs })
-    }).collect()
+    samples
+        .iter()
+        .enumerate()
+        .filter_map(|(start, sample)| {
+            let event = sample.event.filter(|event| event.frame == 0)?;
+            let length = event.disruption.frames() as usize + EPISODE_RUNS;
+            let runs = (start..samples.len()).filter(|&index| samples[index].timing.is_some()).take(length).collect();
+            Some(Episode { event, runs })
+        })
+        .collect()
 }
 
 /// Summarises the run, one line per entry, for the log.
@@ -321,9 +330,17 @@ pub(crate) fn summarise(samples: &[Sample], derived: &[Derived]) -> Vec<String> 
     ));
     lines.push(spread(
         "acquires, from RedrawRequested, on steady runs",
-        steady.iter().filter_map(|&index| samples[index].timing.map(|timing| timing.acquired.saturating_sub(timing.redraw_requested))).collect(),
+        steady
+            .iter()
+            .filter_map(|&index| {
+                samples[index].timing.map(|timing| timing.acquired.saturating_sub(timing.redraw_requested))
+            })
+            .collect(),
     ));
-    lines.push(spread("presents", samples.iter().filter_map(|sample| sample.timing?.present.map(|present| present.took)).collect()));
+    lines.push(spread(
+        "presents",
+        samples.iter().filter_map(|sample| sample.timing?.present.map(|present| present.took)).collect(),
+    ));
     lines.push(spread("waits on steady runs", steady.iter().filter_map(|&index| samples[index].wait()).collect()));
     lines.push(waiting(samples, derived, &steady));
     lines.extend(slow_intervals(samples, derived, &in_episode));
@@ -360,7 +377,11 @@ fn spread(name: &str, mut values: Vec<Duration>) -> String {
     };
     format!(
         "{name}: {} samples, p1 {}, median {}, p99 {}, max {}",
-        values.len(), millis(p1), millis(median), millis(p99), millis(max),
+        values.len(),
+        millis(p1),
+        millis(median),
+        millis(p99),
+        millis(max),
     )
 }
 
@@ -435,12 +456,15 @@ fn bursts(derived: &[Derived], in_episode: &[bool]) -> String {
             current = 0;
         }
     }
-    format!("bursts: {injected} after disruptions, {spontaneous} spontaneous, {frames} frames in all, the longest {longest} frames")
+    format!(
+        "bursts: {injected} after disruptions, {spontaneous} spontaneous, {frames} frames in all, the longest {longest} frames"
+    )
 }
 
 /// Counts the long blocks.
 fn stalls(derived: &[Derived]) -> String {
-    let intervals: Vec<Duration> = derived.iter()
+    let intervals: Vec<Duration> = derived
+        .iter()
         .filter(|run| run.flags.contains(Flags::STALL))
         .map(|run| run.interval.unwrap_or_default())
         .collect();
@@ -464,7 +488,8 @@ fn describe(episode: &Episode, samples: &[Sample], derived: &[Derived]) -> Strin
 
 /// Formats a run's interval in milliseconds, followed by its flags' letters.
 fn interval_with_flags(derived: Derived) -> String {
-    let interval = derived.interval.map_or_else(|| "-".to_owned(), |interval| format!("{:.1}", interval.as_secs_f64() * 1000.0));
+    let interval =
+        derived.interval.map_or_else(|| "-".to_owned(), |interval| format!("{:.1}", interval.as_secs_f64() * 1000.0));
     format!("{interval}{}", derived.flags.letters())
 }
 
@@ -551,8 +576,13 @@ fn web(samples: &[Sample], derived: &[Derived]) -> Vec<String> {
 
     vec![
         format!("{}, {short_timeline} under {SHORT_FACTOR}x typical", spread("timeline intervals", timeline)),
-        format!("{}, {short_requested} under {SHORT_FACTOR}x typical", spread("performance.now() intervals at RedrawRequested", requested)),
-        format!("requestAnimationFrame's timestamp against the timeline: {same} the same, {different} different, {missing} missing"),
+        format!(
+            "{}, {short_requested} under {SHORT_FACTOR}x typical",
+            spread("performance.now() intervals at RedrawRequested", requested)
+        ),
+        format!(
+            "requestAnimationFrame's timestamp against the timeline: {same} the same, {different} different, {missing} missing"
+        ),
     ]
 }
 

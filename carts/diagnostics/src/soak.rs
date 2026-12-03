@@ -214,10 +214,8 @@ impl Soak {
     fn game_time_ratios(&self) -> Option<(f64, f64)> {
         let (first, latest) = self.ticked?;
         let wall = latest.duration_since(first).as_secs_f64();
-        (wall > 0.0).then(|| (
-            self.game_time.as_secs_f64() / wall,
-            (self.game_time + self.clamped).as_secs_f64() / wall,
-        ))
+        (wall > 0.0)
+            .then(|| (self.game_time.as_secs_f64() / wall, (self.game_time + self.clamped).as_secs_f64() / wall))
     }
 
     /// Updates the typical redraw interval, and returns whether the run was
@@ -237,9 +235,8 @@ impl Soak {
         if hitch {
             self.hitches += 1;
         } else {
-            self.typical = Some(self.typical.map_or(run.since_previous, |typical| {
-                typical * 7 / 8 + run.since_previous / 8
-            }));
+            self.typical =
+                Some(self.typical.map_or(run.since_previous, |typical| typical * 7 / 8 + run.since_previous / 8));
         }
         hitch
     }

@@ -21,13 +21,9 @@ pub struct PresentSettings {
 }
 
 impl Default for PresentSettings {
-
     fn default() -> Self {
-        Self { 
-            maximum_frame_latency: 2
-        }
+        Self { maximum_frame_latency: 2 }
     }
-
 }
 
 /// Returns `maximum_frame_latency` clamped to 1 or 2, the range GEEB

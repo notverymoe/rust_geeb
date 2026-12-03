@@ -1,4 +1,3 @@
-
 use geeb_wgpu::{GpuError, GpuState};
 
 use crate::{Cart, runtime::Runtime, time::Duration};
@@ -33,9 +32,7 @@ pub enum PendingSurface {
     Destroy,
 }
 
-    
 impl<T: Cart + 'static> Runtime<T> {
-
     /// Applies the startup diagnostics' [`PendingSurface`] scenario, right
     /// after the GPU request has started.
     pub(crate) fn apply_pending_surface(&mut self) {
@@ -53,7 +50,6 @@ impl<T: Cart + 'static> Runtime<T> {
             }
         }
     }
-
 }
 
 /// Wraps the GPU request so its result is delayed as the startup diagnostics
@@ -62,7 +58,7 @@ impl<T: Cart + 'static> Runtime<T> {
 /// This is a free function rather than a method so the returned future
 /// captures only `F`, not a borrow of the runtime.
 pub(crate) fn handle_startup<F>(
-    startup_diagnostics: &StartupDiagnostics, 
+    startup_diagnostics: &StartupDiagnostics,
     gpu_req: F,
 ) -> impl Future<Output = Result<GpuState, GpuError>> + use<F>
 where

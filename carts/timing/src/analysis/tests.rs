@@ -38,10 +38,13 @@ fn redraw(at: f64, interval: f64) -> Sample {
 /// milliseconds.
 fn redraws_after(intervals: &[f64], wait: f64) -> Vec<Sample> {
     let mut at = 100.0;
-    intervals.iter().map(|&interval| {
-        at += interval;
-        redraw_after(at, interval, wait)
-    }).collect()
+    intervals
+        .iter()
+        .map(|&interval| {
+            at += interval;
+            redraw_after(at, interval, wait)
+        })
+        .collect()
 }
 
 /// Redraws separated by `intervals`, in a loop that never waits.

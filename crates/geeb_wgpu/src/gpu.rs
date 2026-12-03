@@ -10,7 +10,6 @@ use crate::SurfaceConfigurationError;
 /// An error from requesting the GPU, creating a surface, or using a lost device.
 #[derive(Debug, Error)]
 pub enum GpuError {
-
     /// No adapter could be found that supports the requested backends and
     /// is compatible with the surface.
     #[error("couldn't find a suitable GPU adapter")]
@@ -25,7 +24,7 @@ pub enum GpuError {
     /// is the message wgpu reported with the loss.
     #[error("gpu device was lost: {0}")]
     DeviceLost(String),
-    
+
     /// Creating a surface from the window target failed.
     #[error("error creating surface")]
     CreateSurfaceError(#[from] wgpu::CreateSurfaceError),
@@ -45,12 +44,12 @@ pub enum GpuError {
 /// display connection.
 #[must_use]
 pub(crate) fn create_instance(display: Box<dyn wgpu::wgt::WgpuHasDisplayHandle>) -> wgpu::Instance {
-    wgpu::Instance::new(wgpu::InstanceDescriptor{
+    wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::VULKAN | wgpu::Backends::BROWSER_WEBGPU,
         flags: wgpu::InstanceFlags::default(),
         backend_options: wgpu::BackendOptions::default(),
         memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
-        display: display.into()
+        display: display.into(),
     })
 }
 
@@ -63,7 +62,7 @@ pub(crate) fn create_instance(display: Box<dyn wgpu::wgt::WgpuHasDisplayHandle>)
 /// WebGPU specification's default limits and no optional features.
 ///
 /// A high-performance adapter is preferred, but any adapter that can present
-/// to the surface is accepted. That includes a software adapter, when 
+/// to the surface is accepted. That includes a software adapter, when
 /// it's the only one available. A software adapter works, but it's far
 /// too slow for most games, so a cart that runs unexpectedly slowly may
 /// be on one.
@@ -81,32 +80,32 @@ pub(crate) fn request_gpu(
     instance: &wgpu::Instance,
     surface: &wgpu::Surface<'_>,
 ) -> impl Future<Output = Result<GpuState, GpuError>> + use<> {
-
     // Starts the adapter request while the surface is borrowed. The future
     // wgpu returns doesn't hold that borrow. If we put it in the await block
     // it will borrow for the surface/instance  for the full length of it.
-    let adapter = instance.request_adapter(&wgpu::RequestAdapterOptionsBase { 
-        power_preference: wgpu::PowerPreference::HighPerformance, 
-        force_fallback_adapter: false, 
-        compatible_surface: Some(surface), 
+    let adapter = instance.request_adapter(&wgpu::RequestAdapterOptionsBase {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        force_fallback_adapter: false,
+        compatible_surface: Some(surface),
         apply_limit_buckets: false,
     });
 
     async {
         let adapter = adapter.await?;
 
-        let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor{
-            label: Some("GEEB WGPU Device"),
-            required_limits: wgpu::Limits::defaults(),
-            memory_hints: wgpu::MemoryHints::Performance,
-            trace: wgpu::Trace::Off,
-            required_features: wgpu::Features::empty(),
-            experimental_features: wgpu::ExperimentalFeatures::default(),
-        }).await?;
-        
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("GEEB WGPU Device"),
+                required_limits: wgpu::Limits::defaults(),
+                memory_hints: wgpu::MemoryHints::Performance,
+                trace: wgpu::Trace::Off,
+                required_features: wgpu::Features::empty(),
+                experimental_features: wgpu::ExperimentalFeatures::default(),
+            })
+            .await?;
+
         Ok(GpuState { adapter, device, queue })
     }
-
 }
 
 /// The adapter, device and queue that make up a ready GPU.
@@ -123,19 +122,18 @@ pub struct GpuState {
     /// their capabilities against it.
     adapter: wgpu::Adapter,
     /// The device every GPU resource is created on.
-    device:  wgpu::Device,
+    device: wgpu::Device,
     /// The queue command buffers are submitted to.
-    queue:   wgpu::Queue,
+    queue: wgpu::Queue,
 }
 
 impl GpuState {
-
     /// Returns the adapter the device was opened on.
     #[must_use]
     pub const fn adapter(&self) -> &wgpu::Adapter {
         &self.adapter
     }
-    
+
     /// Returns the device every GPU resource is created on.
     #[must_use]
     pub const fn device(&self) -> &wgpu::Device {
@@ -147,11 +145,9 @@ impl GpuState {
     pub const fn queue(&self) -> &wgpu::Queue {
         &self.queue
     }
-
 }
 
 impl GpuState {
-
     /// Installs `messages` as the device's callbacks.
     ///
     /// `on_error` becomes the handler for uncaptured errors, and `on_lost`
@@ -166,11 +162,10 @@ impl GpuState {
                 wgpu::DeviceLostReason::Unknown => on_lost(message),
                 wgpu::DeviceLostReason::Destroyed => {
                     // Ignore, normal shutdown / reacquire
-                },
+                }
             }
         });
     }
-
 }
 
 /// The callbacks a device reports through, installed by
@@ -186,5 +181,5 @@ pub struct GpuMessages {
 
     /// Called with wgpu's message if the device is lost unexpectedly. It isn't
     /// called when the device is destroyed deliberately.
-    pub on_lost:  Box<dyn Fn(String) + Send + 'static>
+    pub on_lost: Box<dyn Fn(String) + Send + 'static>,
 }

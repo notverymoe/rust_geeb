@@ -23,7 +23,6 @@ pub(super) enum GpuSlot {
 }
 
 impl GpuSlot {
-
     /// Returns the GPU if it's ready, and `None` in every other state.
     ///
     /// Every readiness check on the slot goes through this.
@@ -50,7 +49,6 @@ impl GpuSlot {
         }
         Ok(self.ready())
     }
-
 }
 
 /// The window's surface, if one exists.

@@ -35,13 +35,13 @@ struct WgpuMailboxInner {
     tx_messages: Option<GpuMessages>,
 
     /// Receives the GPU request's result.
-    rx_gpu:   Option<WinitMailboxRx<Result<GpuState, GpuError>>>,
+    rx_gpu: Option<WinitMailboxRx<Result<GpuState, GpuError>>>,
 
     /// Receives uncaptured error messages.
     rx_error: WinitMailboxRx<String>,
 
     /// Receives the device-lost message.
-    rx_lost:  WinitMailboxRx<String>,
+    rx_lost: WinitMailboxRx<String>,
 
     /// A sender for the device-lost mailbox, for simulating device loss.
     #[cfg(feature = "diagnostics")]
@@ -58,7 +58,6 @@ pub(crate) struct WgpuMailbox {
 }
 
 impl WgpuMailbox {
-
     /// Creates the mailbox with nothing requested.
     pub(crate) const fn new() -> Self {
         Self { inner: None }
@@ -71,7 +70,7 @@ impl WgpuMailbox {
     pub(crate) fn wait_for_gpu(
         &mut self,
         request: impl Future<Output = Result<GpuState, GpuError>> + WasmNotSend + 'static,
-        proxy: EventLoopProxy
+        proxy: EventLoopProxy,
     ) {
         let rx_gpu = Some(winit_mailbox_awaiting_on(proxy.clone(), request));
 
@@ -82,8 +81,8 @@ impl WgpuMailbox {
         let (rx_lost, _tx_lost, on_lost) = create_on_lost_callback(proxy.clone());
 
         let (rx_error, on_error) = create_on_error_callback(proxy);
-        self.inner = Some(WgpuMailboxInner{ 
-            tx_messages: Some(GpuMessages{ on_error, on_lost }),
+        self.inner = Some(WgpuMailboxInner {
+            tx_messages: Some(GpuMessages { on_error, on_lost }),
             rx_gpu,
             rx_error,
             rx_lost,
@@ -91,8 +90,6 @@ impl WgpuMailbox {
             #[cfg(feature = "diagnostics")]
             tx_lost,
         });
-
-        
     }
 
     /// Takes the GPU request's result if it has arrived, together with the
@@ -104,11 +101,11 @@ impl WgpuMailbox {
     /// after one has already been taken.
     pub(crate) fn try_recv_gpu(&mut self) -> Result<Option<(Result<GpuState, GpuError>, GpuMessages)>, GpuRecvError> {
         if let Some(inner) = &mut self.inner {
-            if let Some(gpu) = inner.rx_gpu.as_mut().and_then(WinitMailboxRx::try_recv) { 
+            if let Some(gpu) = inner.rx_gpu.as_mut().and_then(WinitMailboxRx::try_recv) {
                 return match inner.tx_messages.take() {
                     Some(messages) => Ok(Some((gpu, messages))),
-                    None => Err(GpuRecvError::ReceivedGpuMoreThanOnce(gpu))
-                }
+                    None => Err(GpuRecvError::ReceivedGpuMoreThanOnce(gpu)),
+                };
             }
         }
         Ok(None)
@@ -120,11 +117,11 @@ impl WgpuMailbox {
     /// errors too, and the loss is the cause worth reporting.
     pub(crate) fn next_message(&mut self) -> Option<WgpuMailboxMessage> {
         if let Some(inner) = &mut self.inner {
-            if let Some(msg) = inner.rx_lost.try_recv() { 
-                return Some(WgpuMailboxMessage::LostMessage(msg)); 
+            if let Some(msg) = inner.rx_lost.try_recv() {
+                return Some(WgpuMailboxMessage::LostMessage(msg));
             }
-            if let Some(msg) = inner.rx_error.try_recv() { 
-                return Some(WgpuMailboxMessage::ErrorMessage(msg)); 
+            if let Some(msg) = inner.rx_error.try_recv() {
+                return Some(WgpuMailboxMessage::ErrorMessage(msg));
             }
         }
         None
@@ -140,7 +137,6 @@ impl WgpuMailbox {
             let _ = inner.tx_lost.try_send(message.to_owned());
         }
     }
-
 }
 
 /// Creates the device-lost mailbox and the callback that sends to it.
@@ -163,15 +159,15 @@ pub(crate) fn create_on_lost_callback(
 ///
 /// Errors are converted to strings in the handler, because `wgpu::Error`
 /// isn't `Send` on web.
-pub(crate) fn create_on_error_callback(proxy: EventLoopProxy) -> (WinitMailboxRx<String>, Arc<dyn wgpu::UncapturedErrorHandler>) {
+pub(crate) fn create_on_error_callback(
+    proxy: EventLoopProxy,
+) -> (WinitMailboxRx<String>, Arc<dyn wgpu::UncapturedErrorHandler>) {
     let (rx, tx) = create_winit_mailbox(proxy);
     (
         rx,
-        Arc::new(move |error: wgpu::Error| {
-            match tx.try_send(error.to_string()) {
-                Ok(()) => {},
-                Err(e) => log::error!("geeb wgpu-error mailbox still occupied, dropping new message {e}")
-            }
-        })
+        Arc::new(move |error: wgpu::Error| match tx.try_send(error.to_string()) {
+            Ok(()) => {}
+            Err(e) => log::error!("geeb wgpu-error mailbox still occupied, dropping new message {e}"),
+        }),
     )
 }

@@ -22,7 +22,6 @@ pub(crate) enum PresentEncoding {
 }
 
 impl PresentEncoding {
-
     /// Returns the value of the present shader's `TARGET_ENCODING` override
     /// for this encoding.
     ///
@@ -36,7 +35,6 @@ impl PresentEncoding {
             Self::SoftwareSrgb => 1,
         }
     }
-
 }
 
 /// How the present writes to the current surface: the format it renders

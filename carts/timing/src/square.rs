@@ -38,10 +38,7 @@ pub(crate) struct Square {
 impl Square {
     /// Creates the square's textures and uploads their colours.
     pub(crate) fn new(ctx: &CartCtx<'_>) -> Self {
-        Self {
-            white: upload(ctx, "timing square", WHITE),
-            orange: upload(ctx, "timing square, marked", ORANGE),
-        }
+        Self { white: upload(ctx, "timing square", WHITE), orange: upload(ctx, "timing square, marked", ORANGE) }
     }
 
     /// Clears the framebuffer and copies the square in at its position for
@@ -60,10 +57,7 @@ impl Square {
                 view,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(BACKGROUND),
-                    store: wgpu::StoreOp::Store,
-                },
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(BACKGROUND), store: wgpu::StoreOp::Store },
             })],
             ..wgpu::RenderPassDescriptor::default()
         }));
@@ -113,11 +107,7 @@ fn upload(ctx: &CartCtx<'_>, label: &str, colour: [u16; 4]) -> wgpu::Texture {
     ctx.queue().write_texture(
         texture.as_image_copy(),
         &texel.repeat((SIZE * SIZE) as usize),
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(SIZE * TEXEL_BYTES),
-            rows_per_image: None,
-        },
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(SIZE * TEXEL_BYTES), rows_per_image: None },
         size,
     );
     texture

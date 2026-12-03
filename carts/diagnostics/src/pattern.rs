@@ -207,11 +207,7 @@ fn upload(ctx: &CartCtx<'_>, label: &str, width: u32, height: u32, bytes: &[u8])
     ctx.queue().write_texture(
         texture.as_image_copy(),
         bytes,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(width * TEXEL_BYTES),
-            rows_per_image: None,
-        },
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * TEXEL_BYTES), rows_per_image: None },
         size,
     );
     texture
@@ -228,12 +224,7 @@ fn copy(
 ) {
     encoder.copy_texture_to_texture(
         source.as_image_copy(),
-        wgpu::TexelCopyTextureInfo {
-            texture: framebuffer,
-            mip_level: 0,
-            origin,
-            aspect: wgpu::TextureAspect::All,
-        },
+        wgpu::TexelCopyTextureInfo { texture: framebuffer, mip_level: 0, origin, aspect: wgpu::TextureAspect::All },
         size,
     );
 }
@@ -270,11 +261,7 @@ fn texels() -> Vec<u8> {
 
 /// Decodes an sRGB-encoded value in [0, 1] to linear light.
 fn srgb_to_linear(encoded: f32) -> f32 {
-    if encoded <= 0.040_45 {
-        encoded / 12.92
-    } else {
-        ((encoded + 0.055) / 1.055).powf(2.4)
-    }
+    if encoded <= 0.040_45 { encoded / 12.92 } else { ((encoded + 0.055) / 1.055).powf(2.4) }
 }
 
 /// Converts a non-negative, finite `f32` below 65504 to `f16` bits, rounding

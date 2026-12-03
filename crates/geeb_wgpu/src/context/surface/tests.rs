@@ -10,7 +10,10 @@
 
 use wgpu::TextureFormat;
 
-use crate::{PresentSettings, SurfaceConfigurationError, present::{PresentEncoding, PresentTarget}};
+use crate::{
+    PresentSettings, SurfaceConfigurationError,
+    present::{PresentEncoding, PresentTarget},
+};
 
 use super::config::*;
 
@@ -141,20 +144,29 @@ fn clamp_puts_the_longer_axis_on_the_limit() {
 /// the size as given, and GEEB's fixed choices for everything else.
 #[test]
 fn configuration_within_the_limit() {
-    let (config, target) = create_surface_configuration(&[Bgra8Unorm, Bgra8UnormSrgb], LIMIT as u32, 1920, 1080, &PresentSettings::default())
-        .expect("an sRGB format is offered");
+    let (config, target) = create_surface_configuration(
+        &[Bgra8Unorm, Bgra8UnormSrgb],
+        LIMIT as u32,
+        1920,
+        1080,
+        &PresentSettings::default(),
+    )
+    .expect("an sRGB format is offered");
 
-    assert_eq!(config, wgpu::SurfaceConfiguration {
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        format: Bgra8UnormSrgb,
-        width: 1920,
-        height: 1080,
-        present_mode: wgpu::PresentMode::Fifo,
-        desired_maximum_frame_latency: 2,
-        alpha_mode: wgpu::CompositeAlphaMode::Auto,
-        view_formats: Vec::new(),
-        color_space: wgpu::SurfaceColorSpace::Srgb,
-    });
+    assert_eq!(
+        config,
+        wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: Bgra8UnormSrgb,
+            width: 1920,
+            height: 1080,
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: wgpu::CompositeAlphaMode::Auto,
+            view_formats: Vec::new(),
+            color_space: wgpu::SurfaceColorSpace::Srgb,
+        }
+    );
     assert_eq!(target, PresentTarget { format: Bgra8UnormSrgb, encoding: PresentEncoding::HardwareSrgb });
 }
 
@@ -162,8 +174,9 @@ fn configuration_within_the_limit() {
 /// configured past the device's limit.
 #[test]
 fn configuration_is_clamped() {
-    let (config, _) = create_surface_configuration(&[Rgba8Unorm], LIMIT as u32, 9600, 5400, &PresentSettings::default())
-        .expect("a plain format is offered");
+    let (config, _) =
+        create_surface_configuration(&[Rgba8Unorm], LIMIT as u32, 9600, 5400, &PresentSettings::default())
+            .expect("a plain format is offered");
     assert_eq!((config.width, config.height), (8192, 4608));
 }
 
@@ -207,7 +220,9 @@ fn frame_latency_is_clamped() {
 #[test]
 fn configurations_compare_by_what_is_configured() {
     let build = |formats: &[TextureFormat], width, height| {
-        create_surface_configuration(formats, LIMIT as u32, width, height, &PresentSettings::default()).expect("an 8-bit format is offered").0
+        create_surface_configuration(formats, LIMIT as u32, width, height, &PresentSettings::default())
+            .expect("an 8-bit format is offered")
+            .0
     };
 
     // Both clamp to 8192×4608.

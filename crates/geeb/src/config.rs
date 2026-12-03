@@ -9,7 +9,7 @@ use crate::time::Duration;
 #[cfg(feature = "diagnostics")]
 use crate::runtime::diagnostics::StartupDiagnostics;
 
-pub use geeb_wgpu::PresentSettings as PresentSettings;
+pub use geeb_wgpu::PresentSettings;
 
 /// How GEEB runs a cart, returned from [`Cart::prepare`](crate::Cart::prepare)
 /// as part of [`PreparedCart`](crate::PreparedCart).
@@ -51,11 +51,11 @@ pub struct CartConfig {
 
 impl Default for CartConfig {
     fn default() -> Self {
-        Self { 
+        Self {
             max_dt: Duration::from_millis(53),
-            min_dt: Duration::from_millis( 1),
+            min_dt: Duration::from_millis(1),
             presentation: PresentSettings::default(),
-            window:       WindowSettings::default(),
+            window: WindowSettings::default(),
 
             #[cfg(feature = "diagnostics")]
             diagnostics: StartupDiagnostics::default(),
@@ -87,17 +87,16 @@ pub struct WindowSettings {
 
 impl Default for WindowSettings {
     fn default() -> Self {
-        Self { 
-            title:      "GEEB".to_owned(), 
-            fullscreen: true, 
-            width:      NonZeroU32::new(1280).unwrap(), 
-            height:     NonZeroU32::new( 720).unwrap() 
+        Self {
+            title: "GEEB".to_owned(),
+            fullscreen: true,
+            width: NonZeroU32::new(1280).unwrap(),
+            height: NonZeroU32::new(720).unwrap(),
         }
     }
 }
 
 impl WindowSettings {
-
     /// Converts the settings into winit's window attributes.
     ///
     /// On web, the size and fullscreen flag are skipped, because winit would
@@ -114,19 +113,20 @@ impl WindowSettings {
             .with_fullscreen(self.fullscreen.then_some(winit::monitor::Fullscreen::Borderless(None)));
 
         #[cfg(all(target_family = "wasm", target_os = "unknown"))]
-        let attributes = attributes.with_platform_attributes(Box::new(
-            winit::platform::web::WindowAttributesWeb::default().with_append(true),
-        ));
+        let attributes = attributes
+            .with_platform_attributes(Box::new(winit::platform::web::WindowAttributesWeb::default().with_append(true)));
 
         attributes
     }
-
 }
 
 #[cfg(test)]
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod tests {
-    use winit::{dpi::{LogicalSize, Size}, monitor::Fullscreen};
+    use winit::{
+        dpi::{LogicalSize, Size},
+        monitor::Fullscreen,
+    };
 
     use super::*;
 

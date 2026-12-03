@@ -14,7 +14,11 @@
 
 use std::num::NonZeroU32;
 
-use crate::{PresentSettings, gpu::{GpuState, create_instance}, settings::clamp_maximum_frame_latency_to_guaranteed_range};
+use crate::{
+    PresentSettings,
+    gpu::{GpuState, create_instance},
+    settings::clamp_maximum_frame_latency_to_guaranteed_range,
+};
 
 mod acquire;
 mod lifecycle;
@@ -37,7 +41,6 @@ struct SimulatedQueue;
 
 #[cfg(not(feature = "diagnostics"))]
 impl SimulatedQueue {
-
     /// Returns the empty stand-in. It matches the diagnostics queue's `new`,
     /// so `WgpuCtx::new` has one code path.
     const fn new() -> Self {
@@ -50,7 +53,6 @@ impl SimulatedQueue {
     const fn take(&mut self) -> Option<wgpu::CurrentSurfaceTexture> {
         None
     }
-
 }
 
 /// The GPU and surface state for one window, driven by the runtime's events.
@@ -105,7 +107,6 @@ pub struct WgpuCtx {
     // device loss can panic otherwise (wgpu #9277). Both go before the
     // instance, because Vulkan requires the instance to outlive its surfaces
     // and devices.
-
     /// The window's surface, if one exists.
     surface: SurfaceSlot,
 
@@ -117,16 +118,12 @@ pub struct WgpuCtx {
 }
 
 impl WgpuCtx {
-
     /// Creates the context with no surface and no GPU.
     ///
     /// `display` is the event loop's display handle, which the instance is
     /// created with. Nothing is requested until the first surface is available.
     #[must_use]
-    pub fn new(
-        display: Box<dyn wgpu::wgt::WgpuHasDisplayHandle>,
-        settings: PresentSettings,
-    ) -> Self {
+    pub fn new(display: Box<dyn wgpu::wgt::WgpuHasDisplayHandle>, settings: PresentSettings) -> Self {
         let instance = create_instance(display);
         Self {
             instance,
@@ -139,11 +136,9 @@ impl WgpuCtx {
             settings,
         }
     }
-
 }
 
 impl WgpuCtx {
-
     /// Returns whether a surface is configured at a non-zero size on a ready GPU.
     ///
     /// This predicts whether the next [`acquire`](Self::acquire) will produce a
@@ -151,9 +146,7 @@ impl WgpuCtx {
     /// lost surface at acquire time, so `true` isn't a guarantee.
     #[must_use]
     pub const fn can_present(&self) -> bool {
-        self.size.is_some()
-            && self.gpu.ready().is_some()
-            && matches!(self.surface, SurfaceSlot::Configured(_))
+        self.size.is_some() && self.gpu.ready().is_some() && matches!(self.surface, SurfaceSlot::Configured(_))
     }
 
     /// Returns the GPU if it's ready.
@@ -182,5 +175,4 @@ impl WgpuCtx {
     pub fn maximum_frame_latency(&self) -> u32 {
         clamp_maximum_frame_latency_to_guaranteed_range(self.settings.maximum_frame_latency)
     }
-
 }

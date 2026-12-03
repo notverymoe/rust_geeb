@@ -1,7 +1,7 @@
 //! Tick timing: which runs tick, each tick's `dt`, and when the fallback
 //! tick is due.
 
-use crate::time::{Timestamp, Duration};
+use crate::time::{Duration, Timestamp};
 
 #[cfg(test)]
 mod tests;
@@ -17,21 +17,20 @@ mod tests;
 /// arrived for `max_dt`. That keeps `tick` running with no surface, and in
 /// hidden windows and tabs, without overlapping live redraws.
 pub(crate) struct TickClock {
-
     /// When the last tick started. `dt` is measured from here.
     last_tick: Timestamp,
 
     /// When the last run started, whether or not it ticked. The fallback
     /// tick is due `max_dt` after it.
-    last_run:  Timestamp,
+    last_run: Timestamp,
 
     /// The shortest interval between ticks. A run that starts sooner after
     /// the last tick doesn't tick, so `dt` is never below this.
-    min_dt:    Duration,
+    min_dt: Duration,
 
     /// The largest `dt`, and the fallback tick's interval. Never below
     /// `min_dt`.
-    max_dt:    Duration,
+    max_dt: Duration,
 
     /// Whether a tick has run that no run has drawn yet. The next drawing
     /// run draws it instead of ticking again.
@@ -39,26 +38,17 @@ pub(crate) struct TickClock {
 }
 
 impl TickClock {
-
     /// Creates a clock whose last tick and last run are now.
     ///
     /// `max_dt` is raised to `min_dt` if it's smaller.
     #[must_use]
     pub(crate) fn new(min_dt: Duration, max_dt: Duration) -> Self {
         let initial = Timestamp::now_fallback();
-        Self {
-            last_tick: initial,
-            last_run:  initial,
-            min_dt,
-            max_dt: max_dt.max(min_dt),
-            undrawn_tick: false,
-        }
+        Self { last_tick: initial, last_run: initial, min_dt, max_dt: max_dt.max(min_dt), undrawn_tick: false }
     }
-
 }
 
 impl TickClock {
-
     /// Starts a run at `at`, and returns its `dt` if it ticks.
     ///
     /// A run earlier than the last run is treated as starting at the last
@@ -103,7 +93,7 @@ impl TickClock {
     /// so the next drawing run still should.
     pub(crate) const fn reset_at(&mut self, at: Timestamp) {
         self.last_tick = at;
-        self.last_run  = at;
+        self.last_run = at;
     }
 
     /// Returns whether no run has started for `max_dt`, so the fallback tick
@@ -119,15 +109,12 @@ impl TickClock {
     pub(crate) fn deadline(&self) -> Timestamp {
         self.last_run.after(self.max_dt)
     }
-
 }
 
 impl TickClock {
-
     /// [`tick_due`](Self::tick_due), with the clock read by the caller.
     #[must_use]
     fn tick_due_by(&self, at: Timestamp) -> bool {
         at >= self.deadline()
     }
-
 }

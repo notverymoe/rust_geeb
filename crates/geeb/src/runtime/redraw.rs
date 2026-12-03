@@ -4,10 +4,13 @@
 use geeb_wgpu::{Acquire, SkipReason};
 use winit::event_loop::ActiveEventLoop;
 
-use crate::{Cart, runtime::{Runtime, report::report_fatal_err_with}, time::Timestamp};
+use crate::{
+    Cart,
+    runtime::{Runtime, report::report_fatal_err_with},
+    time::Timestamp,
+};
 
 impl<T: Cart + 'static> Runtime<T> {
-
     /// Acquires a surface texture and, if that succeeds, runs the cart and
     /// presents.
     ///
@@ -18,20 +21,14 @@ impl<T: Cart + 'static> Runtime<T> {
     /// acquire timeout, which will probably succeed if tried again. Any other
     /// skip waits for an event or the fallback tick to restart redraws. A lost
     /// surface is recreated straight away.
-    pub(super) fn on_redraw(
-        &mut self,
-        event_loop: &dyn ActiveEventLoop,
-    ) {
+    pub(super) fn on_redraw(&mut self, event_loop: &dyn ActiveEventLoop) {
         self.frame_timing.mark_redraw();
         if !self.on_redraw_inner(event_loop) {
             self.frame_timing.mark_present_abandoned();
         }
     }
 
-    fn on_redraw_inner(
-        &mut self,
-        event_loop: &dyn ActiveEventLoop,
-    ) -> bool {
+    fn on_redraw_inner(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
         // Early return if we're not/can't run
         if self.failed || !self.cart.is_running() {
             return false;
@@ -42,12 +39,9 @@ impl<T: Cart + 'static> Runtime<T> {
             Ok(Acquire::Frame(frame)) => {
                 self.frame_timing.mark_acquired();
                 let ran_at = Timestamp::now_animation();
-                let Some(requests) = self.cart.run(
-                    ran_at,
-                    frame.gpu(), 
-                    Some(&frame), 
-                    &self.frame_timing
-                ) else { return false; };
+                let Some(requests) = self.cart.run(ran_at, frame.gpu(), Some(&frame), &self.frame_timing) else {
+                    return false;
+                };
 
                 if let Some(window) = &self.window {
                     window.pre_present_notify();
@@ -64,18 +58,18 @@ impl<T: Cart + 'static> Runtime<T> {
                     self.handle_requests(event_loop, requests);
                     false
                 }
-            },
+            }
             Ok(Acquire::Skip(SkipReason::Timeout)) => {
                 if let Some(window) = &self.window {
                     window.request_redraw();
                 }
                 false
             }
-            Ok(Acquire::Skip(_)) => { false }, // Skip, render nothing this time
+            Ok(Acquire::Skip(_)) => false, // Skip, render nothing this time
             Ok(Acquire::SurfaceLost) => {
                 surface_lost = true;
                 false
-            },
+            }
             Err(err) => {
                 // The match still holds the borrow of `self.wgpu` from
                 // `acquire`, so `self.report_fatal_err`, which takes all of
@@ -84,7 +78,7 @@ impl<T: Cart + 'static> Runtime<T> {
                 report_fatal_err_with(&self.report, &err);
                 self.failed = true;
                 false
-            },
+            }
         };
 
         if surface_lost {
@@ -101,21 +95,19 @@ impl<T: Cart + 'static> Runtime<T> {
     /// requested if the surface can present, so the next redraw draws this
     /// tick's update.
     pub(super) fn on_tick(&mut self, event_loop: &dyn ActiveEventLoop) {
-        let Some(gpu) = self.wgpu.gpu() else { return; };
-        let Some(requests) = self.cart.run(
-            Timestamp::now_fallback(),
-            gpu, 
-            None, 
-            &self.frame_timing
-        ) else { return };
+        let Some(gpu) = self.wgpu.gpu() else {
+            return;
+        };
+        let Some(requests) = self.cart.run(Timestamp::now_fallback(), gpu, None, &self.frame_timing) else { return };
 
         // Restarts the redraw loop after a transient skip. A hidden window just
         // holds the request until it's visible again.
-        if self.wgpu.can_present() && let Some(window) = &self.window {
+        if self.wgpu.can_present()
+            && let Some(window) = &self.window
+        {
             window.request_redraw();
         }
 
         self.handle_requests(event_loop, requests);
     }
-
 }

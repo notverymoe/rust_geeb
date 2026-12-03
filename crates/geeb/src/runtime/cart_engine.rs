@@ -5,7 +5,12 @@ use std::error::Error;
 
 use geeb_wgpu::{Frame, GpuState, Presenter};
 
-use crate::{Cart, CartCtx, CartEvent, CartInit, cart::Requests, runtime::{frame_timing::FrameTiming, tick_clock::TickClock}, time::{Duration, Timestamp}};
+use crate::{
+    Cart, CartCtx, CartEvent, CartInit,
+    cart::Requests,
+    runtime::{frame_timing::FrameTiming, tick_clock::TickClock},
+    time::{Duration, Timestamp},
+};
 
 /// Where the cart is in its lifecycle.
 #[derive(Debug)]
@@ -58,22 +63,12 @@ pub(crate) enum CartStartError {
 }
 
 impl<T: Cart> CartEngine<T> {
-
     /// Creates the engine for a cart that hasn't been created yet.
     ///
     /// `min_dt` is the shortest interval between ticks. `max_dt` is the
     /// largest `dt`, and the fallback tick's interval.
-    pub(crate) fn new(
-        state: CartState<T, Box<CartInit<T>>>,
-        min_dt: Duration,
-        max_dt: Duration,
-    ) -> Self {
-        Self {
-            state,
-            presenter: None,
-            timer: TickClock::new(min_dt, max_dt),
-        }
-
+    pub(crate) fn new(state: CartState<T, Box<CartInit<T>>>, min_dt: Duration, max_dt: Duration) -> Self {
+        Self { state, presenter: None, timer: TickClock::new(min_dt, max_dt) }
     }
 
     /// Creates the presenter and its framebuffer, runs the cart's init,
@@ -91,24 +86,20 @@ impl<T: Cart> CartEngine<T> {
     /// Returns [`CartStartError::InitFailed`] if init fails, after which the
     /// cart can't be started again. The other variants mean the cart wasn't
     /// waiting to be created.
-    pub(crate) fn init(
-        &mut self,
-        gpu: &GpuState,
-        frame_timing: &FrameTiming,
-    ) -> Result<Requests, CartStartError> {
+    pub(crate) fn init(&mut self, gpu: &GpuState, frame_timing: &FrameTiming) -> Result<Requests, CartStartError> {
         let init = match std::mem::replace(&mut self.state, CartState::Failed) {
             CartState::NotReady(init) => init,
             CartState::Running(cart) => {
                 self.state = CartState::Running(cart);
-                return Err(CartStartError::AlreadyInitialized)
-            },
+                return Err(CartStartError::AlreadyInitialized);
+            }
             CartState::Failed => return Err(CartStartError::AlreadyFailed),
         };
 
         let mut presenter = Presenter::new(gpu.device(), 640, 360, wgpu::TextureFormat::Rgba16Float);
         presenter.prepare(gpu.device(), None);
         // NOTE we elide the "reconfigure" here, since the cart has never seen it anyway
-        
+
         let mut encoder = gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let mut requests = Requests::default();
         self.state = CartState::Running(init(&mut CartCtx::new(
@@ -157,7 +148,9 @@ impl<T: Cart> CartEngine<T> {
         frame: Option<&Frame<'_>>,
         frame_timing: &FrameTiming,
     ) -> Option<Requests> {
-        let (CartState::Running(cart), Some(presenter)) = (&mut self.state, &mut self.presenter) else { return None; };
+        let (CartState::Running(cart), Some(presenter)) = (&mut self.state, &mut self.presenter) else {
+            return None;
+        };
 
         let dt = self.timer.begin_run_at(ran_at, frame.is_some());
 
@@ -169,7 +162,7 @@ impl<T: Cart> CartEngine<T> {
         let reconfigured = presenter.prepare(gpu.device(), frame);
 
         let mut requests = Requests::default();
-        let mut encoder  = gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let mut encoder = gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 
         let mut ctx = CartCtx::new(
             &mut requests,
@@ -177,7 +170,7 @@ impl<T: Cart> CartEngine<T> {
             &mut encoder,
             presenter.framebuffer().view(),
             frame.is_some(),
-            frame_timing
+            frame_timing,
         );
 
         if reconfigured {
@@ -190,7 +183,7 @@ impl<T: Cart> CartEngine<T> {
             cart.draw(&mut ctx);
             presenter.record(&mut encoder, frame);
         }
-        
+
         gpu.queue().submit([encoder.finish()]);
 
         Some(requests)
@@ -219,5 +212,4 @@ impl<T: Cart> CartEngine<T> {
     pub(crate) fn is_tick_due(&self) -> bool {
         self.is_running() && self.timer.tick_due()
     }
-
 }

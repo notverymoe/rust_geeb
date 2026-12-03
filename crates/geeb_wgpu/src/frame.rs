@@ -34,7 +34,6 @@ pub enum SkipReason {
     Validation,
 }
 
-
 /// The result of trying to acquire this frame's surface texture.
 #[derive(Debug)]
 pub enum Acquire<'a> {
@@ -80,7 +79,6 @@ pub struct Frame<'a> {
 }
 
 impl Frame<'_> {
-
     /// Presents the frame's texture on its surface.
     ///
     /// Submit the work that renders into the texture before calling this. If
@@ -91,7 +89,7 @@ impl Frame<'_> {
     /// paced by the compositor's frame callbacks. This crate has no window, so
     /// it can't do that itself.
     pub fn present(self) {
-        let Frame{ texture, gpu, present_target: _ } = self;
+        let Frame { texture, gpu, present_target: _ } = self;
         gpu.queue().present(texture);
     }
 
@@ -101,30 +99,24 @@ impl Frame<'_> {
     pub const fn gpu(&self) -> &GpuState {
         self.gpu
     }
-
 }
 
 impl<'a> Frame<'a> {
-
     /// Wraps a texture acquired from the surface, with the GPU it was acquired
     /// on and the surface's present target.
     ///
     /// Only the context creates frames, so every frame comes from the surface
     /// that's currently configured.
     #[must_use]
-    pub(crate) const fn new(
-        texture: wgpu::SurfaceTexture,
-        gpu: &'a GpuState,
-        present_target: PresentTarget,
-    ) -> Self {
-        Self{ texture, gpu, present_target }
+    pub(crate) const fn new(texture: wgpu::SurfaceTexture, gpu: &'a GpuState, present_target: PresentTarget) -> Self {
+        Self { texture, gpu, present_target }
     }
 
     /// Creates a view of the frame's texture in the present target's format,
     /// for the present pass to render into.
     #[must_use]
-    pub(crate) fn create_view(&self) -> wgpu::TextureView{
-        self.texture.texture.create_view(&wgpu::TextureViewDescriptor{
+    pub(crate) fn create_view(&self) -> wgpu::TextureView {
+        self.texture.texture.create_view(&wgpu::TextureViewDescriptor {
             format: Some(self.present_target.format),
             ..wgpu::TextureViewDescriptor::default()
         })
@@ -135,5 +127,4 @@ impl<'a> Frame<'a> {
     pub(crate) const fn present_target(&self) -> PresentTarget {
         self.present_target
     }
-
 }

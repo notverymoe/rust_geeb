@@ -13,30 +13,22 @@ pub(super) struct PresentBinding {
 }
 
 impl PresentBinding {
-
     /// Binds the current view of `framebuffer` and `sampler`, tagged with
     /// the framebuffer's generation.
     pub(super) fn new(
-        device:      &wgpu::Device,
-        layout:      &wgpu::BindGroupLayout,
-        sampler:     &wgpu::Sampler,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
         framebuffer: &Framebuffer,
     ) -> Self {
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("GEEB framebuffer present bind group"),
             layout,
             entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(framebuffer.view()),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(sampler),
-                },
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(framebuffer.view()) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
             ],
         });
         Self { bind_group, generation: framebuffer.generation() }
     }
-
 }

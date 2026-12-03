@@ -1,7 +1,11 @@
 //! Tests for fatal error reporting: what message the cart's report gets, and
 //! that it only ever gets one.
 
-use std::{cell::{Cell, RefCell}, fmt::Display, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    fmt::Display,
+    rc::Rc,
+};
 
 use super::{report_fatal_disp_with, report_fatal_err_with};
 use crate::cart::CartReport;
@@ -34,7 +38,10 @@ fn recording_report() -> (Rc<Cell<CartReport>>, Rc<RefCell<Vec<String>>>) {
 fn error_sources_are_joined() {
     let (report, messages) = recording_report();
     report_fatal_err_with(&report, &Outer(Inner));
-    assert_eq!(*messages.borrow(), ["couldn't create a suitable GPU device: the adapter doesn't support the requested limits"]);
+    assert_eq!(
+        *messages.borrow(),
+        ["couldn't create a suitable GPU device: the adapter doesn't support the requested limits"]
+    );
 }
 
 /// Only the first fatal error reaches the cart. Later ones, which often

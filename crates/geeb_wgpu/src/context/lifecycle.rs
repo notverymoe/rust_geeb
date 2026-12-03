@@ -4,12 +4,18 @@
 
 use std::num::NonZeroU32;
 
-use crate::{SurfaceConfigurationError, gpu::{GpuError, GpuMessages, GpuState, request_gpu}};
+use crate::{
+    SurfaceConfigurationError,
+    gpu::{GpuError, GpuMessages, GpuState, request_gpu},
+};
 
-use super::{WgpuCtx, slots::{GpuSlot, SurfaceSlot}, surface::UnconfiguredSurface};
+use super::{
+    WgpuCtx,
+    slots::{GpuSlot, SurfaceSlot},
+    surface::UnconfiguredSurface,
+};
 
 impl WgpuCtx {
-
     /// Creates a surface for the window, replacing any surface that already
     /// exists.
     ///
@@ -50,9 +56,11 @@ impl WgpuCtx {
                 log::trace!("requesting the GPU");
                 self.gpu = GpuSlot::Pending;
                 Some(request_gpu(&self.instance, &surface))
-            },
+            }
             GpuSlot::Pending | GpuSlot::Ready(_) => None,
-            GpuSlot::Lost(message) => { return Err(GpuError::DeviceLost(message.clone())); }
+            GpuSlot::Lost(message) => {
+                return Err(GpuError::DeviceLost(message.clone()));
+            }
         };
         self.surface = SurfaceSlot::Unconfigured(UnconfiguredSurface::new(surface));
         self.try_configure()?;
@@ -81,11 +89,7 @@ impl WgpuCtx {
     ///
     /// Returns [`SurfaceConfigurationError::NoValidConfig`] if a surface is
     /// waiting and offers no 8-bit RGBA or BGRA format, sRGB or plain.
-    pub fn gpu_arrived(
-        &mut self,
-        gpu: GpuState,
-        messages: GpuMessages,
-    ) -> Result<(), SurfaceConfigurationError> {
+    pub fn gpu_arrived(&mut self, gpu: GpuState, messages: GpuMessages) -> Result<(), SurfaceConfigurationError> {
         let info = gpu.adapter().get_info();
         log::trace!(
             "GPU ready: {} ({:?}, driver {})",
@@ -134,11 +138,11 @@ impl WgpuCtx {
         log::trace!("window resized to {width}x{height}");
         self.size = NonZeroU32::new(width).zip(NonZeroU32::new(height));
         match self.surface {
-            SurfaceSlot::None => {},
+            SurfaceSlot::None => {}
             SurfaceSlot::Unconfigured(_) => self.try_configure()?,
             SurfaceSlot::Configured(_) => {
                 self.surface_needs_reconfigure = true;
-            },
+            }
         }
         Ok(())
     }
@@ -162,12 +166,11 @@ impl WgpuCtx {
             SurfaceSlot::Unconfigured(surface) => {
                 self.surface_needs_reconfigure = false;
                 SurfaceSlot::Configured(surface.configure(gpu, width, height, &self.settings)?)
-            },
+            }
             other => other,
         };
         Ok(())
     }
-
 }
 
 /// Returns `"unknown"` for an empty adapter info field, and the field

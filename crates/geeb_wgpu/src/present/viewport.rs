@@ -25,16 +25,11 @@ pub(super) fn calculate_viewport(
     src_h: f32,
     integer_scale: bool,
 ) -> (f32, f32, f32, f32) {
-    let mut scale = f32::min(dst_w/src_w, dst_h/src_h);
+    let mut scale = f32::min(dst_w / src_w, dst_h / src_h);
     if integer_scale && scale > 1.0 {
         scale = scale.floor();
     }
     let vp_w = (scale * src_w).round().max(1.0);
     let vp_h = (scale * src_h).round().max(1.0);
-    (
-        ((dst_w - vp_w) / 2.0).floor(),
-        ((dst_h - vp_h) / 2.0).floor(),
-        vp_w,
-        vp_h,
-    )
+    (((dst_w - vp_w) / 2.0).floor(), ((dst_h - vp_h) / 2.0).floor(), vp_w, vp_h)
 }

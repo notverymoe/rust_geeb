@@ -12,7 +12,6 @@ pub(super) struct PresentPipeline {
 }
 
 impl PresentPipeline {
-
     /// Builds the present pipeline for `present_target`.
     ///
     /// The target's encoding sets the shader's `TARGET_ENCODING` override,
@@ -24,34 +23,27 @@ impl PresentPipeline {
         layout: &wgpu::PipelineLayout,
         present_target: PresentTarget,
     ) -> Self {
-        let compilation_options = wgpu::PipelineCompilationOptions{
-            constants: &[
-                ("TARGET_ENCODING", f64::from(present_target.encoding.shader_constant()))
-            ],
+        let compilation_options = wgpu::PipelineCompilationOptions {
+            constants: &[("TARGET_ENCODING", f64::from(present_target.encoding.shader_constant()))],
             ..wgpu::PipelineCompilationOptions::default()
         };
 
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("GEEB framebuffer present pipeline"),
             cache: None,
             layout: Some(layout),
             depth_stencil: None,
-            fragment: Some(wgpu::FragmentState{
+            fragment: Some(wgpu::FragmentState {
                 module,
                 entry_point: None,
                 compilation_options: compilation_options.clone(),
-                targets: &[Some(wgpu::ColorTargetState{
+                targets: &[Some(wgpu::ColorTargetState {
                     format: present_target.format,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
-            vertex: wgpu::VertexState{
-                module,
-                entry_point: None,
-                compilation_options,
-                buffers: &[],
-            },
+            vertex: wgpu::VertexState { module, entry_point: None, compilation_options, buffers: &[] },
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 polygon_mode: wgpu::PolygonMode::Fill,
@@ -63,5 +55,4 @@ impl PresentPipeline {
 
         Self { pipeline, present_target }
     }
-
 }

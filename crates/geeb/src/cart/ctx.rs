@@ -57,7 +57,6 @@ pub struct CartCtx<'a> {
 }
 
 impl<'a> CartCtx<'a> {
-
     /// Creates the context for one callback.
     ///
     /// `drawn_tick` is whether the run draws, and `frame_timing` the
@@ -71,7 +70,6 @@ impl<'a> CartCtx<'a> {
         drawn_tick: bool,
         frame_timing: &'a FrameTiming,
     ) -> Self {
-
         #[cfg(not(feature = "diagnostics"))]
         {
             let _ = drawn_tick;
@@ -89,11 +87,9 @@ impl<'a> CartCtx<'a> {
             frame_timing,
         }
     }
-
 }
 
 impl<'a> CartCtx<'a> {
-
     /// Returns the adapter the device was opened on.
     #[must_use]
     pub const fn adapter(&self) -> &'a wgpu::Adapter {
@@ -177,7 +173,6 @@ impl<'a> CartCtx<'a> {
     pub const fn frame_timing(&self) -> &FrameTiming {
         self.frame_timing
     }
-    
 
     /// Asks GEEB to exit once this run ends.
     pub const fn exit(&mut self) {
@@ -193,5 +188,4 @@ impl<'a> CartCtx<'a> {
     pub fn queue_diagnostic(&mut self, diagnostic: Diagnostic) {
         self.requests.diagnostics.push(diagnostic);
     }
-
 }

@@ -3,7 +3,7 @@
 /// The size and format of a framebuffer waiting to replace the current one.
 struct FramebufferParams {
     /// The width in texels.
-    width:  u32,
+    width: u32,
 
     /// The height in texels.
     height: u32,
@@ -38,7 +38,6 @@ pub struct Framebuffer {
 }
 
 impl Framebuffer {
-
     /// Returns the view of the current texture, for rendering into it.
     ///
     /// Each replacement destroys the texture behind the previous view. A
@@ -72,25 +71,13 @@ impl Framebuffer {
     pub const fn generation(&self) -> u64 {
         self.generation
     }
-
 }
 
 impl Framebuffer {
-
     /// Creates a framebuffer of the given size and format, at generation 0,
     /// with nothing pending.
-    pub(crate) fn new(
-        device: &wgpu::Device,
-        width: u32,
-        height: u32,
-        format: wgpu::TextureFormat,
-    ) -> Self {
-        let (texture, view) = create_framebuffer_resources(
-            device,
-            width,
-            height,
-            format,
-        );
+    pub(crate) fn new(device: &wgpu::Device, width: u32, height: u32, format: wgpu::TextureFormat) -> Self {
+        let (texture, view) = create_framebuffer_resources(device, width, height, format);
         Self { pending: None, texture, view, generation: 0 }
     }
 
@@ -103,19 +90,14 @@ impl Framebuffer {
     ///
     /// Returns whether the texture was replaced.
     pub(crate) fn apply(&mut self, device: &wgpu::Device) -> bool {
-        if let Some(FramebufferParams{width, height, format}) = std::mem::take(&mut self.pending) {
-            let (texture, view) = create_framebuffer_resources(
-                device,
-                width,
-                height,
-                format,
-            );
+        if let Some(FramebufferParams { width, height, format }) = std::mem::take(&mut self.pending) {
+            let (texture, view) = create_framebuffer_resources(device, width, height, format);
             self.generation += 1;
             log::trace!("framebuffer replaced: {width}x{height} {format:?}, generation {}", self.generation);
             self.view = view;
             std::mem::replace(&mut self.texture, texture).destroy();
             true
-        } else{
+        } else {
             false
         }
     }
@@ -125,18 +107,10 @@ impl Framebuffer {
     ///
     /// A `None` format keeps the earlier pending request's format, or
     /// otherwise the current texture's.
-    pub(crate) fn reconfigure(
-        &mut self,
-        width: u32,
-        height: u32,
-        format: Option<wgpu::TextureFormat>,
-    ) {
-        let format = format
-            .or(self.pending.as_ref().map(|p| p.format))
-            .unwrap_or(self.texture.format());
+    pub(crate) fn reconfigure(&mut self, width: u32, height: u32, format: Option<wgpu::TextureFormat>) {
+        let format = format.or(self.pending.as_ref().map(|p| p.format)).unwrap_or(self.texture.format());
         self.pending = Some(FramebufferParams { width, height, format });
     }
-
 }
 
 /// Creates a framebuffer texture of the given size and format, and a view of
@@ -150,18 +124,20 @@ fn create_framebuffer_resources(
     height: u32,
     format: wgpu::TextureFormat,
 ) -> (wgpu::Texture, wgpu::TextureView) {
-    let texture = device.create_texture(&wgpu::TextureDescriptor{
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Cart Framebuffer Tex"),
         size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
 
-    let view = texture.create_view(&wgpu::TextureViewDescriptor{
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
         label: Some("Cart Framebuffer View"),
         ..wgpu::TextureViewDescriptor::default()
     });

@@ -49,10 +49,8 @@ impl FrameClock {
     /// run reads `None` rather than the frame before's.
     pub(crate) fn read(&self) -> FrameTimes {
         let window = web_sys::window();
-        let timeline = window
-            .as_ref()
-            .and_then(web_sys::Window::document)
-            .and_then(|document| document.timeline().current_time());
+        let timeline =
+            window.as_ref().and_then(web_sys::Window::document).and_then(|document| document.timeline().current_time());
         if let Some(window) = &window {
             // A failed registration only leaves the next frame's timestamp
             // missing, which the summary counts.
@@ -84,11 +82,8 @@ pub(crate) fn save(name: &str, contents: &str) -> Result<String, String> {
     let blob = web_sys::Blob::new_with_str_sequence_and_options(&parts, &options).map_err(describe)?;
     let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(describe)?;
 
-    let anchor: web_sys::HtmlAnchorElement = document
-        .create_element("a")
-        .map_err(describe)?
-        .dyn_into()
-        .map_err(|_| "couldn't create a link".to_owned())?;
+    let anchor: web_sys::HtmlAnchorElement =
+        document.create_element("a").map_err(describe)?.dyn_into().map_err(|_| "couldn't create a link".to_owned())?;
     anchor.set_href(&url);
     anchor.set_download(name);
     body.append_child(&anchor).map_err(describe)?;

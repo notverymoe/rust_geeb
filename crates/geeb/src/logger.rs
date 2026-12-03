@@ -37,11 +37,7 @@ struct GeebLogger {
 impl GeebLogger {
     /// Returns the maximum level recorded for `target`.
     fn level_for(&self, target: &str) -> LevelFilter {
-        if is_geeb_target(target) {
-            self.geeb_level
-        } else {
-            DEFAULT_LEVEL
-        }
+        if is_geeb_target(target) { self.geeb_level } else { DEFAULT_LEVEL }
     }
 }
 

@@ -7,7 +7,6 @@ use crate::{Acquire, AcquireError, SkipReason, SurfaceConfigurationError};
 use super::{WgpuCtx, slots::SurfaceSlot};
 
 impl WgpuCtx {
-
     /// Acquires the surface texture to present this frame.
     ///
     /// A resize that arrived since the last acquire is applied first, so the
@@ -36,15 +35,20 @@ impl WgpuCtx {
     /// pending resize finds that the surface no longer offers any 8-bit RGBA
     /// or BGRA format.
     pub fn acquire(&mut self) -> Result<Acquire<'_>, AcquireError> {
-
         // Reconfigure the surface for the pending resize.
         self.prepare_surface()?;
 
         // Skip without touching the surface until there's a size, a ready GPU
         // and a configured surface. A lost device is an error instead.
-        if self.size.is_none() { return Ok(Acquire::Skip(SkipReason::NotReady)); }
-        let Some(gpu) = self.gpu.ready_or_lost()? else { return Ok(Acquire::Skip(SkipReason::NotReady)); };
-        let SurfaceSlot::Configured(p) = &mut self.surface else { return Ok(Acquire::Skip(SkipReason::NotReady)); };
+        if self.size.is_none() {
+            return Ok(Acquire::Skip(SkipReason::NotReady));
+        }
+        let Some(gpu) = self.gpu.ready_or_lost()? else {
+            return Ok(Acquire::Skip(SkipReason::NotReady));
+        };
+        let SurfaceSlot::Configured(p) = &mut self.surface else {
+            return Ok(Acquire::Skip(SkipReason::NotReady));
+        };
 
         // Only taken once the surface is reachable, so queued results wait
         // for a configured surface rather than being used up by skips.
@@ -81,14 +85,11 @@ impl WgpuCtx {
 
         self.surface_needs_reconfigure = false;
 
-        if let (
-            SurfaceSlot::Configured(presentation),
-            Some(gpu),
-            Some((width, height))
-        ) = (&mut self.surface, self.gpu.ready(), self.size) {
+        if let (SurfaceSlot::Configured(presentation), Some(gpu), Some((width, height))) =
+            (&mut self.surface, self.gpu.ready(), self.size)
+        {
             presentation.resize(gpu, width.get(), height.get(), &self.settings)?;
         }
         Ok(())
     }
-
 }

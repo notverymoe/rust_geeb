@@ -5,7 +5,7 @@
 // here so `TickClock` sees one type on both platforms; only its constructors
 // and its conversion back to an `Instant` differ, inside `_impl`.
 
-pub use _impl::{Instant, Duration};
+pub use _impl::{Duration, Instant};
 
 /// A run's time, as the tick clock uses it: when a redraw's frame or a
 /// fallback tick happened.
@@ -28,11 +28,10 @@ pub use _impl::{Instant, Duration};
 /// winit's `WaitUntil` waits until the real time.
 ///
 /// [`FrameTiming`]: crate::runtime::frame_timing::FrameTiming
-#[derive(Debug,Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Timestamp(Instant);
 
 impl Timestamp {
-
     /// Returns the time of the frame being drawn, for a redraw's tick.
     ///
     /// On web it's the document timeline: the start of the current frame,
@@ -81,10 +80,7 @@ impl Timestamp {
     pub(crate) fn to_instant(self) -> Instant {
         _impl::to_instant(self.0)
     }
-
 }
-
-
 
 /// Native time: `std::time`, with nothing to convert.
 ///
@@ -93,7 +89,7 @@ impl Timestamp {
 /// already locked to the display.
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod _impl {
-    pub use std::time::{Instant, Duration};
+    pub use std::time::{Duration, Instant};
 
     /// Returns the current time.
     pub(super) fn now_animation() -> Instant {
@@ -109,9 +105,7 @@ mod _impl {
     pub(super) const fn to_instant(at: Instant) -> Instant {
         at
     }
-
 }
-
 
 /// Web time: `web_time`, plus the two browser clocks `Timestamp` reads.
 ///
@@ -127,7 +121,7 @@ mod _impl {
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 mod _impl {
     use std::{cell::Cell, sync::LazyLock};
-    pub use web_time::{Instant, Duration};
+    pub use web_time::{Duration, Instant};
 
     thread_local! {
         /// How far the document timeline ran behind `performance.now()` at
@@ -149,7 +143,7 @@ mod _impl {
         if let Some(timeline) = web_sys::window()
             .and_then(|window| window.document())
             .and_then(|document| document.timeline().current_time())
-            .map(ms_to_duration) 
+            .map(ms_to_duration)
         {
             LAG.set(performance_now().saturating_sub(timeline));
             from_origin(timeline)
@@ -219,5 +213,4 @@ mod _impl {
         // The casts saturate, so a negative or NaN time becomes zero.
         Duration::from_millis(ms.trunc() as u64) + Duration::from_nanos((ms.fract() * 1.0e6).round() as u64)
     }
-
 }

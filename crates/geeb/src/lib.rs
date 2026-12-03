@@ -30,10 +30,10 @@ use tracing as _;
 mod cart;
 pub mod config;
 pub mod entry;
-mod runtime;
 mod logger;
+mod runtime;
 
-pub use wgpu as wgpu;
+pub use wgpu;
 
 /// Time types that work on every platform: `std::time` on native, and
 /// `web_time` on web, where `std::time::Instant::now` panics.
@@ -46,7 +46,7 @@ pub use wgpu as wgpu;
 /// frame isn't followed by a catch-up burst.
 pub mod time;
 
-pub use cart::{Cart, PreparedCart, CartInit, CartReport, CartCtx, CartEvent};
+pub use cart::{Cart, CartCtx, CartEvent, CartInit, CartReport, PreparedCart};
 
 /// Requests and startup settings that exercise the runtime's failure paths.
 ///
@@ -56,7 +56,7 @@ pub use cart::{Cart, PreparedCart, CartInit, CartReport, CartCtx, CartEvent};
 /// what happens while the GPU request is pending.
 #[cfg(feature = "diagnostics")]
 pub mod diagnostics {
-    pub use crate::runtime::diagnostics::{PendingSurface, StartupDiagnostics, Diagnostic};
-    pub use crate::runtime::frame_timing::{ FrameTiming, FrameCheckpoints };
+    pub use crate::runtime::diagnostics::{Diagnostic, PendingSurface, StartupDiagnostics};
+    pub use crate::runtime::frame_timing::{FrameCheckpoints, FrameTiming};
     pub use geeb_wgpu::SimulatedAcquire;
 }

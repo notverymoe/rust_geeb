@@ -104,7 +104,12 @@ mod sample;
 mod square;
 
 use geeb::{
-    Cart, CartCtx, PreparedCart, config::{CartConfig, PresentSettings, WindowSettings}, diagnostics::{FrameCheckpoints, FrameTiming}, geeb_main, time::{Duration, Instant}, wgpu,
+    Cart, CartCtx, PreparedCart,
+    config::{CartConfig, PresentSettings, WindowSettings},
+    diagnostics::{FrameCheckpoints, FrameTiming},
+    geeb_main,
+    time::{Duration, Instant},
+    wgpu,
 };
 
 use analysis::Typical;
@@ -384,7 +389,9 @@ impl TimingCart {
             );
         }
         if cfg!(debug_assertions) {
-            log::warn!("debug build: GEEB's own work is slower than in a release build, so build with --release (or the release profile on web)");
+            log::warn!(
+                "debug build: GEEB's own work is slower than in a release build, so build with --release (or the release profile on web)"
+            );
         }
     }
 
@@ -464,10 +471,9 @@ impl TimingCart {
         Some(Timing {
             redraw_requested: self.since(current.redraw_requested()),
             acquired: self.since(current.acquired()),
-            present: timing.previous().map(|prev| Present {
-                called: self.since(prev.present_called()),
-                took: prev.present_took(),
-            }),
+            present: timing
+                .previous()
+                .map(|prev| Present { called: self.since(prev.present_called()), took: prev.present_took() }),
         })
     }
 }

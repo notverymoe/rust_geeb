@@ -9,7 +9,6 @@ use crate::{Cart, cart::CartReport, runtime::Runtime};
 mod tests;
 
 impl<T: Cart + 'static> Runtime<T> {
-
     /// Reports a fatal error, with its sources, and marks the runtime failed.
     pub(super) fn report_fatal_err(&mut self, err: &(dyn Error + 'static)) {
         report_fatal_err_with(&self.report, err);
@@ -21,7 +20,6 @@ impl<T: Cart + 'static> Runtime<T> {
         report_fatal_disp_with(&self.report, err);
         self.failed = true;
     }
-
 }
 
 /// Logs a fatal error message, and passes it to the cart's report callback
@@ -29,10 +27,7 @@ impl<T: Cart + 'static> Runtime<T> {
 ///
 /// This takes the report rather than the runtime, so it can be used while
 /// other parts of the runtime are borrowed, and before the runtime exists.
-pub(crate) fn report_fatal_disp_with(
-    report: &Rc<Cell<CartReport>>,
-    message: &(dyn Display + 'static),
-) {
+pub(crate) fn report_fatal_disp_with(report: &Rc<Cell<CartReport>>, message: &(dyn Display + 'static)) {
     log::error!("fatal error: {message}");
     if let Some(report) = report.take() {
         report(message);
@@ -44,10 +39,7 @@ pub(crate) fn report_fatal_disp_with(
 ///
 /// The message is the error followed by each of its sources, separated by
 /// `": "`.
-pub(crate) fn report_fatal_err_with(
-    report: &Rc<Cell<CartReport>>,
-    error: &(dyn Error + 'static),
-) {
+pub(crate) fn report_fatal_err_with(report: &Rc<Cell<CartReport>>, error: &(dyn Error + 'static)) {
     let mut message = error.to_string();
     for source in std::iter::successors(error.source(), |&e| e.source()) {
         message.push_str(": ");

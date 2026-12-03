@@ -31,7 +31,6 @@ pub enum SimulatedAcquire {
 }
 
 impl SimulatedAcquire {
-
     /// Returns the wgpu surface result this simulates.
     ///
     /// None of the simulated results carry a texture, so this never produces
@@ -39,18 +38,16 @@ impl SimulatedAcquire {
     #[must_use]
     pub const fn into_surface_texture(self) -> wgpu::CurrentSurfaceTexture {
         match self {
-            SimulatedAcquire::Lost       => wgpu::CurrentSurfaceTexture::Lost,
-            SimulatedAcquire::Outdated   => wgpu::CurrentSurfaceTexture::Outdated,
-            SimulatedAcquire::Timeout    => wgpu::CurrentSurfaceTexture::Timeout,
-            SimulatedAcquire::Occluded   => wgpu::CurrentSurfaceTexture::Occluded,
+            SimulatedAcquire::Lost => wgpu::CurrentSurfaceTexture::Lost,
+            SimulatedAcquire::Outdated => wgpu::CurrentSurfaceTexture::Outdated,
+            SimulatedAcquire::Timeout => wgpu::CurrentSurfaceTexture::Timeout,
+            SimulatedAcquire::Occluded => wgpu::CurrentSurfaceTexture::Occluded,
             SimulatedAcquire::Validation => wgpu::CurrentSurfaceTexture::Validation,
         }
     }
-
 }
 
 impl WgpuCtx {
-
     /// Queues `result` for an upcoming acquire that reaches the surface to
     /// report, instead of acquiring a texture.
     ///
@@ -62,7 +59,6 @@ impl WgpuCtx {
     pub fn simulate_acquire(&mut self, result: SimulatedAcquire) {
         self.simulated.0.push_back(result);
     }
-
 }
 
 /// The simulated results queued by [`WgpuCtx::simulate_acquire`], oldest
@@ -71,7 +67,6 @@ impl WgpuCtx {
 pub(super) struct SimulatedQueue(VecDeque<SimulatedAcquire>);
 
 impl SimulatedQueue {
-
     /// Returns an empty queue.
     pub(super) const fn new() -> Self {
         Self(VecDeque::new())
@@ -82,5 +77,4 @@ impl SimulatedQueue {
     pub(super) fn take(&mut self) -> Option<wgpu::CurrentSurfaceTexture> {
         self.0.pop_front().map(SimulatedAcquire::into_surface_texture)
     }
-
 }

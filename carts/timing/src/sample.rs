@@ -162,11 +162,9 @@ mod tests {
         };
         let csv = to_csv(&[("label", "test".to_owned())], &[tick, tick], &[Derived::default(); 2]);
         let lines: Vec<&str> = csv.lines().collect();
-        assert_eq!(lines, [
-            "# label: test",
-            COLUMNS,
-            "0,Tick,5000,50000,,,,,,,20,,,,,0,",
-            "1,Tick,5000,50000,,,,,,,20,,,,,0,",
-        ]);
+        assert_eq!(
+            lines,
+            ["# label: test", COLUMNS, "0,Tick,5000,50000,,,,,,,20,,,,,0,", "1,Tick,5000,50000,,,,,,,20,,,,,0,",]
+        );
     }
 }

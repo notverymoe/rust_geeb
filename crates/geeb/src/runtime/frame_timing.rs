@@ -18,13 +18,12 @@
     not(feature = "diagnostics"),
     expect(unreachable_pub, reason = "FrameTiming is only re-exported with the diagnostics feature")
 )]
-
 #![cfg_attr(
     all(not(feature = "diagnostics"), not(test)),
     expect(dead_code, reason = "the readings are only read by diagnostic carts and the tests")
 )]
 
-use crate::time::{Instant, Duration};
+use crate::time::{Duration, Instant};
 
 #[cfg(test)]
 mod tests;
@@ -46,17 +45,16 @@ pub struct FrameCheckpoints {
     redraw_requested: Instant,
 
     /// When the acquire returned with a surface texture.
-    acquired:         Instant,
+    acquired: Instant,
 
     /// When `present` was called.
-    present_called:   Instant,
+    present_called: Instant,
 
     /// When `present` returned.
     present_finished: Instant,
 }
 
 impl FrameCheckpoints {
-
     /// Starts a frame at its `RedrawRequested`, with every later stage at the
     /// same time until it's marked.
     #[must_use]
@@ -64,16 +62,14 @@ impl FrameCheckpoints {
         // Cascade set to ensure each stage is never earlier
         Self {
             redraw_requested,
-            acquired:         redraw_requested,
-            present_called:   redraw_requested,
-            present_finished: redraw_requested
+            acquired: redraw_requested,
+            present_called: redraw_requested,
+            present_finished: redraw_requested,
         }
     }
-
 }
 
 impl FrameCheckpoints {
-
     /// Marks the acquire's return at `at`, and moves the present's stages up
     /// to it.
     const fn mark_acquired_at(&mut self, at: Instant) {
@@ -95,11 +91,9 @@ impl FrameCheckpoints {
         // Cascade set to ensure each stage is never earlier
         self.present_finished = at;
     }
-
 }
 
 impl FrameCheckpoints {
-
     /// Returns when GEEB received the `RedrawRequested` that started this
     /// frame.
     #[must_use]
@@ -142,7 +136,6 @@ impl FrameCheckpoints {
     pub fn present_took(&self) -> Duration {
         self.present_finished.duration_since(self.present_called)
     }
-
 }
 
 /// The timing of the frame being drawn and of the last one presented, for
@@ -155,14 +148,13 @@ impl FrameCheckpoints {
 pub struct FrameTiming {
     /// The frame being drawn, from its `RedrawRequested` until it presents
     /// or is abandoned.
-    pub(crate) current:  Option<FrameCheckpoints>,
+    pub(crate) current: Option<FrameCheckpoints>,
 
     /// The last frame that presented.
     pub(crate) previous: Option<FrameCheckpoints>,
 }
 
 impl FrameTiming {
-
     /// Starts a new current frame, at `RedrawRequested`, and returns the
     /// time it read. A current frame left over from before is replaced.
     pub(crate) fn mark_redraw(&mut self) -> Instant {
@@ -175,7 +167,9 @@ impl FrameTiming {
     /// it read. Without a current frame, it only reads the time.
     pub(crate) fn mark_acquired(&mut self) -> Instant {
         let now = Instant::now();
-        let Some(current) = &mut self.current else { return now; };
+        let Some(current) = &mut self.current else {
+            return now;
+        };
         current.mark_acquired_at(now);
         now
     }
@@ -184,7 +178,9 @@ impl FrameTiming {
     /// read.
     pub(crate) fn mark_present_called(&mut self) -> Instant {
         let now = Instant::now();
-        let Some(current) = &mut self.current else { return now; };
+        let Some(current) = &mut self.current else {
+            return now;
+        };
         current.mark_present_called_at(now);
         now
     }
@@ -193,7 +189,9 @@ impl FrameTiming {
     /// [`previous`](Self::previous), and returns the time it read.
     pub(crate) fn mark_present_finished(&mut self) -> Instant {
         let now = Instant::now();
-        let Some(current) = &mut self.current else { return now; };
+        let Some(current) = &mut self.current else {
+            return now;
+        };
         current.mark_present_finished_at(now);
         self.previous = self.current.take();
         now
@@ -207,11 +205,9 @@ impl FrameTiming {
     pub(crate) const fn mark_present_abandoned(&mut self) {
         self.current = None;
     }
-
 }
 
 impl FrameTiming {
-
     /// Returns the frame being drawn, during a redraw that acquired a
     /// surface texture: in its `tick` and its `draw`. Its present hasn't
     /// happened yet (see [`FrameCheckpoints`]).
@@ -234,18 +230,12 @@ impl FrameTiming {
     pub const fn previous(&self) -> Option<&FrameCheckpoints> {
         self.previous.as_ref()
     }
-
 }
 
 impl FrameTiming {
-
     /// Starts a new current frame whose `RedrawRequested` came at
     /// `redraw_requested`.
     const fn mark_time_redraw_at(&mut self, redraw_requested: Instant) {
         self.current = Some(FrameCheckpoints::new(redraw_requested));
     }
-
 }
-
-
-

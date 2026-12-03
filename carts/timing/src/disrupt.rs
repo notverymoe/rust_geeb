@@ -155,15 +155,18 @@ mod tests {
         let mut schedule = Schedule::new(PATTERN, second, second);
         let labels = [0, 1000, 1010, 2000, 2010, 2020, 3000]
             .map(|ms| schedule.next(Duration::from_millis(ms)).map(Event::label));
-        assert_eq!(labels, [
-            None,
-            Some("slow:2.00".to_owned()),
-            None,
-            Some("spread:1.35x2:1/2".to_owned()),
-            Some("spread:1.35x2:2/2".to_owned()),
-            None,
-            Some("slow:2.00".to_owned()),
-        ]);
+        assert_eq!(
+            labels,
+            [
+                None,
+                Some("slow:2.00".to_owned()),
+                None,
+                Some("spread:1.35x2:1/2".to_owned()),
+                Some("spread:1.35x2:2/2".to_owned()),
+                None,
+                Some("slow:2.00".to_owned()),
+            ]
+        );
     }
 
     /// Sized disruptions scale with the typical interval, and wait for one.

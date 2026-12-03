@@ -8,7 +8,11 @@
 
 use wgpu::TextureFormat;
 
-use crate::{PresentSettings, SurfaceConfigurationError, present::{PresentEncoding, PresentTarget}, settings::clamp_maximum_frame_latency_to_guaranteed_range};
+use crate::{
+    PresentSettings, SurfaceConfigurationError,
+    present::{PresentEncoding, PresentTarget},
+    settings::clamp_maximum_frame_latency_to_guaranteed_range,
+};
 
 /// Builds the surface configuration, and the present target that goes with
 /// it, from the formats the surface offers, the device's
@@ -36,7 +40,6 @@ pub(super) fn create_surface_configuration(
     height: u32,
     settings: &PresentSettings,
 ) -> Result<(wgpu::SurfaceConfiguration, PresentTarget), SurfaceConfigurationError> {
-
     let Ok((format, encoding)) = select_format(formats) else {
         return Err(SurfaceConfigurationError::NoValidConfig);
     };
@@ -57,14 +60,15 @@ pub(super) fn create_surface_configuration(
             width,
             height,
             present_mode: wgpu::PresentMode::Fifo,
-            desired_maximum_frame_latency: clamp_maximum_frame_latency_to_guaranteed_range(settings.maximum_frame_latency),
+            desired_maximum_frame_latency: clamp_maximum_frame_latency_to_guaranteed_range(
+                settings.maximum_frame_latency,
+            ),
             alpha_mode: wgpu::CompositeAlphaMode::Auto,
             view_formats: Vec::new(),
             color_space: wgpu::SurfaceColorSpace::Srgb,
         },
-        PresentTarget{ format, encoding }
+        PresentTarget { format, encoding },
     ))
-
 }
 
 /// Scales `width` × `height` down so neither axis exceeds `dim_limit`,
@@ -81,22 +85,12 @@ pub(super) fn create_surface_configuration(
 /// Every result is at least 1 on each axis, because a zero-sized surface
 /// fails configuration. The arithmetic is in `u64`, so no `u32` size can
 /// overflow it.
-pub(super) fn aspect_clamp_max_dim(
-    dim_limit: u64,
-    width: u64,
-    height: u64,
-) -> (u32, u32) {
+pub(super) fn aspect_clamp_max_dim(dim_limit: u64, width: u64, height: u64) -> (u32, u32) {
     let longest = u64::max(width, height);
     if longest <= dim_limit {
-        (
-            width.max(1) as u32,
-            height.max(1) as u32
-        )
+        (width.max(1) as u32, height.max(1) as u32)
     } else {
-        (
-           ((width  * dim_limit)/longest.max(1)).max(1) as u32,
-           ((height * dim_limit)/longest.max(1)).max(1) as u32,
-        )
+        (((width * dim_limit) / longest.max(1)).max(1) as u32, ((height * dim_limit) / longest.max(1)).max(1) as u32)
     }
 }
 
@@ -119,16 +113,13 @@ pub(super) fn select_format(
 ) -> Result<(TextureFormat, PresentEncoding), SurfaceConfigurationError> {
     const SDR_DESIRED: [(&[wgpu::TextureFormat], PresentEncoding); 2] = [
         (&[wgpu::TextureFormat::Rgba8UnormSrgb, wgpu::TextureFormat::Bgra8UnormSrgb], PresentEncoding::HardwareSrgb),
-        (&[wgpu::TextureFormat::Rgba8Unorm,     wgpu::TextureFormat::Bgra8Unorm    ], PresentEncoding::SoftwareSrgb),
+        (&[wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Bgra8Unorm], PresentEncoding::SoftwareSrgb),
     ];
 
     for (level, encoding) in SDR_DESIRED {
         let mut selected = None;
         for t_format in level {
-            if let Some((m_idx, m_format)) = formats.iter()
-                .enumerate()
-                .find(|(_, m_format)| t_format == *m_format)
-            {
+            if let Some((m_idx, m_format)) = formats.iter().enumerate().find(|(_, m_format)| t_format == *m_format) {
                 if let Some((s_idx, _)) = selected {
                     if m_idx < s_idx {
                         selected = Some((m_idx, m_format));
@@ -144,5 +135,4 @@ pub(super) fn select_format(
     }
 
     Err(SurfaceConfigurationError::NoValidConfig)
-
 }
