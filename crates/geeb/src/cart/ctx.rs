@@ -1,9 +1,10 @@
 //! [`CartCtx`], what a cart reaches during a callback, and the requests it
 //! collects for the runtime to apply.
 
-use geeb_core_wgpu::GpuState;
+use geeb_core_input::{Controller, InputManager, ModularMode};
+use geeb_core_wgpu::{FramebufferSizing, GpuState};
 
-use crate::runtime::{frame_timing::FrameTiming, perfmon::PerfMon};
+use crate::runtime::{RequestEvent, frame_timing::FrameTiming, perfmon::PerfMon};
 
 #[cfg(feature = "diagnostics")]
 use crate::runtime::diagnostics::Diagnostic;
@@ -14,13 +15,16 @@ use crate::runtime::diagnostics::Diagnostic;
 /// them once the callback returns, so nothing changes under the cart while it
 /// runs.
 #[derive(Debug, Default)]
-pub(crate) struct Requests {
-    /// Whether the cart asked GEEB to exit.
-    pub(crate) exit: bool,
+pub(crate) struct Requests(Vec<RequestEvent>);
 
-    /// Diagnostics to apply, in the order they were queued.
-    #[cfg(feature = "diagnostics")]
-    pub(crate) diagnostics: Vec<Diagnostic>,
+impl Requests {
+    pub(crate) fn into_iter(self) -> impl Iterator<Item = RequestEvent> {
+        self.0.into_iter()
+    }
+
+    pub(crate) fn push(&mut self, event: RequestEvent) {
+        self.0.push(event);
+    }
 }
 
 /// What a cart can reach during a callback: the GPU, the encoder GEEB
@@ -49,6 +53,8 @@ pub struct CartCtx<'a> {
     /// The frame-time statistics, kept by the runtime.
     pub(crate) perf_mon: &'a PerfMon,
 
+    pub(crate) input_manager: &'a InputManager,
+
     /// Whether this run draws: a surface texture has been acquired, and
     /// `draw` is called.
     #[cfg(feature = "diagnostics")]
@@ -73,6 +79,7 @@ impl<'a> CartCtx<'a> {
         perf_mon: &'a PerfMon,
         drawn_tick: bool,
         frame_timing: &'a FrameTiming,
+        input_manager: &'a InputManager,
     ) -> Self {
         #[cfg(not(feature = "diagnostics"))]
         {
@@ -86,6 +93,7 @@ impl<'a> CartCtx<'a> {
             encoder,
             framebuffer,
             perf_mon,
+            input_manager,
             #[cfg(feature = "diagnostics")]
             drawn_tick,
             #[cfg(feature = "diagnostics")]
@@ -119,8 +127,10 @@ impl<'a> CartCtx<'a> {
     /// Returns a view of the virtual framebuffer to render into.
     ///
     /// The framebuffer is an `Rgba16Float` texture in display-referred linear
-    /// light, where 1.0 is paper white, fixed at 640×360 for now. GEEB never
-    /// clears it, so its contents carry over from the previous draw.
+    /// light, where 1.0 is paper white. Its size comes from the
+    /// [`FramebufferSizing`](crate::config::FramebufferSizing): a fixed
+    /// 640×360 by default. GEEB never clears it, so its contents carry over
+    /// from the previous draw.
     ///
     /// It can be rendered into, sampled, and copied into: for a copy, the
     /// view's [`texture`](wgpu::TextureView::texture) is the destination. It
@@ -147,6 +157,98 @@ impl<'a> CartCtx<'a> {
     #[must_use]
     pub const fn encoder(&mut self) -> &mut wgpu::CommandEncoder {
         self.encoder
+    }
+
+    /// Returns whether the game has focus: the window focused and the pointer
+    /// grabbed, the same for every player.
+    ///
+    /// It's the only focus signal, with no event for its changes: poll it
+    /// and pause as the cart sees fit. While it's `false`, every player's
+    /// controller is released and reads as idle, and input is ignored until
+    /// focus returns. Losing either the window or the grab loses it. In the
+    /// focused window, a click or a press of a face button, d-pad direction,
+    /// stick click, Select or Start retakes the grab; keys, shoulders,
+    /// triggers and the home button never do.
+    #[must_use]
+    pub const fn has_focus(&self) -> bool {
+        self.input_manager.has_focus()
+    }
+
+    /// Returns player `index`'s controller as of this run's tick, or `None`
+    /// if there's no such player.
+    ///
+    /// Every device drives player 0 for now. On a run that doesn't tick, it's
+    /// the previous tick's controller, so its press and release counts have
+    /// already been read; read input in `tick`.
+    #[must_use]
+    pub fn controller_for(&self, index: usize) -> Option<&Controller> {
+        self.input_manager.controller_for(index)
+    }
+
+    /// Returns every raw input event this tick covers, in arrival order:
+    /// everything received since the previous tick, before bindings and
+    /// focus, from every device.
+    ///
+    /// This is for debug controls, so they can use any key or button without
+    /// taking one from the player's layout. Game code reads
+    /// [`controller_for`](Self::controller_for) instead. Since focus isn't
+    /// applied, check [`has_focus`](Self::has_focus) where it matters: pads
+    /// keep reporting while the window is unfocused. During a scripted run,
+    /// these are the script's events.
+    ///
+    /// Meaningful in: tick. On a run that doesn't tick, it's the previous
+    /// tick's events.
+    #[must_use]
+    #[cfg(feature = "diagnostics")]
+    pub fn raw_input(&self) -> &[geeb_core_input::backend::BackendEvent] {
+        self.input_manager.raw_events()
+    }
+
+    /// Asks for player `player`'s right analog to read in `mode`, applied
+    /// once this run ends, so the next tick's snapshot is the first in it.
+    ///
+    /// Every player starts in [`ModularMode::Tilt`]. Every request centres
+    /// Cursor, even while already in Cursor, so request a mode once rather
+    /// than every tick. A request for a player that doesn't exist is
+    /// ignored, with a warning.
+    pub fn request_right_stick_mode(&mut self, mode: ModularMode, player: usize) {
+        self.requests.push(RequestEvent::ChangeRightStickMode(mode, player));
+    }
+
+    /// Asks for the framebuffer to be sized by `sizing` from now on, applied
+    /// once this run ends.
+    ///
+    /// A change of size replaces the framebuffer at the start of a later
+    /// run, which sends
+    /// [`CartEvent::FramebufferReconfigured`](crate::CartEvent::FramebufferReconfigured)
+    /// first: at the next run for a fixed size, and at the next drawn run
+    /// for a window size, which needs the surface's. A window-sized
+    /// framebuffer then follows every resize the same way. The present's
+    /// scaling and filtering switch at that same run.
+    pub fn request_framebuffer_sizing(&mut self, sizing: FramebufferSizing) {
+        self.requests.push(RequestEvent::SetFramebufferSizing(sizing));
+    }
+
+    /// Asks for a capture of `target`, saved as a PNG under `name`, taken
+    /// once this run ends.
+    ///
+    /// The image shows what the run drew: the framebuffer at its own size,
+    /// or the surface as presented, scaled and letterboxed. It's encoded to
+    /// sRGB as the present encodes it. The cart never gets the pixels.
+    /// Natively, GEEB writes `name` with `.png` into `GEEB_CAPTURE_DIR`, or
+    /// `captures` in the working directory, adding a number if that file
+    /// already exists; on web it starts a download. Only `name`'s final path
+    /// component is used.
+    ///
+    /// [`CartEvent::CaptureFinished`](crate::CartEvent::CaptureFinished)
+    /// follows a few runs later, with the file's name or the error, so a
+    /// scripted capture can step on and exit.
+    ///
+    /// Needs `geeb`'s `capture` feature, which is off by default since its
+    /// PNG encoder adds to every build that has it.
+    #[cfg(feature = "capture")]
+    pub fn request_capture(&mut self, target: crate::CaptureTarget, name: impl Into<String>) {
+        self.requests.push(RequestEvent::Capture(target, name.into()));
     }
 
     /// Returns the frame-time statistics: the average time between recent
@@ -191,8 +293,8 @@ impl<'a> CartCtx<'a> {
     }
 
     /// Asks GEEB to exit once this run ends.
-    pub const fn exit(&mut self) {
-        self.requests.exit = true;
+    pub fn exit(&mut self) {
+        self.requests.push(RequestEvent::Exit);
     }
 
     /// Queues a diagnostic, applied once this run's work has been submitted,
@@ -202,6 +304,6 @@ impl<'a> CartCtx<'a> {
     /// queued.
     #[cfg(feature = "diagnostics")]
     pub fn queue_diagnostic(&mut self, diagnostic: Diagnostic) {
-        self.requests.diagnostics.push(diagnostic);
+        self.requests.push(RequestEvent::Diagnostic(diagnostic));
     }
 }

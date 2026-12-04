@@ -85,7 +85,7 @@ pub(super) fn create_surface_configuration(
 /// Every result is at least 1 on each axis, because a zero-sized surface
 /// fails configuration. The arithmetic is in `u64`, so no `u32` size can
 /// overflow it.
-pub(super) fn aspect_clamp_max_dim(dim_limit: u64, width: u64, height: u64) -> (u32, u32) {
+pub(crate) fn aspect_clamp_max_dim(dim_limit: u64, width: u64, height: u64) -> (u32, u32) {
     let longest = u64::max(width, height);
     if longest <= dim_limit {
         (width.max(1) as u32, height.max(1) as u32)

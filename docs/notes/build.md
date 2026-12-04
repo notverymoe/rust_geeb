@@ -4,8 +4,11 @@
 
 ## Size in CI
 
+- **Aim and ceiling** (2026-12-06): keep the engine small, but the ceiling is load time, not a byte count. The engine taking a few seconds to load on a decent connection is acceptable, which puts the ceiling around 50 MiB. **The first threshold is 20 MiB** in CI's raw figure; crossing it means measuring real load times in both browsers before going further.
 - **CI's `wasm` job reports each cart's size** in its summary, raw and gzipped. These are the modules before `wasm-bindgen` and `wasm-opt`, so they track the trend, not the shipped size.
 - **Baseline (2026-12-02):** about 2.0 MiB raw and 490 KiB gzipped per cart, with the `diagnostics` feature on.
+- **CI builds with `--all-features`,** so every cart carries `capture`'s PNG encoder, about 60 KiB gzipped, though only carts that capture turn it on. A cart without it is that much smaller than CI reports.
+- **At B1's close (2026-12-13):** about 2.2 MiB raw and 591–611 KiB gzipped per cart (`shadows` 641 KiB). Input, the debug tooling and winit's changes added about 55 KiB over B0, and capture the 60 KiB above.
 
 ## Wasm
 

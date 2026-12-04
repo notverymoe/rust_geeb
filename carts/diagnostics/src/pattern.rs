@@ -202,6 +202,7 @@ fn upload(ctx: &CartCtx<'_>, label: &str, width: u32, height: u32, bytes: &[u8])
         format: wgpu::TextureFormat::Rgba16Float,
         usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
 
     ctx.queue().write_texture(

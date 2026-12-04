@@ -1,5 +1,51 @@
 //! Presentation settings supplied by the cart.
 
+use std::num::NonZeroU32;
+
+/// How big the virtual framebuffer is, and how the present scales it onto
+/// the surface.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FramebufferSizing {
+    /// A fixed size, whatever the window's. The present scales it by the
+    /// largest whole number that fits, letterboxed, with nearest filtering;
+    /// on a surface smaller than the framebuffer, it falls back to a
+    /// bilinear downscale.
+    Fixed {
+        /// The width in texels.
+        width: NonZeroU32,
+        /// The height in texels.
+        height: NonZeroU32,
+    },
+
+    /// Follows the surface: `render_scale` times the surface's size in
+    /// physical pixels, rounded, so its aspect always matches the window's.
+    /// The present fills the surface with it, bilinearly filtered.
+    ///
+    /// The size is at least 1×1, and is scaled down, both axes together, to
+    /// fit the device's `max_texture_dimension_2d`. A `render_scale` that
+    /// isn't a positive, finite number counts as 1.
+    Window {
+        /// The framebuffer's size as a multiple of the surface's.
+        render_scale: f32,
+    },
+}
+
+impl Default for FramebufferSizing {
+    /// A fixed 640×360, which scales by whole numbers to 720p, 1080p, 1440p
+    /// and 2160p.
+    fn default() -> Self {
+        Self::Fixed { width: NonZeroU32::new(640).unwrap(), height: NonZeroU32::new(360).unwrap() }
+    }
+}
+
+impl FramebufferSizing {
+    /// Returns whether the present scales by whole numbers with nearest
+    /// filtering, rather than filling the surface bilinearly.
+    pub(crate) const fn is_integer_scaled(self) -> bool {
+        matches!(self, Self::Fixed { .. })
+    }
+}
+
 /// Settings that control how GEEB presents to the window's surface.
 ///
 /// The present is SDR only, and the present mode is Fifo (vsync). Fields

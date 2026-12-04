@@ -19,6 +19,8 @@ mod tests;
 
 use config::create_surface_configuration;
 
+pub(crate) use config::aspect_clamp_max_dim;
+
 /// How the current surface configuration is responding to
 /// [`wgpu::CurrentSurfaceTexture::Suboptimal`].
 ///

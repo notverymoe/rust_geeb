@@ -65,7 +65,9 @@ pub use frame::{Acquire, Frame, SkipReason};
 pub use framebuffer::Framebuffer;
 pub use gpu::{GpuError, GpuMessages, GpuState};
 pub use present::Presenter;
-pub use settings::PresentSettings;
+#[cfg(feature = "capture")]
+pub use present::capture::{CaptureImage, CaptureReadback, CaptureTarget};
+pub use settings::{FramebufferSizing, PresentSettings};
 
 #[cfg(feature = "diagnostics")]
 pub use context::diagnostics::SimulatedAcquire;

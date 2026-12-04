@@ -1,6 +1,6 @@
 # wgpu
 
-**Pinned:** 30.0.2 (checked 2026-11-25). Never 30.0.0: it raises a validation error every frame on non-Windows Vulkan, and panics on web when there's no adapter. A new major arrives every 3–4 months.
+**Pinned:** 31.0.1 (bumped 2026-12-12). Never 30.0.0: it raises a validation error every frame on non-Windows Vulkan, and panics on web when there's no adapter. A new major arrives every 3–4 months. 31 adds `pastey` and `macro_rules_attribute` (a proc macro, through wgpu-types) on every target.
 
 **Features:** no defaults. `std`, `wgsl`, `vulkan`, `webgpu`. Wasm builds only `webgpu` and `wgsl`, so wgpu-core and naga stay out. On Windows, the DXGI part of the `windows` crate stays, for HDR display info.
 
@@ -19,6 +19,7 @@
 - **`TextureView::texture()`** gives back the view's texture.
 - **Device and adapter:** `Device::limits()` and `features()` echo the request. Only `Adapter::*` shows the hardware.
 - **Push constants:** `max_immediate_size` is 0 at the default limits.
+- **New descriptor fields in 31:** `DeviceDescriptor::default_queue`, and `TextureDescriptor::texture_binding_view_dimension` (`None` infers it).
 
 ## Colour spaces
 
@@ -30,7 +31,8 @@
 ## Known problems
 
 - **Drop surface textures before reconfiguring or dropping the surface** (#9277).
-- **On web, `Error::from_js` panics** on anything but validation and out-of-memory errors (`GPUInternalError`, say). It's fixed on trunk; the panic hook is the net.
+- **On web, WebGPU errors of an unknown type panic.** Validation, internal and out-of-memory errors convert; the panic hook is the net for the rest.
+- **Stencil reference on Vulkan:** every pipeline declares it as dynamic state, but wgpu only sets it for pipelines whose stencil state reads it (a compare other than `Always`/`Never`, or a `Replace` op). Draws with a stencil test that ignores it get validation errors; a `Replace` on an op that never runs avoids them. Still so in 31.0.1.
 - **Acquire pacing moves between versions:** a CPU fence fixed Windows Fifo stutter (#8420), then worsened AMD Immediate latency (#9559).
 - **NVIDIA on Wayland:** a hang after the first frame before 580.82.07, and no `FIFO_LATEST_READY`.
 - **Wayland Fifo can block for a long time** when the compositor isn't painting.

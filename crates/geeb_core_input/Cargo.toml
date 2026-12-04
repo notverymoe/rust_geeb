@@ -1,0 +1,23 @@
+[package]
+name = "geeb-core-input"
+description = "Input for GEEB: raw events from every device, and the controller carts read."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Testing and debugging aids: a script can drive the input manager (raw
+# events can be deserialized, and a scripted manager drops the real
+# backends' events), and each tick's raw events are kept for debug controls.
+diagnostics = ["dep:serde", "keyboard-types/serde"]
+
+[dependencies]
+log = { workspace = true }
+gilrs = { workspace = true }
+keyboard-types = { workspace = true }
+glam = { workspace = true }
+serde = { workspace = true, optional = true }
+
+[lints]
+workspace = true

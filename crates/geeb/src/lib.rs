@@ -48,17 +48,32 @@ pub mod time;
 
 pub use cart::{Cart, CartCtx, CartEvent, CartInit, CartReport, PreparedCart};
 
+/// The controller carts read each tick, through
+/// [`CartCtx::controller_for`]: a fixed core of buttons, sticks and
+/// triggers, plus a right analog in the mode the cart requests.
+pub mod input {
+    pub use geeb_core_input::{Axis, Axis2, Controller, Cursor, Digital, Modular, ModularMode, Pad};
+}
+
 pub use runtime::perfmon::PerfMon;
+
+#[cfg(feature = "capture")]
+pub use geeb_core_wgpu::CaptureTarget;
 
 /// Requests and startup settings that exercise the runtime's failure paths.
 ///
 /// A diagnostic cart queues a [`Diagnostic`](crate::diagnostics::Diagnostic)
 /// from any context with `queue_diagnostic`, and sets
 /// [`StartupDiagnostics`](crate::diagnostics::StartupDiagnostics) in its config to test
-/// what happens while the GPU request is pending.
+/// what happens while the GPU request is pending. Debug controls read
+/// [`raw_input`](crate::diagnostics::raw_input)'s events through
+/// `CartCtx::raw_input`.
 #[cfg(feature = "diagnostics")]
 pub mod diagnostics {
     pub use crate::runtime::diagnostics::{Diagnostic, PendingSurface, StartupDiagnostics};
     pub use crate::runtime::frame_timing::{FrameCheckpoints, FrameTiming};
     pub use geeb_core_wgpu::SimulatedAcquire;
+
+    /// Raw input events, as every backend emits them, for debug controls.
+    pub use geeb_core_input::backend as raw_input;
 }

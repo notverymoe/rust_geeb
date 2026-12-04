@@ -127,4 +127,11 @@ impl<'a> Frame<'a> {
     pub(crate) const fn present_target(&self) -> PresentTarget {
         self.present_target
     }
+
+    /// Returns the size of the frame's texture, as `(width, height)`: the
+    /// surface's configured size, already clamped to the device's limits.
+    #[must_use]
+    pub(crate) fn surface_size(&self) -> (u32, u32) {
+        (self.texture.texture.width(), self.texture.texture.height())
+    }
 }

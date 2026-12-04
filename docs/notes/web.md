@@ -1,6 +1,6 @@
 # Web
 
-**Checked:** 2026-11-20/21, with measurements to 2026-12-03. Re-check browser support each release.
+**Checked:** 2026-11-20/21, with measurements to 2026-12-13. Re-check browser support each release.
 
 ## WebGPU
 
@@ -16,8 +16,9 @@
 
 ## Logging
 
-- **The level** comes from `?geeb_log=trace`.
+- **The levels** come from query parameters: `?rust_log=` for every target, `?geeb_log=` for GEEB's own and `?cart_log=` for the cart's, as in `?geeb_log=trace&cart_log=debug`.
 - **Chrome hides `TRACE` and `DEBUG`** until the console's level filter includes Verbose.
+- **Chrome prints warnings with their full async stack,** chained through every `requestAnimationFrame` hop, so one warning can run to thousands of lines.
 
 ## Timing and activation
 
@@ -29,9 +30,22 @@
   - With adaptive sync at 180 Hz, both browsers keep it on a fixed 180 Hz grid.
   - `performance.now()` at `RedrawRequested` shows catch-up bursts after slow frames and after the browser's own stalls (26–42 ms); the timeline shows neither.
 - **Hidden tabs** throttle timers to about 1 Hz, and Firefox sometimes keeps 50 ms ticks for a while first. Firefox didn't stop `requestAnimationFrame` either: a hidden tab still ran about one frame a second (measured 2026-12-03).
-- **User activation** lasts 5 s. Key presses, clicks and touches count everywhere. A pad press past 75% counts in Chrome but not Firefox, so pad-only players can't unlock audio or fullscreen there. The start gate stays.
+- **User activation** lasts 5 s. Key presses, clicks and touches count everywhere. Pad presses: reportedly a press past 75% counts in Chrome but not Firefox. In Chrome on Linux a pad button press takes pointer lock reliably, except during the cooldown after Esc (below; 2026-12-10). Firefox can't be checked until its lock works. Don't design around a pad press granting activation. The start gate stays. GEEB counts a refused lock as the grab while a pad is connected ([input.md](../design/input.md), "Focus and the grab").
 - **Fullscreen and activation:** if the activation has expired by the time GEEB applies a cart's fullscreen request, GEEB has to request it inside the browser's input handler itself. Carts don't see the difference.
 - **Workers:** keep decoding on the main thread. SharedArrayBuffer and wasm threads need COOP and COEP.
+
+## Input
+
+- **Keys on the canvas:** winit cancels the browser's default, so F5, F11, F12 and Ctrl+Shift+I do nothing in both browsers (Firefox for Ctrl+Shift+I; measured 2026-12-05/06). Back, forward and middle click don't navigate, autoscroll or paste.
+- **Shift+right-click forces Firefox's context menu** past the page. The menu takes focus, and the page never sees Shift's or the button's release.
+- **Pads** appear only after a press, which is lost, and keep reporting while the page is unfocused; facts in [gilrs.md](../apis/gilrs.md).
+- **Re-locking after Esc:** Chrome refuses a pointer lock request made shortly after the user leaves the lock with Esc, with `SecurityError` (2026-12-10); a later press works. GEEB doesn't retry, since the player's next press is the retry. Firefox is untested, since its lock fails outright for now ([winit.md](../apis/winit.md)).
+- **Alt-tab leaves Alt down:** the page sees Alt's press, then the focus loss, and never the release.
+- **Wheel notches** arrive as pixel scrolling, about 120 pixels a notch at a device pixel ratio of 1 in Chrome (Firefox looked the same), and sometimes two notches in one event.
+- **Zero-length mouse moves** arrive in both browsers.
+- **Pointer lock motion is accelerated in Chrome on Linux:** a fast sweep turned about 1.5× further than a slow one over the same distance (2026-12-10), since winit never asks for `unadjustedMovement` there ([winit.md](../apis/winit.md)). The factor depends on the OS pointer profile. Native motion is raw, so tune turning natively.
+- **A refused pointer lock is silent in Chrome,** since winit's plain request path drops the promise. GEEB watches `pointerlockerror` and logs each refusal as a warning.
+- **A click on the page outside the canvas** doesn't take the grab in Chrome; only the canvas does.
 
 ## Saves
 

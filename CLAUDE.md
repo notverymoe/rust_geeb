@@ -37,9 +37,9 @@ GEEB is built to one target, **Blackout**, a 3D demo cart ([`docs/target.md`](do
 
 ## Code
 
-- **Toolchain:** latest stable Rust, with no MSRV. Nightly only if a feature clearly earns it, with a plan for it changing or never stabilising. winit is pinned to an exact 0.31 beta: don't bump it casually.
+- **Toolchain:** latest stable Rust, with no MSRV. Nightly only if a feature clearly earns it, with a plan for it changing or never stabilising. winit is pinned to an exact 0.31 beta, and patched to a commit while a fix awaits release ([`docs/apis/winit.md`](docs/apis/winit.md)): don't bump it casually.
 - **Crates:** one flat `crates/` with `geeb`, `geeb-core-*`, `geeb-unsafe-*` and add-ons ([`docs/crates.md`](docs/crates.md)). Carts live in `carts/`. New crates are copied from `template/`.
-- **Tests:** at most three short tests (about 30 lines) stay inline in `mod tests`; more go in a `tests.rs` beside the module. Expect churn during alpha. Don't name the developer's compositor or platform in test code, except in a regression test for a bug found there.
+- **Tests:** inline in `mod tests` while the file, tests included, stays under about 500 lines, and never past 1000; beyond that they go in a `tests.rs` beside the module. Expect churn during alpha. Don't name the developer's compositor or platform in test code, except in a regression test for a bug found there.
 - **Lints:** clippy lints are enabled in `[workspace.lints]` and stay at `warn`; don't propose `deny` or `-D warnings`. Scope any `#[allow]` narrowly, with a reason. Unused workspace dependency warnings are expected while crates are created.
 - **No milestone or decision references in code** (comments, docs or messages). They change and break silently; name the concept instead.
 - **No SPDX headers.** Logging goes through `log`; only `geeb` depends on `tracing`, to bridge winit.
@@ -48,9 +48,9 @@ GEEB is built to one target, **Blackout**, a 3D demo cart ([`docs/target.md`](do
 
 - **`#![forbid(unsafe_code)]`** at every crate root, except `geeb-unsafe-*` crates. Those are small, named for what they do, keep a narrow safe API, add `#![warn(clippy::multiple_unsafe_ops_per_block)]`, put `// SAFETY:` on every block, and are tested thoroughly (Miri where possible). Propose a safe design first; raise unsafe only with measurements.
 - **Every dependency is a cost:** justify what it provides, its transitive size, its maintainers, and any build scripts or proc macros. Prefer few, established crates. Set `default-features = false` in `[workspace.dependencies]`.
-- **`cargo-deny`** checks advisories, licences, bans (`image` included) and sources. A new licence is the maintainer's decision. No git dependencies, unpublished crates or `[patch]`.
+- **`cargo-deny`** checks advisories, licences, bans (`image` included) and sources. A new licence is the maintainer's decision. No unpublished crates. Git sources only through `[patch.crates-io]`, for a fix awaiting release: pinned to a commit, listed in `deny.toml`'s `allow-git`, and removed once a release includes it.
 - **Every dependency must work on Linux, Windows and wasm,** and be checked for Android (`deny.toml` includes `aarch64-linux-android`).
-- **WASM size matters:** the `wasm-release` profile, then `wasm-opt`; `twiggy` for what takes space; focused crates (`png`, not `image`); large subsystems as add-ons. Measure rather than assume.
+- **WASM size matters:** the `wasm-release` profile, then `wasm-opt`; `twiggy` for what takes space; focused crates (`png`, not `image`); large subsystems as add-ons. Measure rather than assume. Keep it small, but the ceiling is load time: a few seconds on a decent connection is acceptable, around 50 MiB, with a first threshold of 20 MiB raw in CI ([`docs/notes/build.md`](docs/notes/build.md)).
 
 ## Platforms
 

@@ -11,7 +11,7 @@
   - `RenderBundleEncoder::finish`, on any error.
 - **Keep wgpu-hal's `device_lost_panic` feature off,** since it turns every Vulkan loss into a panic.
 - **Memory thresholds** (`memory_budget_thresholds`) are opt-in, native only, and fixed at instance creation.
-- **On web, wgpu 30.0.2's `GPUInternalError` handling panics.** The panic hook is the only net.
+- **On web, an unknown error type panics.** Since 31.0.1, `GPUInternalError` becomes `Error::Internal` instead (checked 2026-12-12); 30.0.2 panicked on it. The panic hook is the only net for the rest.
 
 ## Testing a loss
 

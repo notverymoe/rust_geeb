@@ -12,15 +12,17 @@
 
 ## The framebuffer
 
-- **Fixed 640×360,** integer-scaled and letterboxed. 360 scales evenly to 720p, 1080p, 1440p and 2160p.
+- **Two sizings,** chosen by `CartConfig::framebuffer` and changed at runtime with `CartCtx::request_framebuffer_sizing`:
+  - **Fixed, 640×360 by default,** integer-scaled and letterboxed. 360 scales evenly to 720p, 1080p, 1440p and 2160p.
+  - **Window,** `render_scale` × the surface size, rounded, at least 1 pixel, and clamped with both axes together like the surface. The aspect always matches the window, so it fills the surface with a plain bilinear scale and no letterbox. It's for 3D carts trying resolutions above or below the window's.
 - **`Rgba16Float`, display-referred linear light:** 1.0 is paper white, values above it are HDR headroom, and the primaries are BT.709. Wider gamut is reachable as negative components.
   - Colour textures are sampled through sRGB views, and 8-bit sRGB palettes survive `f16` exactly.
   - There's no gamma-space mode: a cart that wants gamma blending uses its own 8-bit target and decodes it.
 - **Letterboxing** places the image in whole pixels, at `floor((W − w × s) / 2)`, with black bars.
-- **One sampler:** nearest when magnifying, linear when minifying. With a single mip level, it picks for itself, so windows smaller than the framebuffer get a bilinear downscale with no rebuild.
+- **Fixed sizing's sampler:** nearest when magnifying, linear when minifying. With a single mip level, it picks for itself, so windows smaller than the framebuffer get a bilinear downscale with no rebuild. Window sizing samples linear both ways.
 - **Scaling is computed in physical pixels,** so fractional desktop scaling and browser zoom stay sharp.
 - **The surface clamp:** a window larger than `max_texture_dimension_2d` gets a scaled-down surface, with both axes scaled together.
-- **Replacement:** the old texture is destroyed and the generation goes up, so stale views fail loudly. `FramebufferReconfigured` arrives before that run's `tick`. A window resize alone never replaces the framebuffer.
+- **Replacement:** the old texture is destroyed and the generation goes up, so stale views fail loudly. `FramebufferReconfigured` arrives before that run's `tick`. A window resize replaces a window-sized framebuffer, at the next drawn run, and never a fixed one.
 - **It lives as long as the device,** so it survives surface loss.
 
 ## The present
@@ -39,6 +41,7 @@
   - Surface textures are dropped before the surface is reconfigured or dropped.
 - **Device loss is fatal,** reported once. `Destroyed` is swallowed, since GEEB never destroys the device on purpose. Any `device.poll` GEEB adds must be skipped after a fatal error, because polling a lost device panics ([device-loss.md](../notes/device-loss.md)). GEEB doesn't poll yet.
 - **Long blocks** in acquire and present are survived, not treated as errors.
+- **Frame capture** draws the present again into an sRGB texture, at the surface's size or the framebuffer's, and reads it back without polling the device: natively, later submits complete the map ([loop.md](loop.md), "Frame capture").
 
 ## HDR *(not built; B8)*
 

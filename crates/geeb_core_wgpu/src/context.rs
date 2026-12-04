@@ -32,6 +32,8 @@ pub(crate) mod diagnostics;
 use diagnostics::SimulatedQueue;
 use slots::{GpuSlot, SurfaceSlot};
 
+pub(crate) use surface::aspect_clamp_max_dim;
+
 /// Stands in for the `diagnostics` feature's queue of simulated surface
 /// results. Without the feature nothing can be queued, so it's always empty
 /// and takes no space.

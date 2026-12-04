@@ -1,0 +1,13 @@
+[package]
+name = "idle"
+description = "A blank cart that opens a window and does nothing, so GEEB's own logging can be watched."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+geeb = { workspace = true }
+
+[lints]
+workspace = true

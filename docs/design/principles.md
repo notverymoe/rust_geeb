@@ -25,8 +25,9 @@ It's also deliberately less approachable than Love2D, aimed at experienced Rust 
 - **Vulkan is the only native backend,** Android included: no DX12, and no DXC to ship. Machines without a working Vulkan driver get a startup error.
 - **Windowing:** winit, pinned to an exact 0.31 beta.
 - **Math:** glam, on the version Kira depends on, so there's one copy.
+- **3D coordinates are right-handed, y up,** like glTF and Bevy: x right, and cameras look down −z. Models face +z, as glTF authors them, with no turn on load. glTF meshes load untouched, with wgpu's default counter-clockwise front faces. glam's `_rh` builders fit (`perspective_rh`, `look_to_rh`), and their depth runs 0 to 1 like wgpu's. Under glam's rotations, a positive angle about y turns a camera (or anything facing −z) left, and one about x tilts it up; the view matrix is the inverse of that rotation. 2D keeps pixel coordinates, y down.
 - **Audio:** Kira, behind a thin GEEB API that never re-exports Kira's types, designed around what games need, so the backend could be swapped. Ogg Vorbis only (Symphonia has no Opus decoder).
-- **Input:** pads and keyboards first, with the design settled at B1 ([input.md](input.md)).
+- **Input:** one fixed controller, fed equally by pads, keyboard and mouse; carts read the controller and never define actions. Designed at B1 ([input.md](input.md)).
 - **Assets:** async load jobs producing CPU data; carts upload in any callback ([files.md](files.md)).
 - **Images:** PNG first. KTX2 with Basis Universal later, as an add-on, with its loading path fuzzed.
 - **Threading:** carts are single-threaded from their own point of view, but may thread their own work.

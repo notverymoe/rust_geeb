@@ -25,4 +25,4 @@ Names are hyphenated and carry the kind. The kind prefix is terse; the name afte
 
 ## Open
 
-- **Which tier PNG decoding goes in:** decided during B4's job system.
+- **Which tier PNG decoding goes in:** decided during B4's job system. PNG encoding already sits in `geeb`, behind the `capture` feature.

@@ -4,7 +4,7 @@
 
 ## Versions and Play
 
-- **winit `=0.31.0-beta.4`** with android-activity 0.6.1 (GameActivity 4.4.0 if chosen). 0.6.1 adds `android_on_create`, `run_on_java_main_thread()` and a `'static` `asset_manager()`.
+- **winit `=0.31.0-beta.5`** with android-activity 0.6.1 (GameActivity 4.4.0 if chosen). 0.6.1 adds `android_on_create`, `run_on_java_main_thread()` and a `'static` `asset_manager()`.
 - **Play:** targetSdk and compileSdk 36 (API 37 expected around August 2027), minSdk 26+, AGP 8.9.1+.
 - **16 KB pages** are required for updates from 2027-02-01. NDK r28+, and CI checks a `0x4000` LOAD alignment.
 - **Tooling:** cargo-ndk and a minimal Gradle project. cargo-apk is deprecated; xbuild is stale.
@@ -24,12 +24,13 @@
 - **Keep the device** across `destroy_surfaces`.
 - **Checkpoints:** the design is in [loop.md](../design/loop.md). The facts behind it follow.
 - **Saves only start before `onStop` returns:** the glue probably releases Java when an event is dequeued, not handled. Keep saves well under 100 ms (temp file, `sync_all`, rename, sync the directory).
-- **ANRs:** a frame blocked in acquire or present blocks the Java thread. winit ignoring `Destroy` caused one on 0.30.13; check beta.4.
+- **ANRs:** a frame blocked in acquire or present blocks the Java thread. winit ignoring `Destroy` caused one on 0.30.13; check beta.5.
 - **Recreation:** a second `android_main` in a live process gets `RecreationAttempt`. Set `configChanges` broadly; on a second entry, log it and finish the Activity, never `process::exit`.
 
 ## Input
 
 - **Back:** with targetSdk 36, predictive back stops `KEYCODE_BACK` being sent. Short term, the manifest opt-out `enableOnBackInvokedCallback="false"`; properly, a JNI `OnBackInvokedCallback` sending `CloseRequested`.
+- **The grab:** winit's grab is `NotSupported` here, and the game counts as focused only while grabbed ([input.md](../design/input.md)), so `geeb` has to report the grab held while the app is open, or no input ever reaches a cart.
 - **Pads:** winit marks every key handled, sends buttons as keys (face buttons as `Unidentified`) and drops stick and trigger axes. An unsafe crate with a Java shim on `onGenericMotionEvent` reads `AXIS_X/Y`, `Z/RZ`, `HAT_X/Y` and the triggers. Choose NativeActivity or GameActivity with this and Back in mind.
 
 ## Rendering

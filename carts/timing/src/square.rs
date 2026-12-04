@@ -101,6 +101,7 @@ fn upload(ctx: &CartCtx<'_>, label: &str, colour: [u16; 4]) -> wgpu::Texture {
         format: wgpu::TextureFormat::Rgba16Float,
         usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
 
     let texel: Vec<u8> = colour.into_iter().flat_map(u16::to_le_bytes).collect();

@@ -1,11 +1,19 @@
 //! GEEB's default logger, and the panic hook for web.
 //!
-//! GEEB's own records (targets in `geeb` and the `geeb_*` crates) can be
-//! made more or less verbose than everything else, so GEEB's traces can be
-//! read without wgpu's and winit's. On native, set the `GEEB_LOG`
-//! environment variable to a level (`GEEB_LOG=trace`). On web, add a
-//! `geeb_log` query parameter to the page's URL (`?geeb_log=trace`). Every
-//! other target stays at [`DEFAULT_LEVEL`].
+//! Three levels, each a single level name such as `debug`:
+//!
+//! - **The base**, for every target: `RUST_LOG` on native, `?rust_log=` on
+//!   web, and [`DEFAULT_LEVEL`] without either.
+//! - **GEEB's own targets** (`geeb` and the `geeb_*` crates): `GEEB_LOG`
+//!   or `?geeb_log=`, so GEEB's traces can be read without wgpu's and
+//!   winit's.
+//! - **The cart's targets** (its crate and modules): `CART_LOG` or
+//!   `?cart_log=`, so a cart's debug records can be read on their own.
+//!
+//! GEEB's and the cart's levels fall back to the base, and can be set above
+//! or below it. `RUST_LOG` takes a level only, not `env_logger`'s per-target
+//! form. A value that isn't a level is reported once the logger is
+//! installed, and ignored.
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use std::io::Write as _;
@@ -13,31 +21,45 @@ use std::sync::OnceLock;
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
-/// The maximum level recorded when GEEB's own logger is installed, for every
-/// target, and for GEEB's own unless `GEEB_LOG` or `geeb_log` says
-/// otherwise.
+/// The base level when `RUST_LOG` or `rust_log` doesn't set one.
 const DEFAULT_LEVEL: LevelFilter = LevelFilter::Info;
 
-/// The environment variable that sets the level for GEEB's own targets on
-/// native.
+/// The three levels' sources: environment variables on native, and URL
+/// query parameters on web.
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-const LEVEL_VARIABLE: &str = "GEEB_LOG";
-
-/// The URL query parameter that sets the level for GEEB's own targets on
-/// web.
+const SOURCES: Sources = Sources { base: "RUST_LOG", geeb: "GEEB_LOG", cart: "CART_LOG" };
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
-const LEVEL_PARAMETER: &str = "geeb_log";
+const SOURCES: Sources = Sources { base: "rust_log", geeb: "geeb_log", cart: "cart_log" };
+
+/// Where each level is read from.
+struct Sources {
+    base: &'static str,
+    geeb: &'static str,
+    cart: &'static str,
+}
 
 /// Writes log records to stderr on native and to the browser console on web.
 struct GeebLogger {
+    /// The maximum level recorded for targets neither GEEB's nor the cart's.
+    base: LevelFilter,
     /// The maximum level recorded for GEEB's own targets.
-    geeb_level: LevelFilter,
+    geeb: LevelFilter,
+    /// The maximum level recorded for the cart's targets.
+    cart: LevelFilter,
+    /// The cart's crate name, which its targets start with.
+    cart_crate: &'static str,
 }
 
 impl GeebLogger {
     /// Returns the maximum level recorded for `target`.
     fn level_for(&self, target: &str) -> LevelFilter {
-        if is_geeb_target(target) { self.geeb_level } else { DEFAULT_LEVEL }
+        if is_geeb_target(target) {
+            self.geeb
+        } else if is_under(target, self.cart_crate) {
+            self.cart
+        } else {
+            self.base
+        }
     }
 }
 
@@ -65,27 +87,39 @@ impl Log for GeebLogger {
 /// Targets default to the module path, so this matches whole path segments:
 /// a crate that merely starts with "geeb" doesn't count.
 fn is_geeb_target(target: &str) -> bool {
-    target == "geeb" || target.starts_with("geeb::") || target.starts_with("geeb_")
+    is_under(target, "geeb") || target.starts_with("geeb_")
 }
 
-/// Returns the raw level requested for GEEB's own targets, from the
-/// `GEEB_LOG` environment variable, if it's set.
+/// Returns whether `target` is `path` or a module under it, matching whole
+/// path segments.
+fn is_under(target: &str, path: &str) -> bool {
+    target.strip_prefix(path).is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+}
+
+/// Returns the raw value of the environment variable `name`, if it's set.
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-fn requested_level() -> Option<String> {
-    std::env::var(LEVEL_VARIABLE).ok()
+pub(crate) fn requested(name: &str) -> Option<String> {
+    std::env::var(name).ok()
 }
 
-/// Returns the raw level requested for GEEB's own targets, from the page's
-/// `geeb_log` query parameter, if it's there.
+/// Returns the raw value of the page's query parameter `name`, if it's
+/// there.
 ///
-/// Levels are plain ASCII words, so the value isn't percent-decoded.
+/// Levels and the other values read this way are plain ASCII, so the value
+/// isn't percent-decoded.
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
-fn requested_level() -> Option<String> {
+pub(crate) fn requested(name: &str) -> Option<String> {
     let search = web_sys::window()?.location().search().ok()?;
     search.trim_start_matches('?').split('&').find_map(|pair| {
         let (key, value) = pair.split_once('=')?;
-        (key == LEVEL_PARAMETER).then(|| value.to_owned())
+        (key == name).then(|| value.to_owned())
     })
+}
+
+/// A level read from `name`: `Ok(None)` if it's missing, `Err` with the
+/// raw value if it isn't a level.
+fn read_level(name: &str) -> Result<Option<LevelFilter>, String> {
+    requested(name).map_or(Ok(None), |raw| raw.parse().map(Some).map_err(|_| raw))
 }
 
 /// Writes one formatted record to stderr.
@@ -118,24 +152,33 @@ fn write_line(level: Level, line: &str) {
 /// first. The maximum level is only set when GEEB's logger is installed, so
 /// a cart's logger keeps the level it chose.
 ///
-/// GEEB's own targets use the level from `GEEB_LOG` (native) or `geeb_log`
-/// (web), and [`DEFAULT_LEVEL`] if it's missing or isn't a level. An
-/// unrecognised value is reported as a warning once the logger is installed.
-pub(crate) fn install_logger() {
+/// `cart_module` is a module path in the cart's crate, as `geeb_main!`
+/// passes it; its first segment is the crate name the cart's targets start
+/// with. The levels come from the sources in the module docs. Each value
+/// that isn't a level is reported as a warning once the logger is
+/// installed.
+pub(crate) fn install_logger(cart_module: &'static str) {
     static LOGGER: OnceLock<GeebLogger> = OnceLock::new();
 
-    let requested = requested_level();
-    let parsed = requested.as_deref().map(str::parse::<LevelFilter>);
-    let geeb_level = match parsed {
-        Some(Ok(level)) => level,
-        Some(Err(_)) | None => DEFAULT_LEVEL,
+    let mut ignored = Vec::new();
+    let mut level = |name: &'static str, fallback: LevelFilter| {
+        read_level(name)
+            .unwrap_or_else(|raw| {
+                ignored.push((name, raw));
+                None
+            })
+            .unwrap_or(fallback)
     };
+    let base = level(SOURCES.base, DEFAULT_LEVEL);
+    let geeb = level(SOURCES.geeb, base);
+    let cart = level(SOURCES.cart, base);
+    let cart_crate = cart_module.split("::").next().unwrap_or(cart_module);
 
-    let logger = LOGGER.get_or_init(|| GeebLogger { geeb_level });
+    let logger = LOGGER.get_or_init(|| GeebLogger { base, geeb, cart, cart_crate });
     if log::set_logger(logger).is_ok() {
-        log::set_max_level(DEFAULT_LEVEL.max(geeb_level));
-        if let (Some(raw), Some(Err(_))) = (&requested, &parsed) {
-            log::warn!("ignoring GEEB log level {raw:?}: expected off, error, warn, info, debug or trace");
+        log::set_max_level(base.max(geeb).max(cart));
+        for (name, raw) in ignored {
+            log::warn!("ignoring {name} {raw:?}: expected off, error, warn, info, debug or trace");
         }
     }
 }
@@ -171,11 +214,29 @@ mod tests {
         }
     }
 
-    /// GEEB's targets use their own level, and everything else the default.
+    /// GEEB's targets and the cart's use their own levels, and everything
+    /// else the base.
     #[test]
     fn level_by_target() {
-        let logger = GeebLogger { geeb_level: LevelFilter::Trace };
+        let logger = GeebLogger {
+            base: LevelFilter::Warn,
+            geeb: LevelFilter::Trace,
+            cart: LevelFilter::Debug,
+            cart_crate: "shadows",
+        };
         assert_eq!(logger.level_for("geeb_core_wgpu::surface"), LevelFilter::Trace);
-        assert_eq!(logger.level_for("wgpu_core::device"), DEFAULT_LEVEL);
+        assert_eq!(logger.level_for("shadows"), LevelFilter::Debug);
+        assert_eq!(logger.level_for("shadows::moving"), LevelFilter::Debug);
+        assert_eq!(logger.level_for("shadows_extra"), LevelFilter::Warn);
+        assert_eq!(logger.level_for("wgpu_core::device"), LevelFilter::Warn);
+    }
+
+    /// The cart's targets match its crate by whole segment.
+    #[test]
+    fn cart_targets() {
+        assert!(is_under("shadows", "shadows"));
+        assert!(is_under("shadows::capture", "shadows"));
+        assert!(!is_under("shadowsx", "shadows"));
+        assert!(!is_under("other::shadows", "shadows"));
     }
 }

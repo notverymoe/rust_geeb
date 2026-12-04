@@ -1,5 +1,7 @@
 //! The virtual framebuffer the cart renders into, and its replacement.
 
+use crate::{FramebufferSizing, context::aspect_clamp_max_dim};
+
 /// The size and format of a framebuffer waiting to replace the current one.
 struct FramebufferParams {
     /// The width in texels.
@@ -102,6 +104,12 @@ impl Framebuffer {
         }
     }
 
+    /// Returns the size the framebuffer will have after the next `apply`:
+    /// the pending replacement's, or otherwise the current texture's.
+    pub(crate) fn target_size(&self) -> (u32, u32) {
+        self.pending.as_ref().map_or((self.texture.width(), self.texture.height()), |p| (p.width, p.height))
+    }
+
     /// Records a replacement of the given size, without touching the current
     /// texture, overwriting any earlier pending one.
     ///
@@ -110,6 +118,27 @@ impl Framebuffer {
     pub(crate) fn reconfigure(&mut self, width: u32, height: u32, format: Option<wgpu::TextureFormat>) {
         let format = format.or(self.pending.as_ref().map(|p| p.format)).unwrap_or(self.texture.format());
         self.pending = Some(FramebufferParams { width, height, format });
+    }
+}
+
+/// Returns the framebuffer size `sizing` gives on a `surface` of
+/// `(width, height)` physical pixels, for a device whose
+/// `max_texture_dimension_2d` is `dim_limit`.
+///
+/// A fixed size is returned as it is. A window size is the surface's times
+/// the render scale, rounded and at least 1×1, then scaled down to the limit
+/// with both axes together, as the surface itself is. A render scale that
+/// isn't a positive, finite number counts as 1.
+pub(crate) fn size_for(sizing: FramebufferSizing, surface: (u32, u32), dim_limit: u32) -> (u32, u32) {
+    match sizing {
+        FramebufferSizing::Fixed { width, height } => (width.get(), height.get()),
+        FramebufferSizing::Window { render_scale } => {
+            let scale = if render_scale.is_finite() && render_scale > 0.0 { f64::from(render_scale) } else { 1.0 };
+            // Rounded in f64, and saturating on the casts, so no scale or
+            // surface can overflow before the clamp.
+            let scaled = |pixels: u32| ((f64::from(pixels) * scale).round() as u64).max(1);
+            aspect_clamp_max_dim(u64::from(dim_limit), scaled(surface.0), scaled(surface.1))
+        }
     }
 }
 
@@ -135,6 +164,7 @@ fn create_framebuffer_resources(
             | wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
 
     let view = texture.create_view(&wgpu::TextureViewDescriptor {
@@ -143,4 +173,60 @@ fn create_framebuffer_resources(
     });
 
     (texture, view)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU32;
+
+    use super::*;
+
+    /// WebGPU's default `max_texture_dimension_2d`.
+    const LIMIT: u32 = 8192;
+
+    const fn window(render_scale: f32) -> FramebufferSizing {
+        FramebufferSizing::Window { render_scale }
+    }
+
+    #[test]
+    fn fixed_ignores_the_surface() {
+        let fixed =
+            FramebufferSizing::Fixed { width: NonZeroU32::new(320).unwrap(), height: NonZeroU32::new(180).unwrap() };
+        assert_eq!(size_for(fixed, (2560, 1440), LIMIT), (320, 180));
+        assert_eq!(size_for(FramebufferSizing::default(), (1, 1), LIMIT), (640, 360));
+    }
+
+    #[test]
+    fn window_scales_the_surface() {
+        assert_eq!(size_for(window(1.0), (1920, 1080), LIMIT), (1920, 1080));
+        assert_eq!(size_for(window(0.5), (1920, 1080), LIMIT), (960, 540));
+        assert_eq!(size_for(window(1.5), (1280, 720), LIMIT), (1920, 1080));
+    }
+
+    /// An odd surface at half scale rounds to the nearest texel, so the
+    /// aspect stays within one texel of the window's.
+    #[test]
+    fn window_rounds_to_whole_texels() {
+        assert_eq!(size_for(window(0.5), (1281, 721), LIMIT), (641, 361));
+        assert_eq!(size_for(window(0.333), (100, 100), LIMIT), (33, 33));
+    }
+
+    #[test]
+    fn window_is_never_empty() {
+        assert_eq!(size_for(window(0.001), (100, 50), LIMIT), (1, 1));
+    }
+
+    /// Past the limit, both axes shrink together, keeping the aspect.
+    #[test]
+    fn window_clamps_to_the_limit_keeping_the_aspect() {
+        assert_eq!(size_for(window(2.0), (3840, 2160), LIMIT), (7680, 4320));
+        assert_eq!(size_for(window(3.0), (3840, 2160), LIMIT), (8192, 4608));
+    }
+
+    #[test]
+    fn invalid_scales_count_as_one() {
+        for scale in [0.0, -2.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(size_for(window(scale), (800, 600), LIMIT), (800, 600), "{scale}");
+        }
+    }
 }

@@ -3,7 +3,9 @@
 
 use std::error::Error;
 
-use geeb_core_wgpu::{Frame, GpuState, Presenter};
+use geeb_core_input::InputManager;
+use geeb_core_wgpu::{Frame, FramebufferSizing, GpuState, Presenter};
+use glam::DVec2;
 
 use crate::{
     Cart, CartCtx, CartEvent, CartInit,
@@ -40,9 +42,27 @@ pub(crate) struct CartEngine<T: Cart> {
     /// the cart.
     presenter: Option<Presenter>,
 
+    /// How the framebuffer is sized when the presenter is created. Later
+    /// changes go to the presenter.
+    sizing: FramebufferSizing,
+
     /// Decides which runs tick, measures `dt`, and schedules the fallback
     /// tick.
     timer: TickClock,
+
+    /// The `dt` every tick gets in place of the measured one, if a fixed
+    /// rate was requested.
+    #[cfg(feature = "diagnostics")]
+    fixed_dt: Option<Duration>,
+
+    /// The sum of every tick's `dt` so far, which the input script's times
+    /// count.
+    #[cfg(feature = "diagnostics")]
+    game_time: Duration,
+
+    /// Events for the cart, delivered at the start of the next run that
+    /// calls it, in order.
+    pending_events: Vec<CartEvent>,
 }
 
 /// Why the cart couldn't be started.
@@ -66,15 +86,80 @@ impl<T: Cart> CartEngine<T> {
     /// Creates the engine for a cart that hasn't been created yet.
     ///
     /// `min_dt` is the shortest interval between ticks. `max_dt` is the
-    /// largest `dt`, and the fallback tick's interval.
-    pub(crate) fn new(state: CartState<T, Box<CartInit<T>>>, min_dt: Duration, max_dt: Duration) -> Self {
-        Self { state, presenter: None, timer: TickClock::new(min_dt, max_dt) }
+    /// largest `dt`, and the fallback tick's interval. `sizing` is how the
+    /// framebuffer starts.
+    pub(crate) fn new(
+        state: CartState<T, Box<CartInit<T>>>,
+        min_dt: Duration,
+        max_dt: Duration,
+        sizing: FramebufferSizing,
+    ) -> Self {
+        Self {
+            state,
+            presenter: None,
+            sizing,
+            timer: TickClock::new(min_dt, max_dt),
+            #[cfg(feature = "diagnostics")]
+            fixed_dt: None,
+            #[cfg(feature = "diagnostics")]
+            game_time: Duration::ZERO,
+            pending_events: Vec::new(),
+        }
+    }
+
+    /// Queues `event` for the start of the next run that calls the cart,
+    /// after any framebuffer replacement's.
+    #[cfg(feature = "capture")]
+    pub(crate) fn push_event(&mut self, event: CartEvent) {
+        self.pending_events.push(event);
+    }
+
+    /// Records a capture of `target` after everything submitted so far, and
+    /// submits it, or returns `None` if the cart isn't running yet.
+    ///
+    /// `surface` is the surface's size in physical pixels.
+    #[cfg(feature = "capture")]
+    pub(crate) fn record_capture(
+        &mut self,
+        gpu: &GpuState,
+        target: geeb_core_wgpu::CaptureTarget,
+        surface: (u32, u32),
+    ) -> Option<geeb_core_wgpu::CaptureReadback> {
+        let presenter = self.presenter.as_mut()?;
+        let mut encoder = gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let readback = presenter.record_capture(gpu.device(), &mut encoder, target, surface);
+        gpu.queue().submit([encoder.finish()]);
+        Some(readback)
+    }
+
+    /// Returns the sum of every tick's `dt` so far: the game time at which
+    /// the next tick starts.
+    #[cfg(feature = "diagnostics")]
+    pub(crate) const fn game_time(&self) -> Duration {
+        self.game_time
+    }
+
+    /// Gives every tick `fixed_dt` in place of the measured `dt`, or the
+    /// measured one again for `None`. Which runs tick doesn't change.
+    #[cfg(feature = "diagnostics")]
+    pub(crate) const fn set_fixed_dt(&mut self, fixed_dt: Option<Duration>) {
+        self.fixed_dt = fixed_dt;
+    }
+
+    /// Changes how the framebuffer is sized, from the next run. Before the
+    /// cart exists, it changes how the framebuffer starts.
+    pub(crate) fn set_framebuffer_sizing(&mut self, sizing: FramebufferSizing) {
+        self.sizing = sizing;
+        if let Some(presenter) = &mut self.presenter {
+            presenter.set_sizing(sizing);
+        }
     }
 
     /// Creates the presenter and its framebuffer, runs the cart's init,
     /// submits init's work, and returns the requests init made.
     ///
-    /// The framebuffer is a fixed 640×360 `Rgba16Float` for now. The presenter
+    /// The framebuffer is `Rgba16Float`, sized by the configured sizing for a
+    /// surface of `surface` physical pixels. The presenter
     /// is prepared before init runs, as at the start of every run, so init
     /// sees the framebuffer in the same state as any other callback does.
     ///
@@ -89,8 +174,10 @@ impl<T: Cart> CartEngine<T> {
     pub(crate) fn init(
         &mut self,
         gpu: &GpuState,
+        surface: (u32, u32),
         perf_mon: &PerfMon,
         frame_timing: &FrameTiming,
+        input_manager: &mut InputManager,
     ) -> Result<Requests, CartStartError> {
         let init = match std::mem::replace(&mut self.state, CartState::Failed) {
             CartState::NotReady(init) => init,
@@ -101,7 +188,7 @@ impl<T: Cart> CartEngine<T> {
             CartState::Failed => return Err(CartStartError::AlreadyFailed),
         };
 
-        let mut presenter = Presenter::new(gpu.device(), 640, 360, wgpu::TextureFormat::Rgba16Float);
+        let mut presenter = Presenter::new(gpu.device(), self.sizing, surface, wgpu::TextureFormat::Rgba16Float);
         presenter.prepare(gpu.device(), None);
         // NOTE we elide the "reconfigure" here, since the cart has never seen it anyway
 
@@ -115,6 +202,7 @@ impl<T: Cart> CartEngine<T> {
             perf_mon,
             false,
             frame_timing,
+            input_manager,
         ))?);
         self.presenter = Some(presenter);
         self.timer.reset_at(Timestamp::now_fallback());
@@ -154,12 +242,15 @@ impl<T: Cart> CartEngine<T> {
         frame: Option<&Frame<'_>>,
         perf_mon: &PerfMon,
         frame_timing: &FrameTiming,
+        input_manager: &mut InputManager,
     ) -> Option<Requests> {
         let (CartState::Running(cart), Some(presenter)) = (&mut self.state, &mut self.presenter) else {
             return None;
         };
 
         let dt = self.timer.begin_run_at(ran_at, frame.is_some());
+        #[cfg(feature = "diagnostics")]
+        let dt = crate::runtime::diagnostics::game_dt(dt, self.fixed_dt, &mut self.game_time);
 
         // Check if we actually run anything, otherwise return
         if dt.is_none() && frame.is_none() {
@@ -168,6 +259,10 @@ impl<T: Cart> CartEngine<T> {
 
         let reconfigured = presenter.prepare(gpu.device(), frame);
 
+        if let Some(dt) = dt {
+            let size = presenter.framebuffer().texture().size();
+            input_manager.integrate(dt, DVec2::new(size.width.into(), size.height.into()));
+        }
         let mut requests = Requests::default();
         let mut encoder = gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 
@@ -179,10 +274,14 @@ impl<T: Cart> CartEngine<T> {
             perf_mon,
             frame.is_some(),
             frame_timing,
+            input_manager,
         );
 
         if reconfigured {
             cart.event(&mut ctx, CartEvent::FramebufferReconfigured);
+        }
+        for event in self.pending_events.drain(..) {
+            cart.event(&mut ctx, event);
         }
         if let Some(dt) = dt {
             cart.tick(&mut ctx, dt);
