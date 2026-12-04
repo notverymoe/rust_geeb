@@ -34,14 +34,40 @@ impl<T: Cart + 'static> Runtime<T> {
             return false;
         }
 
+        #[cfg(feature = "diagnostics")]
+        self.run_scripted_input(event_loop);
+        #[cfg(feature = "capture")]
+        self.poll_captures();
+
+        #[cfg(feature = "diagnostics")]
+        self.apply_pending_surface();
+
         let mut surface_lost = false;
         let presented = match self.wgpu.acquire() {
             Ok(Acquire::Frame(frame)) => {
                 let ran_at = Timestamp::for_redraw(self.frame_timing.mark_acquired());
                 self.perf_mon.push_sample(ran_at);
-                let Some(requests) =
-                    self.cart.run(ran_at, frame.gpu(), Some(&frame), &self.perf_mon, &self.frame_timing)
-                else {
+                #[cfg(feature = "diagnostics")]
+                if let Some(log) = &mut self.frame_time_log {
+                    log.redraw(ran_at, &self.perf_mon);
+                }
+
+                Self::update_input(
+                    self.window.as_deref(),
+                    &mut self.input_manager,
+                    self.input_gilrs.as_mut(),
+                    &mut self.grab,
+                    false,
+                );
+
+                let Some(requests) = self.cart.run(
+                    ran_at,
+                    frame.gpu(),
+                    Some(&frame),
+                    &self.perf_mon,
+                    &self.frame_timing,
+                    &mut self.input_manager,
+                ) else {
                     return false;
                 };
 
@@ -103,6 +129,11 @@ impl<T: Cart + 'static> Runtime<T> {
     /// frame-time statistics. One sooner than that follows a hitch, which
     /// the statistics keep.
     pub(super) fn on_tick(&mut self, event_loop: &dyn ActiveEventLoop) {
+        #[cfg(feature = "diagnostics")]
+        self.run_scripted_input(event_loop);
+        #[cfg(feature = "capture")]
+        self.poll_captures();
+
         let Some(gpu) = self.wgpu.gpu() else {
             return;
         };
@@ -110,7 +141,20 @@ impl<T: Cart + 'static> Runtime<T> {
         if self.last_present.is_none() || fallback_at.since(self.last_present.unwrap()) >= self.cart.max_dt() / 2 {
             self.perf_mon.reset();
         }
-        let Some(requests) = self.cart.run(fallback_at, gpu, None, &self.perf_mon, &self.frame_timing) else { return };
+
+        Self::update_input(
+            self.window.as_deref(),
+            &mut self.input_manager,
+            self.input_gilrs.as_mut(),
+            &mut self.grab,
+            false,
+        );
+
+        let Some(requests) =
+            self.cart.run(fallback_at, gpu, None, &self.perf_mon, &self.frame_timing, &mut self.input_manager)
+        else {
+            return;
+        };
 
         // Restarts the redraw loop after a transient skip. A hidden window just
         // holds the request until it's visible again.

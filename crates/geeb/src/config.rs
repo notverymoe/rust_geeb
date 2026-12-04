@@ -9,7 +9,7 @@ use crate::time::Duration;
 #[cfg(feature = "diagnostics")]
 use crate::runtime::diagnostics::StartupDiagnostics;
 
-pub use geeb_core_wgpu::PresentSettings;
+pub use geeb_core_wgpu::{FramebufferSizing, PresentSettings};
 
 /// How GEEB runs a cart, returned from [`Cart::prepare`](crate::Cart::prepare)
 /// as part of [`PreparedCart`](crate::PreparedCart).
@@ -49,6 +49,12 @@ pub struct CartConfig {
     /// How GEEB presents to the window's surface.
     pub presentation: PresentSettings,
 
+    /// How big the virtual framebuffer starts, and how it's scaled onto the
+    /// window. Defaults to a fixed 640×360, integer-scaled. A cart can change
+    /// it later with
+    /// [`CartCtx::request_framebuffer_sizing`](crate::CartCtx::request_framebuffer_sizing).
+    pub framebuffer: FramebufferSizing,
+
     /// The window GEEB creates.
     pub window: WindowSettings,
 
@@ -65,6 +71,7 @@ impl Default for CartConfig {
             period_frame_time_avg: Duration::from_secs(1),
 
             presentation: PresentSettings::default(),
+            framebuffer: FramebufferSizing::default(),
 
             window: WindowSettings::default(),
 

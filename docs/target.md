@@ -31,7 +31,7 @@ A prison escape during a storm. The player starts in a cell and reaches a ladder
 
 ## Shape
 
-- **First person:** no player model and no camera collision. Turning uses the right stick, or the keyboard.
+- **First person:** no player model and no camera collision. Turning uses the mouse or the right stick.
 - **A grid level:** collision is a circle against solid cells, pathfinding is A* on the grid, and line of sight is a DDA raycast. The level is a text layout plus a modular glTF kit.
 - **Skeletal animation is the guards only:** one rig, with walk, run, look-around and idle clips, crossfaded. Rats are sound only, or rigid meshes.
 - **It starts in 2D:** a top-down prototype on the minimap's renderer, so the grid, guards and line of sight are tried before any 3D.
@@ -40,5 +40,5 @@ A prison escape during a storm. The player starts in a cell and reaches a ladder
 
 - A visibility meter, the items held, a minimap, and alert markers over guards' heads (projected from 3D).
 - **The minimap** is pixel-space 2D, north-up. It shows explored cells, items and gates; guards only while in line of sight; and a ping for a guard making noise within a set radius.
-- **The end screen** shows the run time and the catch count, saved as bests alongside the preferences (HDR, its calibration of paper white and peak brightness, volumes).
+- **The end screen** shows the run time and the catch count, saved as bests alongside the preferences (HDR, its calibration of paper white and peak brightness, volumes, invert-X, invert-Y and look sensitivity).
 - **In HDR,** the scene behind the UI can be brighter than UI white, so a translucent backing may not stay readable. Backings (opaque, or the scene darkened behind) are left to experiment with.

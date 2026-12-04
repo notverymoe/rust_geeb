@@ -41,3 +41,7 @@ deny = [
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# Pinned fixes awaiting a release; see `[patch.crates-io]` in Cargo.toml.
+allow-git = [
+    "https://github.com/Jetttyy777/winit",
+]

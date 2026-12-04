@@ -9,6 +9,8 @@ publish = false
 [features]
 default = []
 diagnostics = []
+# Frame capture: the framebuffer or the presented image, read back as sRGB.
+capture = []
 
 [dependencies]
 wgpu = { workspace = true }

@@ -14,6 +14,7 @@ version = "0.1.0"
 [workspace.dependencies]
 geeb = { version = "0.1.0", path = "crates/geeb" }
 geeb-core-wgpu = { version = "0.1.0", path = "crates/geeb_core_wgpu" }
+geeb-core-input = { version = "0.1.0", path = "crates/geeb_core_input" }
 
 # Logging. GEEB logs through `log`. The `tracing` entry exists only so
 # `geeb` can turn on tracing's log bridge for winit's events.
@@ -22,22 +23,28 @@ tracing = { version = "0.1.44", default-features = false, features = ["std", "lo
 thiserror = { version = "2.0.21", default-features = false, features = ["std"] }
 
 # Math. Kept on 0.34 so GEEB and Kira share one copy.
-glam = { version = "0.34.3", default-features = false, features = ["std"] }
+glam = { version = "0.34.3", default-features = false, features = ["std", "all-types"] }
 
 # Platform and rendering.
-winit = { version = "=0.31.0-beta.4", default-features = false, features = ["x11", "wayland", "wayland-dlopen"] }
-wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "vulkan", "webgpu"] }
+winit = { version = "=0.31.0-beta.5", default-features = false, features = ["x11", "wayland", "wayland-dlopen"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "vulkan", "webgpu"] }
 
 # Audio.
 kira = { version = "0.12.6", default-features = false, features = ["cpal", "ogg", "vorbis"] }
 
-# Input.
+# Input. keyboard-types' `Code` is the type winit re-exports as `KeyCode`;
+# keep it on the version winit-core uses, so the two stay one type.
 gilrs = { version = "0.11.2", default-features = false, features = ["wgi"] }
+keyboard-types = { version = "0.8.3", default-features = false }
 
 # Asset decoding.
 png = { version = "0.18.1", default-features = false }
 basisu = { version = "=0.1.0", default-features = false, features = ["std", "zstd"] }
 gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
+
+# Diagnostics only: the input script's format, RON read through serde.
+serde = { version = "1.0.230", default-features = false, features = ["std", "derive"] }
+ron = { version = "0.12.3", default-features = false, features = ["std"] }
 
 # Native only. Drives the async GPU request to completion.
 pollster = { version = "1.0", default-features = false }
@@ -49,6 +56,14 @@ web-sys = { version = "0.3.107", default-features = false }
 js-sys = { version = "0.3.107", default-features = false }
 wasm-bindgen-test = { version = "0.3.80" }
 web-time = { version = "1.1.0" }
+
+# Fixes awaiting a release, each pinned to a commit and allowed in deny.toml.
+# Remove an entry once a release includes its fix.
+[patch.crates-io]
+# winit master plus the fix for chorded mouse buttons on web (winit PR #4884).
+# Its crates still carry the pinned version, so the patch applies; winit's
+# own sub-crates resolve from the same checkout.
+winit = { git = "https://github.com/Jetttyy777/winit", rev = "2d58a7f595e300b3521fb77302972539681af594" }
 
 [workspace.lints.rust]
 missing_docs = "warn"
@@ -104,6 +119,7 @@ collapsible_if                 = "allow"
 std_instead_of_core            = "allow"
 collapsible_match              = "allow"
 if_then_some_else_none         = "allow"
+struct_excessive_bools         = "allow"
 
 [profile.release]
 opt-level = 3

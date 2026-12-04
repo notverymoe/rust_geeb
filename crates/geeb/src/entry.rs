@@ -18,7 +18,7 @@
 macro_rules! geeb_main {
     ($cart:ty) => {
         fn main() {
-            $crate::entry::__private::run::<$cart>()
+            $crate::entry::__private::run::<$cart>(::core::module_path!())
         }
     };
 }
@@ -34,13 +34,15 @@ pub mod __private {
     };
     use std::{cell::Cell, rc::Rc};
 
-    /// Prepares the cart `T` and runs GEEB until it exits.
-    pub fn run<T: Cart + 'static>() {
+    /// Prepares the cart `T` and runs GEEB until it exits. `cart_module` is
+    /// the module `geeb_main!` was invoked in, which names the cart's crate
+    /// for its log level.
+    pub fn run<T: Cart + 'static>(cart_module: &'static str) {
         #[cfg(all(target_family = "wasm", target_os = "unknown"))]
         crate::logger::install_panic_hook();
 
         let PreparedCart { init, config, report } = T::prepare();
-        crate::logger::install_logger();
+        crate::logger::install_logger(cart_module);
 
         let report = Rc::new(Cell::new(report));
         let init = CartState::NotReady(init);

@@ -21,6 +21,10 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
+      # gilrs reads pads through libudev on Linux, and libudev-sys's build
+      # script finds it through its pkg-config file.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libudev-dev
       - run: cargo clippy --workspace --all-targets --all-features --locked
       # The diagnostics cart turns on geeb's `diagnostics` feature in every
       # workspace build, so geeb without it is only checked on its own.

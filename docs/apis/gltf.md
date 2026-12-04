@@ -9,3 +9,4 @@
 - **Risk:** 1.4.1 dates from May 2024, with one owner and fixes sitting unreleased. Budget a vendored fork.
 - **Size:** serde and serde_json, with proc macros and a monomorphised deserialiser in the wasm (unmeasured). A minimal parser only if twiggy shows them dominating.
 - **Normalise on load:** flat normals and white vertex colours where missing.
+- **Axes match GEEB's world** (right-handed, y up, counter-clockwise front faces), so nothing is converted. Blender is z-up, but its exporter writes y-up by default. An asset's front faces +z, towards a default camera; glTF cameras look down −z, like GEEB's.

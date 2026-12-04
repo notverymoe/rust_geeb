@@ -101,6 +101,7 @@ pub(crate) fn request_gpu(
                 trace: wgpu::Trace::Off,
                 required_features: wgpu::Features::empty(),
                 experimental_features: wgpu::ExperimentalFeatures::default(),
+                default_queue: wgpu::QueueDescriptor { label: Some("GEEB WGPU Queue") },
             })
             .await?;
 

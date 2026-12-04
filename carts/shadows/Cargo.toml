@@ -1,0 +1,15 @@
+[package]
+name = "shadows"
+description = "Stencil shadow volumes for convex brushes, with a fly camera: Z-up, as TrenchBroom maps are."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+geeb = { workspace = true, features = ["capture"] }
+glam = { workspace = true }
+log = { workspace = true }
+
+[lints]
+workspace = true

@@ -42,9 +42,28 @@ pub enum CartEvent {
     /// This is delivered in the run that replaces the framebuffer, before
     /// [`Cart::tick`] and [`Cart::draw`], so the cart can rebuild before it
     /// next renders. It isn't sent for the first framebuffer, which init
-    /// already sees. Resizing the window doesn't send it either: the
-    /// surface is reconfigured, but the framebuffer stays as it is.
+    /// already sees. Resizing the window only sends it for a window-sized
+    /// framebuffer
+    /// ([`FramebufferSizing::Window`](crate::config::FramebufferSizing::Window)),
+    /// which follows the surface; a fixed one stays as it is.
     FramebufferReconfigured,
+
+    /// A capture asked for with
+    /// [`CartCtx::request_capture`](crate::CartCtx::request_capture) has
+    /// finished, a few runs after the request.
+    ///
+    /// Captures finish in the order they were requested, before `tick` and
+    /// `draw`. The capture has already been logged, as information or as an
+    /// error.
+    #[cfg(feature = "capture")]
+    CaptureFinished {
+        /// The name the capture was requested with.
+        name: String,
+
+        /// The file the capture was saved to natively, or the name of the
+        /// download on web; or what went wrong.
+        result: Result<String, String>,
+    },
 }
 
 /// What a cart's [`Cart::prepare`] returns: how to create the cart, and how

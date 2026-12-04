@@ -12,7 +12,7 @@
 | Async | `async-task`, `futures-lite`, `pollster` (`1.0`, locked at 1.0.2), `wasm-bindgen-futures` | Fits the small executor |
 | Zstd | `ruzstd` | For KTX2 |
 | RNG | `oorandom`, `rand_pcg`, `fastrand` | Small, deterministic |
-| Serialisation | `nanoserde`, `miniserde` | GEEB-owned formats |
+| Serialisation | `ron` with `serde` (used); `nanoserde`, `miniserde` | `ron` 0.12 and `serde` read input scripts, optional behind `diagnostics` (2026-12-12). GEEB-owned formats, such as saves, are still open |
 | Hashing | `foldhash`, `rustc-hash` | |
 | Handles | `slotmap`, `thunderdome` | Or GEEB's own |
 | Collections | `arrayvec`, `smallvec` | |
