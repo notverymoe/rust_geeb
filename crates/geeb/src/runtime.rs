@@ -17,6 +17,7 @@
 
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
+use geeb_core_files::{Files, FilesIdentity};
 use winit::{
     application::ApplicationHandler,
     error::EventLoopError,
@@ -135,6 +136,10 @@ pub(crate) struct Runtime<T: Cart> {
     /// reports of it.
     grab: PointerGrab,
 
+    /// The cart's files, which every callback reaches through its context,
+    /// and which write captures.
+    files: Files,
+
     /// Captures on their way back from the GPU, in the order requested.
     #[cfg(feature = "capture")]
     captures: Vec<capture::PendingCapture>,
@@ -159,8 +164,10 @@ impl<T: Cart + 'static> Runtime<T> {
     /// Fatal errors inside the event loop are reported through `report` and
     /// end the loop, so they don't appear in the result.
     ///
-    /// An input script that can't be loaded is reported the same way, and
-    /// the event loop never starts.
+    /// The cart's files are set up first, for the cart `qualifier`,
+    /// `organization` and `application` name. Files that can't be set up,
+    /// and an input script that can't be loaded, are reported the same way,
+    /// and the event loop never starts.
     ///
     /// # Errors
     ///
@@ -169,9 +176,28 @@ impl<T: Cart + 'static> Runtime<T> {
         cart: CartState<T, Box<CartInit<T>>>,
         config: CartConfig,
         report: Rc<Cell<CartReport>>,
+        qualifier: &'static str,
+        organization: &'static str,
+        application: &'static str,
     ) -> Result<(), EventLoopError> {
+        let files = match Files::new(
+            &FilesIdentity {
+                qualifier: qualifier.to_owned(),
+                organization: organization.to_owned(),
+                application: application.to_owned(),
+            },
+            config.files,
+        ) {
+            Ok(files) => files,
+            Err(err) => {
+                report_fatal_err_with(&report, &err);
+                return Ok(());
+            }
+        };
+
         #[cfg_attr(not(feature = "diagnostics"), expect(unused_mut, reason = "only a script changes the manager"))]
         let mut input_manager = InputManager::default();
+
         #[cfg(feature = "diagnostics")]
         let script = match diagnostics::requested_input_script() {
             Ok(script) => script,
@@ -180,6 +206,7 @@ impl<T: Cart + 'static> Runtime<T> {
                 return Ok(());
             }
         };
+
         #[cfg(feature = "diagnostics")]
         if script.is_some() {
             input_manager.start_script();
@@ -188,10 +215,13 @@ impl<T: Cart + 'static> Runtime<T> {
         let event_loop = EventLoop::new()?;
         let proxy = event_loop.create_proxy();
         let display = Box::new(event_loop.owned_display_handle());
+
         #[cfg_attr(not(feature = "diagnostics"), expect(unused_mut, reason = "only diagnostics fix the dt"))]
         let mut cart = CartEngine::new(cart, config.min_dt, config.max_dt, config.framebuffer);
+
         #[cfg(feature = "diagnostics")]
         cart.set_fixed_dt(diagnostics::requested_fixed_dt());
+
         event_loop.run_app(Box::new(Self {
             input_manager,
             input_gilrs: match GilrsBackend::new() {
@@ -220,6 +250,9 @@ impl<T: Cart + 'static> Runtime<T> {
             last_present: None,
 
             grab: PointerGrab::default(),
+
+            files,
+
             #[cfg(feature = "capture")]
             captures: Vec::new(),
 
@@ -502,7 +535,7 @@ impl<T: Cart + 'static> Runtime<T> {
             let size = w.surface_size();
             (size.width, size.height)
         });
-        match self.cart.init(gpu, surface, &self.perf_mon, &self.frame_timing, &mut self.input_manager) {
+        match self.cart.init(gpu, surface, &self.perf_mon, &self.frame_timing, &mut self.input_manager, &self.files) {
             Ok(requests) => {
                 self.handle_requests(event_loop, requests);
                 self.input_manager.mark_ready();

@@ -1,6 +1,6 @@
 # Rendering and presentation
 
-**Status:** the framebuffer and the SDR present are built (milestone 2). HDR (B8, with PQ in B11) and tonemapping (B9) aren't built.
+**Status:** the framebuffer and the SDR present are built (milestone 2). HDR (B5, with PQ in B6) and tonemapping (B7) aren't built.
 
 ## Principles
 
@@ -31,7 +31,7 @@
 - **SDR:** an 8-bit surface with the `Srgb` colour space. The surface's format list decides who encodes: an `*Srgb` format wherever one is offered (native), otherwise the present shader encodes (the web canvas).
 - **`PresentTarget`** is an exhaustive enum of the view format and who encodes, so a new encoding fails to compile until the present handles it. Only surface configuration creates one.
 - **One configuration builder** produces every surface configuration. Resizes apply at the next acquire, so several cost one reconfigure.
-- **No overlay.** On web, errors and the "click or press a key to start" gate are DOM elements over the canvas *(not built: errors in B5, the gate in B6)*.
+- **No overlay.** On web, errors and the "click or press a key to start" gate are DOM elements over the canvas *(not built: errors in B4, the gate in B9)*.
 - **Surface results:**
   - `Outdated` reconfigures and retries once.
   - `Timeout` and `Occluded` skip the frame.
@@ -43,7 +43,7 @@
 - **Long blocks** in acquire and present are survived, not treated as errors.
 - **Frame capture** draws the present again into an sRGB texture, at the surface's size or the framebuffer's, and reads it back without polling the device: natively, later submits complete the map ([loop.md](loop.md), "Frame capture").
 
-## HDR *(not built; B8)*
+## HDR *(not built; B5)*
 
 Platform facts (colour-space order and why, the C table, metadata values, driver versions) are in [hdr.md](../notes/hdr.md). This section is the design.
 
@@ -53,7 +53,7 @@ Platform facts (colour-space order and why, the C table, metadata values, driver
   - P, paper white, is a ratio to the desktop's white: framebuffer 1.0 lands at P × desktop white. It defaults to 1.0, and the player's calibration moves it.
   - The present writes framebuffer × P × C, divided by 80 for scRGB (where 1.0 means 80 nits), or PQ-encoded.
   - The headroom (peak ÷ paper white) comes from the player's calibration, with a default. On Windows, DXGI's peak can seed the default.
-- **Gamut:** the PQ path (B11) converts BT.709 to BT.2020, then clamps at 0, then encodes. scRGB passes negatives through. SDR clamps to [0, 1].
+- **Gamut:** the PQ path (B6) converts BT.709 to BT.2020, then clamps at 0, then encodes. scRGB passes negatives through. SDR clamps to [0, 1].
 - **Exposed to carts:** the headroom (1.0 on SDR) and the paper-white ratio, everywhere. Absolute nits only where the platform reports them (Windows), so carts work in multiples of paper white.
 - **Metadata** is sent through an unsafe crate, from the calibration.
 - **Opt-in twice:** the cart enables it, and the player can turn it off. GEEB reports whether it's available and whether it's active.
@@ -62,9 +62,9 @@ Platform facts (colour-space order and why, the C table, metadata values, driver
 - **Device creation moves to the wgpu-hal path** behind `request_gpu`, so an unsafe crate can enable `VK_EXT_hdr_metadata`. Keep it open to more extensions: present timing is the likely next one. It also needs a swapchain creation flag and the present call's pNext chain, both built by wgpu-core, so check what the hal path allows.
 - **Where:** Linux on Wayland with a compositor that manages colour, and Windows. Reported unavailable elsewhere, with no platform branches in the runtime.
 
-## Tonemapping and exposure *(not built; B9)*
+## Tonemapping and exposure *(not built; B7)*
 
 - **An add-on pass, not part of the present.** A 3D cart renders its scene into its own `Rgba16Float` target, tonemaps from there into the framebuffer with an exposure, then draws UI on top, so the UI is never exposed or tonemapped.
 - It targets the output headroom, with one function for SDR and HDR. A cart can always write its own pass instead, reading the headroom.
-- **The curve:** B9 ships one simple curve, as authored below its knee; the other candidates are compared later on Blackout's lit scene ([tonemapping.md](../notes/tonemapping.md)).
+- **The curve:** B7 ships one simple curve, as authored below its knee; the other candidates are compared later on Blackout's lit scene ([tonemapping.md](../notes/tonemapping.md)).
 - **Eye adaptation (later):** a compute log-luminance histogram on workgroup atomics (the web has no subgroups), read back asynchronously. The cart turns it into exposure.

@@ -553,4 +553,4 @@ impl DiagnosticCart {
     }
 }
 
-geeb_main!(DiagnosticCart);
+geeb_main!(DiagnosticCart, "moe", "notvery", "geeb-diagnostics");

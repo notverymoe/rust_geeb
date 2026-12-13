@@ -67,6 +67,7 @@ impl<T: Cart + 'static> Runtime<T> {
                     &self.perf_mon,
                     &self.frame_timing,
                     &mut self.input_manager,
+                    &self.files,
                 ) else {
                     return false;
                 };
@@ -150,9 +151,15 @@ impl<T: Cart + 'static> Runtime<T> {
             false,
         );
 
-        let Some(requests) =
-            self.cart.run(fallback_at, gpu, None, &self.perf_mon, &self.frame_timing, &mut self.input_manager)
-        else {
+        let Some(requests) = self.cart.run(
+            fallback_at,
+            gpu,
+            None,
+            &self.perf_mon,
+            &self.frame_timing,
+            &mut self.input_manager,
+            &self.files,
+        ) else {
             return;
         };
 

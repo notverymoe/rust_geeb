@@ -2,6 +2,7 @@
 
 use std::num::NonZeroU32;
 
+use geeb_core_files::FilesSettings;
 use winit::window::WindowAttributes;
 
 use crate::time::Duration;
@@ -58,6 +59,11 @@ pub struct CartConfig {
     /// The window GEEB creates.
     pub window: WindowSettings,
 
+    /// Where the cart's files live on each platform: `/data/`, `/save/`
+    /// and, natively, the capture directory. The defaults suit most carts;
+    /// `GEEB_DATA_DIR`, `GEEB_SAVE_DIR` and `GEEB_CAPTURE_DIR` override them.
+    pub files: FilesSettings,
+
     /// Scenarios to run while the GPU request is pending.
     #[cfg(feature = "diagnostics")]
     pub diagnostics: StartupDiagnostics,
@@ -74,6 +80,8 @@ impl Default for CartConfig {
             framebuffer: FramebufferSizing::default(),
 
             window: WindowSettings::default(),
+
+            files: FilesSettings::default(),
 
             #[cfg(feature = "diagnostics")]
             diagnostics: StartupDiagnostics::default(),

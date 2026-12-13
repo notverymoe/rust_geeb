@@ -84,7 +84,7 @@ Keys are matched by physical position (`keyboard_types::Code`, which winit re-ex
 
 - **GEEB's settings:** inner and outer deadzones for each stick and each trigger, Tilt's stick speed, curve and mouse sensitivity (per axis), and Cursor's mouse sensitivity, stick speed and curve. Every cart gets GEEB's defaults: there's no way for a cart to set them yet *(not built)*, so tuning by feel changes the defaults. Later: the cardinal directions' arc on each stick, key ramps, and the touchpad's notch distance ([input-shaping.md](../features/input-shaping.md)).
 - **The player's preferences** are an overlay, so they survive the cart retuning its base values *(not built)*.
-  - **With B5's saves:** invert-X and invert-Y for Tilt, and one look sensitivity scaling both the mouse's and the stick's turn, for Blackout.
+  - **With B4's saves:** invert-X and invert-Y for Tilt, and one look sensitivity scaling both the mouse's and the stick's turn, for Blackout.
   - **Later** ([player-preferences.md](../features/player-preferences.md)): Tilt's mouse and stick sensitivity separately and per axis, Cursor's mouse and stick sensitivity, overrides for the right stick's curve and both sticks' inner deadzones, inversion for Stick, and the anisotropic flag. Cursor is never inverted.
 
 ## Hotplug

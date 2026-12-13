@@ -1,0 +1,49 @@
+[package]
+name = "geeb-core-files"
+description = "GEEB's files: the cart's /data/ and /save/ as one virtual file system, its NVRAM, and writing captures, natively and on web."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+
+[dependencies]
+thiserror = { workspace = true }
+relative-path = { workspace = true }
+
+[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies]
+directories = { workspace = true }
+log = { workspace = true }
+
+# Web: `fetch` for /data/, the origin's private file system for /save/,
+# `localStorage` for NVRAM, and a link's download for captures.
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+js-sys = { workspace = true }
+web-sys = { workspace = true, features = [
+    "Window",
+    "Response",
+    "Storage",
+    "DomException",
+    "Navigator",
+    "StorageManager",
+    "FileSystemHandle",
+    "FileSystemDirectoryHandle",
+    "FileSystemFileHandle",
+    "FileSystemGetDirectoryOptions",
+    "FileSystemGetFileOptions",
+    "FileSystemWritableFileStream",
+    "WritableStream",
+    "Blob",
+    "File",
+    "Document",
+    "Element",
+    "HtmlElement",
+    "HtmlAnchorElement",
+    "Url",
+] }
+
+[lints]
+workspace = true

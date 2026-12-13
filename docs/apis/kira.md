@@ -1,6 +1,6 @@
 # Audio: Kira and cpal
 
-**Checked:** 2026-11-20/21, from the Kira 0.12.6 and cpal 0.18.2 sources. **For:** B6.
+**Checked:** 2026-11-20/21, from the Kira 0.12.6 and cpal 0.18.2 sources. **For:** B9.
 
 ## Versions
 

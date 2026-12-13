@@ -9,7 +9,7 @@ GEEB is built to one target, **Blackout**, a 3D demo cart ([`docs/target.md`](do
 ## Claude's role
 
 - **Engine code** (`crates/`) is written by the maintainer. Claude advises, reviews, writes unit tests and writes docs, and only writes engine code when explicitly asked.
-- **Claude maintains** `carts/diagnostics` and `carts/timing` directly. Blackout is the maintainer's.
+- **Claude maintains** every cart directly, except Blackout, which is the maintainer's once it exists.
 - **Don't argue for more AI involvement** than this.
 - **Don't add authorship or AI-disclosure notes,** or flag who wrote what. The README's disclosure is the maintainer's to keep.
 - **Don't edit `readme.md`** unless asked.

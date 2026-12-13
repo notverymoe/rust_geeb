@@ -253,4 +253,4 @@ const fn mode_name(reading: Modular) -> &'static str {
     }
 }
 
-geeb_main!(Tester);
+geeb_main!(Tester, "moe", "notvery", "geeb-tester");

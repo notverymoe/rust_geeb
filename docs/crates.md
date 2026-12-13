@@ -14,7 +14,11 @@
 Names are hyphenated and carry the kind. The kind prefix is terse; the name after it is written in full.
 
 - **`geeb`:** the facade carts depend on.
-- **`geeb-core-*`:** the engine crates `geeb` is built from, such as `geeb-core-wgpu`. The engine owns devices (winit, wgpu, gilrs, Kira), the loop, the job system, the framebuffer and the present.
+- **`geeb-core-*`:** the engine crates `geeb` is built from. The engine owns devices (winit, wgpu, gilrs, Kira), the loop, the job system, the framebuffer and the present.
+  - **`geeb-core-wgpu`:** the GPU, the framebuffer, the present and frame capture's readback.
+  - **`geeb-core-input`:** the controller, its mapping, and the input backends.
+  - **`geeb-core-files`:** the VFS, NVRAM, and writing captures; its own identity type, which `geeb` fills from `geeb_main!`, so it depends on no other GEEB crate ([files.md](design/files.md)).
+  - Each core crate that needs a shared type, such as the cart's identity, keeps its own copy, filled in by `geeb`, rather than sharing a types crate.
 - **`geeb-unsafe-*`:** the only crates that may contain `unsafe`, each small and named for what it does (HDR metadata, Android input). They omit `forbid(unsafe_code)`, add `#![warn(clippy::multiple_unsafe_ops_per_block)]`, and put a `// SAFETY:` comment on every block. CI's `forbid-unsafe` job should use the prefix to exempt them, once the first one exists (today it checks every crate root). The prefix is long on purpose: an audit boundary should be hard to miss.
 - **Add-ons:** everything optional, with names in full. Format add-ons such as PNG decoding run inside load jobs.
   - **`geeb-util-*`:** the simple ones, small helpers that record into the cart's passes or wrap one thing thinly, such as sprites, texture upload, mesh upload, a depth target and tonemapping.
@@ -25,4 +29,4 @@ Names are hyphenated and carry the kind. The kind prefix is terse; the name afte
 
 ## Open
 
-- **Which tier PNG decoding goes in:** decided during B4's job system. PNG encoding already sits in `geeb`, behind the `capture` feature.
+- **Which tier PNG decoding goes in:** decided during B3's job system. PNG encoding already sits in `geeb`, behind the `capture` feature.

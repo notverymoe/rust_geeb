@@ -661,4 +661,4 @@ fn light_scissor(light: &PointLight, view_proj: Mat4, size: wgpu::Extent3d) -> O
     Some([x0, y0, x1 - x0, y1 - y0])
 }
 
-geeb_main!(Shadows);
+geeb_main!(Shadows, "moe", "notvery", "geeb-shadows");

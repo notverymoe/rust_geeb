@@ -1,6 +1,6 @@
 # HDR
 
-**Checked:** 2026-11-21, against the wgpu and wgpu-hal 30.0.2 sources. **For:** B8, and B11 for PQ. The design is in [rendering.md](../design/rendering.md).
+**Checked:** 2026-11-21, against the wgpu and wgpu-hal 30.0.2 sources. **For:** B5, and B6 for PQ. The design is in [rendering.md](../design/rendering.md).
 
 ## Platforms
 
@@ -55,7 +55,7 @@ From `format_capabilities` only, and **never `PASS_THROUGH_EXT`**: Mesa lists it
 | GPU | Surface | Check |
 |---|---|---|
 | RADV (Mesa 26.2) | scRGB, KWin HDR on and off | 1.0 is desktop white; headroom only once metadata is sent |
-| RADV | PQ (B11, forced) | 1.0 matches desktop white; the saturated patch isn't oversaturated |
+| RADV | PQ (B6, forced) | 1.0 matches desktop white; the saturated patch isn't oversaturated |
 | NVIDIA 615.78.08 | scRGB, on and off | no clipping with metadata; no dark colours in SDR |
 | NVIDIA | PQ without metadata | expect a disconnect |
 | Both | SDR | matches XWayland; never PassThrough |

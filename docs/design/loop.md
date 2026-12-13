@@ -5,7 +5,7 @@
 ## The cart
 
 - **The `Cart` trait** has four methods: `prepare` describes the cart (its config and an init closure); `tick` advances the game by a `dt`; `draw` renders the current state; and `event` handles a `CartEvent`, doing nothing by default. All but `prepare` take `&mut self` and a `&mut CartCtx`.
-- **Entry:** `geeb_main!(MyCart)` writes `main` from `MyCart::prepare()`. `main` returns `()` on every platform.
+- **Entry:** `geeb_main!(MyCart, qualifier, organization, application)` writes `main` from `MyCart::prepare()`, with the cart's identity, which names where its saves live ([files.md](files.md), "Where the files live"). `main` returns `()` on every platform.
 - **Init:** a boxed `FnOnce(&mut CartCtx<'_>) -> Result<MyCart, Box<dyn Error>>`, run once the GPU is ready.
 - **State:** the runtime is generic over the cart and holds a `CartState` (not ready, holding init; running; failed), swapped with `mem::replace`.
 
@@ -42,7 +42,7 @@
 
 ## Startup
 
-1. **`can_create_surfaces`:** create the window and surface, then request the adapter and device as one future, behind `request_gpu`. B8 moves native onto the wgpu-hal path, which is synchronous inside the same future.
+1. **`can_create_surfaces`:** create the window and surface, then request the adapter and device as one future, behind `request_gpu`. B5 moves native onto the wgpu-hal path, which is synchronous inside the same future.
 2. **The result arrives through the proxy,** on native too: `pollster` drives the future there, `spawn_local` on web.
 3. **GPU ready:** create the framebuffer, configure the surface if one exists, and run init.
 
@@ -55,8 +55,8 @@
 - **Fatal errors go to the cart's `CartReport`,** as `&dyn Display`. The first fatal error wins.
 - **What's fatal:** every uncaptured wgpu error, and a lost device (the device-lost callback is registered). Software adapters are accepted.
 - **On web,** the first uncaptured error always arrives (Firefox deduplicates later ones), and `device.lost` is the reliable signal after it.
-- **The default handler** prints to the console. *(Not built; B5:)* on web it also shows the error in the page, and a cart with its own report owns the page.
-- **The web panic hook** writes to the console. *(Not built; B5:)* it also writes the message into the page. With `panic = "abort"`, a panic otherwise freezes the canvas, and wgpu panics there on WebGPU error types it doesn't know. The hook still runs before the abort.
+- **The default handler** prints to the console. *(Not built; B4:)* on web it also shows the error in the page, and a cart with its own report owns the page.
+- **The web panic hook** writes to the console. *(Not built; B4:)* it also writes the message into the page. With `panic = "abort"`, a panic otherwise freezes the canvas, and wgpu panics there on WebGPU error types it doesn't know. The hook still runs before the abort.
 - **Logger:** GEEB installs its own, backing off if one is already installed. Three levels, each a level name: `RUST_LOG` sets every target's base (info without it), and `GEEB_LOG` and `CART_LOG` set GEEB's own targets and the cart's, falling back to the base. On web they're the query parameters `rust_log`, `geeb_log` and `cart_log`. The cart's crate is named by `geeb_main!`, from the module it's invoked in.
 
 ## Scripted runs
@@ -77,8 +77,8 @@ Also behind `diagnostics`, for any run.
 ## The cart context
 
 - One `CartCtx<'a>` serves every callback. Fields are borrowed and getters return `&'a`, so a cart can hold the device and framebuffer while the encoder is borrowed.
-- **Now:** the device, the queue, an encoder per callback (submitted by GEEB), the framebuffer, control requests (exit, framebuffer sizing, the right analog's mode, captures), the frame statistics, and input: each player's controller and the game's focus ([input.md](input.md)). Behind `diagnostics`: per-frame timing (under `dt` above) and raw input ("Debug aids").
-- **Joining later:** load jobs (B4), saves (B5), audio (B6).
+- **Now:** the device, the queue, an encoder per callback (submitted by GEEB), the framebuffer, control requests (exit, framebuffer sizing, the right analog's mode, captures), the frame statistics, the cart's files ([files.md](files.md)), and input: each player's controller and the game's focus ([input.md](input.md)). Behind `diagnostics`: per-frame timing (under `dt` above) and raw input ("Debug aids").
+- **Joining later:** load jobs (B3), saves (B4), audio (B9).
 - A method whose meaning depends on the callback says so in a "Meaningful in:" doc line, not in its types.
 
 ## Events
@@ -88,7 +88,7 @@ Also behind `diagnostics`, for any run.
 - `FramebufferReconfigured`, sent before `tick` and never for the first framebuffer.
 - `CaptureFinished`, with the `capture` feature, sent before `tick` a few runs after a capture request, with the saved file's name or the error ("Frame capture" below).
 
-*Not built (B5):*
+*Not built (B4):*
 
 - `Suspended`, `Resumed`. There's no focus event: carts poll the context's focus and choose to pause, which covers the window's and the pointer grab's ([input.md](input.md)).
 - `Checkpoint(Suspending | Exiting)`: the one place to save, on every platform.
@@ -114,8 +114,9 @@ With `geeb`'s `capture` feature, off by default: it adds a PNG encoder, about 60
 
 - **Two targets:** the framebuffer at its own size, or the surface as presented, scaled and letterboxed at the surface's size. Both are drawn by the present's own shader into an sRGB texture, so they encode exactly as the present does. The surface itself is never read, since surfaces don't guarantee `COPY_SRC` and canvases have no sRGB format.
 - **Asynchronous everywhere:** the image is recorded after the run that asked, so it shows what that run drew, then read back through a mapped buffer, checked before each later run, since web can't wait on a map. GEEB never polls the device for it ([rendering.md](rendering.md)). The cart never gets the pixels.
-- **Saving:** natively a PNG in `GEEB_CAPTURE_DIR`, or `captures` in the working directory, under the name the cart gave, with `-2`, `-3` and so on added if that file exists; on web a download, which the browser renames if needed. Only the name's last path component is used.
-- **Checked** through the shadows cart: both targets natively, letterboxed surface included, and the web download in Chrome and Firefox (2026-12-13).
+- **Saving:** through the cart's files, outside the VFS. Natively a PNG in the capture directory (`captures/` in the working directory, unless `CartConfig::files` or `GEEB_CAPTURE_DIR` says otherwise), under the name the cart gave, with `-2`, `-3` and so on added if that file exists, picked and written atomically on the files' I/O thread; on web a download, which the browser renames if needed. Only the name's last path component is used, with `:` counting as a separator.
+- **Order:** captures finish in the order asked. One still coming back from the GPU holds back the writes of those behind it, and `CaptureFinished` arrives in the first run after its write completes.
+- **Checked** through the shadows cart: both targets natively, letterboxed surface included, and the web download in Chrome and Firefox (2026-12-13); natively again once captures went through the files, with a repeated name numbered (2026-12-13).
 - **HDR:** the present is SDR only so far, so captures are 8-bit sRGB. Capturing the surface once HDR is built is open.
 
 ## Open
