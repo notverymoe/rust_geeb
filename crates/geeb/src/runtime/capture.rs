@@ -1,22 +1,66 @@
 //! Frame capture: recording a capture after the run that asked for it,
-//! polling it back from the GPU, and saving it as a PNG.
+//! polling it back from the GPU, and saving it as a PNG through the cart's
+//! files.
 //!
-//! Natively the PNG goes into `GEEB_CAPTURE_DIR`, or `captures` in the
-//! working directory; on web it's offered as a download. Either way the cart
-//! is told with [`CartEvent::CaptureFinished`].
+//! Natively the PNG goes into the capture directory, which is `captures` in
+//! the working directory unless the files settings or `GEEB_CAPTURE_DIR` say
+//! otherwise; on web it's offered as a download. Either way the cart is told
+//! with [`CartEvent::CaptureFinished`].
 
+use std::{error::Error, future::Future, pin::Pin};
+
+use geeb_core_files::{Files, FilesError, poll_once};
 use geeb_core_wgpu::{CaptureImage, CaptureReadback, CaptureTarget};
 
 use crate::{Cart, CartEvent, runtime::Runtime};
 
-/// A capture on its way back from the GPU, with the name it was asked for
-/// under.
+/// A capture between its request and the cart's event, with the name it was
+/// asked for under.
 pub(crate) struct PendingCapture {
     /// The name the cart gave.
     name: String,
 
-    /// The readback, which maps once its submit is done.
-    readback: CaptureReadback,
+    /// How far it has got.
+    stage: Stage,
+}
+
+/// How far a capture has got.
+enum Stage {
+    /// Coming back from the GPU: the readback maps once its submit is done.
+    Reading(CaptureReadback),
+
+    /// Being written by the cart's files.
+    Writing(Pin<Box<dyn Future<Output = Result<String, FilesError>>>>),
+
+    /// Saved, with where it went, or failed, with why.
+    Finished(Result<String, String>),
+}
+
+impl PendingCapture {
+    /// Moves the capture on as far as it can go now, and returns whether the
+    /// captures behind it may move on too: not while it's still coming back
+    /// from the GPU, so they start writing in the order they were asked for.
+    fn advance(&mut self, files: &Files) -> bool {
+        if let Stage::Reading(readback) = &self.stage {
+            if !readback.is_done() {
+                return false;
+            }
+            let Stage::Reading(readback) = std::mem::replace(&mut self.stage, Stage::Finished(Ok(String::new())))
+            else {
+                unreachable!("the stage was just matched as reading");
+            };
+            self.stage = match readback.finish().and_then(|image| encode(&image)) {
+                Ok(png) => Stage::Writing(Box::pin(files.write_capture(&self.name, "png", png))),
+                Err(error) => Stage::Finished(Err(error)),
+            };
+        }
+        if let Stage::Writing(write) = &mut self.stage
+            && let Some(result) = poll_once(write.as_mut())
+        {
+            self.stage = Stage::Finished(result.map_err(|error| describe(&error)));
+        }
+        true
+    }
 }
 
 impl<T: Cart + 'static> Runtime<T> {
@@ -29,14 +73,16 @@ impl<T: Cart + 'static> Runtime<T> {
         });
         let readback = self.wgpu.gpu().and_then(|gpu| self.cart.record_capture(gpu, target, surface));
         match readback {
-            Some(readback) => self.captures.push(PendingCapture { name, readback }),
+            Some(readback) => self.captures.push(PendingCapture { name, stage: Stage::Reading(readback) }),
             None => self.finish_capture(name, Err("there's no GPU or framebuffer to capture yet".to_owned())),
         }
     }
 
-    /// Saves every capture that has come back from the GPU, in the order they
-    /// were requested, and queues the cart's events for them. Called before
-    /// each run, so the events reach that run.
+    /// Moves every capture on: those back from the GPU are encoded and
+    /// handed to the cart's files to write, and those written are finished,
+    /// in the order they were requested, queueing the cart's events for them.
+    /// Called before each run, so the events reach that run; a write that's
+    /// still going finishes in a later one.
     ///
     /// The device is never polled for this: natively, wgpu completes the
     /// maps during later submits, and polling a lost device panics.
@@ -44,10 +90,17 @@ impl<T: Cart + 'static> Runtime<T> {
         if self.captures.is_empty() {
             return;
         }
-        for PendingCapture { name, readback } in
-            take_leading_done(&mut self.captures, |capture| capture.readback.is_done())
+        for capture in &mut self.captures {
+            if !capture.advance(&self.files) {
+                break;
+            }
+        }
+        for PendingCapture { name, stage } in
+            take_leading_done(&mut self.captures, |capture| matches!(capture.stage, Stage::Finished(_)))
         {
-            let result = readback.finish().and_then(|image| save(&name, &image));
+            let Stage::Finished(result) = stage else {
+                unreachable!("only finished captures are taken");
+            };
             self.finish_capture(name, result);
         }
     }
@@ -70,11 +123,18 @@ fn take_leading_done<T>(pending: &mut Vec<T>, is_done: impl Fn(&T) -> bool) -> V
     pending.drain(..done).collect()
 }
 
-/// Encodes `image` as a PNG and saves it under `name`, returning where it
-/// went.
-fn save(name: &str, image: &CaptureImage) -> Result<String, String> {
-    let png = encode_png(image).map_err(|error| format!("couldn't encode the PNG: {error}"))?;
-    write(&file_stem(name), &png)
+/// Encodes `image` as a PNG, or says why it couldn't be.
+fn encode(image: &CaptureImage) -> Result<Vec<u8>, String> {
+    encode_png(image).map_err(|error| format!("couldn't encode the PNG: {error}"))
+}
+
+/// Describes a failed write with its cause, which the error's own message
+/// leaves to its source.
+fn describe(error: &FilesError) -> String {
+    match error.source() {
+        Some(source) => format!("{error}: {source}"),
+        None => error.to_string(),
+    }
 }
 
 /// Encodes `image` as an 8-bit RGBA PNG, tagged as sRGB.
@@ -88,100 +148,9 @@ fn encode_png(image: &CaptureImage) -> Result<Vec<u8>, png::EncodingError> {
     Ok(png)
 }
 
-/// The file name to save `name` under, without `.png`: its last path
-/// component, so a name can't leave the capture directory, or `capture` if
-/// that's empty.
-fn file_stem(name: &str) -> String {
-    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let stem = last.strip_suffix(".png").unwrap_or(last);
-    if stem.is_empty() || stem == "." || stem == ".." { "capture".to_owned() } else { stem.to_owned() }
-}
-
-/// Writes `png` into the capture directory as `stem.png`, or as `stem-2.png`
-/// and so on if that exists, and returns the path written.
-#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-fn write(stem: &str, png: &[u8]) -> Result<String, String> {
-    use std::path::PathBuf;
-
-    /// The most files one name is numbered up to.
-    const MAX_NUMBER: u32 = 10_000;
-
-    let dir = std::env::var_os("GEEB_CAPTURE_DIR").map_or_else(|| PathBuf::from("captures"), PathBuf::from);
-    std::fs::create_dir_all(&dir).map_err(|error| format!("couldn't create {}: {error}", dir.display()))?;
-    let path = numbered_path(&dir, stem, MAX_NUMBER, std::path::Path::exists)
-        .ok_or_else(|| format!("{} already holds {MAX_NUMBER} captures named {stem}", dir.display()))?;
-    std::fs::write(&path, png).map_err(|error| format!("couldn't write {}: {error}", path.display()))?;
-    Ok(path.display().to_string())
-}
-
-/// Returns the first of `stem.png`, `stem-2.png` and so on up to
-/// `stem-{max}.png` in `dir` that doesn't `exist`, or `None` if they all do.
-#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-fn numbered_path(
-    dir: &std::path::Path,
-    stem: &str,
-    max: u32,
-    exists: impl Fn(&std::path::Path) -> bool,
-) -> Option<std::path::PathBuf> {
-    (1..=max)
-        .map(|n| if n == 1 { dir.join(format!("{stem}.png")) } else { dir.join(format!("{stem}-{n}.png")) })
-        .find(|path| !exists(path))
-}
-
-/// Offers `png` as a download named `stem.png`, and returns that name. The
-/// browser renames it if the user already has one.
-#[cfg(all(target_family = "wasm", target_os = "unknown"))]
-fn write(stem: &str, png: &[u8]) -> Result<String, String> {
-    use wasm_bindgen::{JsCast, closure::Closure};
-
-    /// How long the download's object URL is kept before it's revoked, so
-    /// the browser has read it.
-    const REVOKE_AFTER_MS: i32 = 60_000;
-
-    let js = |error: wasm_bindgen::JsValue| format!("{error:?}");
-    let window = web_sys::window().ok_or("there's no window")?;
-    let document = window.document().ok_or("there's no document")?;
-
-    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(png));
-    let options = web_sys::BlobPropertyBag::new();
-    options.set_type("image/png");
-    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options).map_err(js)?;
-    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(js)?;
-
-    let file = format!("{stem}.png");
-    let anchor: web_sys::HtmlAnchorElement =
-        document.create_element("a").map_err(js)?.dyn_into().map_err(|_| "not an anchor element")?;
-    anchor.set_href(&url);
-    anchor.set_download(&file);
-    anchor.click();
-
-    let revoke = Closure::once_into_js(move || {
-        let _ = web_sys::Url::revoke_object_url(&url);
-    });
-    window
-        .set_timeout_with_callback_and_timeout_and_arguments_0(revoke.unchecked_ref(), REVOKE_AFTER_MS)
-        .map_err(js)?;
-    Ok(file)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_name_keeps_only_its_last_component_without_png() {
-        assert_eq!(file_stem("3-door"), "3-door");
-        assert_eq!(file_stem("3-door.png"), "3-door");
-        assert_eq!(file_stem("../../etc/passwd"), "passwd");
-        assert_eq!(file_stem("shots\\door.png"), "door");
-    }
-
-    #[test]
-    fn an_empty_name_becomes_capture() {
-        for name in ["", ".png", "dir/", "..", "."] {
-            assert_eq!(file_stem(name), "capture", "{name:?}");
-        }
-    }
 
     #[test]
     fn a_png_round_trips_its_pixels() {
@@ -212,39 +181,5 @@ mod tests {
         let mut pending = vec![(1, false), (2, true)];
         assert_eq!(take_leading_done(&mut pending, |&(_, done)| done), []);
         assert_eq!(pending, [(1, false), (2, true)]);
-    }
-
-    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-    mod numbering {
-        use std::{
-            collections::HashSet,
-            path::{Path, PathBuf},
-        };
-
-        use super::super::numbered_path;
-
-        /// Returns the path `numbered_path` picks for `door` in `shots`, with
-        /// `taken` already there.
-        fn pick(taken: &[&str], max: u32) -> Option<PathBuf> {
-            let dir = Path::new("shots");
-            let taken: HashSet<PathBuf> = taken.iter().map(|file| dir.join(file)).collect();
-            numbered_path(dir, "door", max, |path| taken.contains(path))
-        }
-
-        #[test]
-        fn the_first_capture_takes_the_bare_name() {
-            assert_eq!(pick(&[], 10), Some(Path::new("shots").join("door.png")));
-        }
-
-        #[test]
-        fn later_captures_are_numbered_from_2() {
-            assert_eq!(pick(&["door.png"], 10), Some(Path::new("shots").join("door-2.png")));
-            assert_eq!(pick(&["door.png", "door-2.png"], 10), Some(Path::new("shots").join("door-3.png")));
-        }
-
-        #[test]
-        fn past_the_limit_there_is_no_name() {
-            assert_eq!(pick(&["door.png", "door-2.png", "door-3.png"], 3), None);
-        }
     }
 }

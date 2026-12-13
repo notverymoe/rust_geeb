@@ -1,6 +1,6 @@
 # Device loss
 
-**Checked:** 2026-11-25, against wgpu 30.0.2. **For:** B8.
+**Checked:** 2026-11-25, against wgpu 30.0.2. **For:** B5.
 
 ## How wgpu behaves
 

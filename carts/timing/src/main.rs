@@ -494,4 +494,4 @@ impl TimingCart {
     }
 }
 
-geeb_main!(TimingCart);
+geeb_main!(TimingCart, "moe", "notvery", "geeb-timing");

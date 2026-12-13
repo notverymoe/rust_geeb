@@ -5,7 +5,8 @@
 # Usage: scripts/web/serve.sh [cart] [profile]
 #
 # `cart` is a package under `carts/` (default `diagnostics`), and `profile`
-# a cargo profile (default `dev`; `wasm-release` for size measurements).
+# a cargo profile (default `dev`; `wasm-release` for size measurements). The
+# cart's `data/` folder, if it has one, is served at `data/`.
 # Extra cargo features can be passed in `FEATURES`. `SERVE=0` builds into
 # `target/web` without serving, as `scripts/package.sh` does. `ISOLATE=1`
 # serves with the COOP and COEP headers that make the page cross-origin
@@ -32,6 +33,15 @@ wasm-bindgen --target web --no-typescript --out-dir target/web --out-name geeb \
 
 # Deploy, then serve unless SERVE=0.
 cp scripts/web/index.html target/web/
+
+# Link the cart's data folder, if it has one, where the page fetches `/data/`
+# from. It's a link rather than a copy, so edits to the data show on a reload.
+# Every cart builds into `target/web`, so the last cart's link goes first.
+rm -rf target/web/data
+if [ -d "carts/$cart/data" ]; then
+    ln -s "../../carts/$cart/data" target/web/data
+fi
+
 [ "${SERVE:-1}" = 0 ] && exit 0
 
 if [ "${ISOLATE:-0}" = 1 ]; then

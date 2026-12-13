@@ -30,11 +30,16 @@ out="target/package/$cart"
 cargo build -p "$cart"
 SERVE=0 scripts/web/serve.sh "$cart"
 
-# Lay out the package.
+# Lay out the package. The data folder goes beside the binary, where native
+# builds look for it. The web build's data is a link into `carts/`, so `-L`
+# copies what it points to.
 rm -rf "$out"
 mkdir -p "$out/web"
 cp "target/debug/$cart" "$out/"
-cp -r target/web/. "$out/web/"
+if [ -d "carts/$cart/data" ]; then
+    cp -r "carts/$cart/data" "$out/"
+fi
+cp -rL target/web/. "$out/web/"
 
 cat > "$out/run-native.sh" <<EOF
 #!/usr/bin/env sh

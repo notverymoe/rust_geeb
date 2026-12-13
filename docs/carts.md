@@ -10,10 +10,12 @@ Each cart is its own crate under `carts/`, depending on `geeb` as a game would. 
 - **`tester`:** the gamepad tester's first version. It logs every change in player 0's controller each tick (presses and releases with their counts, and analog values once they move by 0.05, or reach rest or full) and every change in the game's focus. It runs windowed. With `geeb/diagnostics` on, an input script drives it unattended ([loop.md](design/loop.md), "Scripted runs").
 - **`timing`:** runs freely, moves a square in whole pixels, stalls on purpose (single slow frames, spread slowdowns, a CPU-bound mode), and dumps each redraw's timing for replay. Its summary also checks `PerfMon`'s average against a replay of the logged frames.
 
-Claude maintains these and the planned diagnostic carts below. [Blackout](target.md), the target, is the maintainer's.
+Each passes `geeb_main!` an identity with `geeb-<cart>` as its application, since on Linux the application alone names its save folder ([files.md](design/files.md)). None has a `data/` folder yet.
+
+Claude maintains these and the planned carts below. [Blackout](target.md), the target, is the maintainer's.
 
 ## Planned
 
 - **Gamepad tester** (after GEEB's MVP, [gamepad-tester.md](features/gamepad-tester.md)): `tester` grown into a live view of every input, with press counts, trigger hysteresis, deadzones before and after, and stick directions, as pads connect and disconnect, on native and in both browsers. It's where per-pad behaviour gets checked, and where device-to-player assignment gets tried.
-- **Save toy** (B5): an idle counter that saves on `Checkpoint`, used to try to break saving: window close, `kill -9`, closing the tab, a backgrounded phone browser.
-- **Load thrasher** (B4): many jobs at once, the same path read repeatedly, jobs dropped mid-load, nested loaders, missing, truncated and corrupt files, and very large images, while watching frame times (especially on web), errors, cancellation and memory.
+- **Save toy** (B4): an idle counter that saves on `Checkpoint`, used to try to break saving: window close, `kill -9`, closing the tab, a backgrounded phone browser.
+- **Load thrasher** (B3): many jobs at once, the same path read repeatedly, jobs dropped mid-load, nested loaders, missing, truncated and corrupt files, and very large images, while watching frame times (especially on web), errors, cancellation and memory.

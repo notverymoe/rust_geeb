@@ -3,6 +3,7 @@
 
 use std::error::Error;
 
+use geeb_core_files::Files;
 use geeb_core_input::InputManager;
 use geeb_core_wgpu::{Frame, FramebufferSizing, GpuState, Presenter};
 use glam::DVec2;
@@ -178,6 +179,7 @@ impl<T: Cart> CartEngine<T> {
         perf_mon: &PerfMon,
         frame_timing: &FrameTiming,
         input_manager: &mut InputManager,
+        files: &Files,
     ) -> Result<Requests, CartStartError> {
         let init = match std::mem::replace(&mut self.state, CartState::Failed) {
             CartState::NotReady(init) => init,
@@ -203,6 +205,7 @@ impl<T: Cart> CartEngine<T> {
             false,
             frame_timing,
             input_manager,
+            files,
         ))?);
         self.presenter = Some(presenter);
         self.timer.reset_at(Timestamp::now_fallback());
@@ -243,6 +246,7 @@ impl<T: Cart> CartEngine<T> {
         perf_mon: &PerfMon,
         frame_timing: &FrameTiming,
         input_manager: &mut InputManager,
+        files: &Files,
     ) -> Option<Requests> {
         let (CartState::Running(cart), Some(presenter)) = (&mut self.state, &mut self.presenter) else {
             return None;
@@ -275,6 +279,7 @@ impl<T: Cart> CartEngine<T> {
             frame.is_some(),
             frame_timing,
             input_manager,
+            files,
         );
 
         if reconfigured {

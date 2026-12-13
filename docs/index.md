@@ -4,7 +4,7 @@ GEEB is a code-only game framework in Rust, in the spirit of Love2D. It's being 
 
 **Start here:** [target.md](target.md) for what's being built, [milestones/overview.md](milestones/overview.md) for the plan, and [design/principles.md](design/principles.md) for how GEEB is shaped.
 
-**Current:** B2, sprites ([overview.md](milestones/overview.md)), not started. What's left is tracked in `todo.md` on the working branch; it's left out of merges.
+**Current:** B2, VFS ([overview.md](milestones/overview.md)), in progress. What's left is tracked in `todo.md` on the working branch; it's left out of merges.
 
 **Source of truth, in order:** the code, `design/`, `milestones/`, `apis/` and `notes/`. `CLAUDE.md` holds the working rules.
 
@@ -30,9 +30,9 @@ GEEB is a code-only game framework in Rust, in the spirit of Love2D. It's being 
   - [rendering.md](design/rendering.md): the framebuffer, the present, HDR, tonemapping.
   - [input.md](design/input.md): the controller and its modes, the event layers, the keyboard and mouse, edges, configuration.
   - [files.md](design/files.md): load jobs, the executor, the VFS and saves.
-  - Still to come: `audio.md` (B6).
+  - Still to come: `audio.md` (B9).
 - **`milestones/`:** [overview.md](milestones/overview.md) has the order, what's done, what's later, and the files each milestone keeps.
-- **`features/`:** feature requests for after the MVP, one per feature set, each written to be filed as a GitHub issue: [local multiplayer](features/local-multiplayer.md), [input shaping](features/input-shaping.md), [layout overrides](features/layout-overrides.md), [the gamepad tester](features/gamepad-tester.md), [player preferences](features/player-preferences.md), [`--help`](features/help.md).
+- **`features/`:** feature requests for after the MVP, one per feature set, each written to be filed as a GitHub issue: [local multiplayer](features/local-multiplayer.md), [input shaping](features/input-shaping.md), [layout overrides](features/layout-overrides.md), [the gamepad tester](features/gamepad-tester.md), [player preferences](features/player-preferences.md), [`--help`](features/help.md), [save export and import](features/save-transfer.md).
 - **`apis/`:** one file per library: pins, API facts, hazards.
 - **`notes/`:** research on platforms and techniques.
 

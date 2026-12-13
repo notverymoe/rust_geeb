@@ -2,11 +2,18 @@
 
 /// Defines the program's `main` function, which runs the given cart.
 ///
-/// Use it once, at the root of the binary:
+/// Use it once, at the root of the binary, with the cart's type and its
+/// identity: a qualifier, an organization and an application name.
 ///
 /// ```ignore
-/// geeb::geeb_main!(MyCart);
+/// geeb::geeb_main!(MyCart, "com", "example", "my-cart");
 /// ```
+///
+/// The identity names where the cart's saves live. Natively, Linux uses the
+/// application name alone, so make it distinctive; Windows nests it under the
+/// organization. On web it keeps carts that share an origin apart. GEEB
+/// stops with a fatal error at startup if the application is empty, or if a
+/// part is `.` or `..` or holds `/`, `\` or `:`.
 ///
 /// `main` calls the cart's [`prepare`](crate::Cart::prepare), installs GEEB's
 /// logger unless the cart installed its own, and runs the event loop until
@@ -16,9 +23,9 @@
 /// the page can use WebGPU.
 #[macro_export]
 macro_rules! geeb_main {
-    ($cart:ty) => {
+    ($cart:ty, $qualifier:literal, $organization:literal, $application:literal) => {
         fn main() {
-            $crate::entry::__private::run::<$cart>(::core::module_path!())
+            $crate::entry::__private::run::<$cart>(::core::module_path!(), $qualifier, $organization, $application)
         }
     };
 }
@@ -36,8 +43,14 @@ pub mod __private {
 
     /// Prepares the cart `T` and runs GEEB until it exits. `cart_module` is
     /// the module `geeb_main!` was invoked in, which names the cart's crate
-    /// for its log level.
-    pub fn run<T: Cart + 'static>(cart_module: &'static str) {
+    /// for its log level; `qualifier`, `organization` and `application` are
+    /// the cart's identity, which names where its files live.
+    pub fn run<T: Cart + 'static>(
+        cart_module: &'static str,
+        qualifier: &'static str,
+        organization: &'static str,
+        application: &'static str,
+    ) {
         #[cfg(all(target_family = "wasm", target_os = "unknown"))]
         crate::logger::install_panic_hook();
 
@@ -53,7 +66,7 @@ pub mod __private {
             return;
         }
 
-        let result = Runtime::start(init, config, Rc::clone(&report));
+        let result = Runtime::start(init, config, Rc::clone(&report), qualifier, organization, application);
 
         if let Err(e) = result {
             report_fatal_err_with(&report, &e);

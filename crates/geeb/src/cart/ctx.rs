@@ -1,6 +1,7 @@
 //! [`CartCtx`], what a cart reaches during a callback, and the requests it
 //! collects for the runtime to apply.
 
+use geeb_core_files::Files;
 use geeb_core_input::{Controller, InputManager, ModularMode};
 use geeb_core_wgpu::{FramebufferSizing, GpuState};
 
@@ -53,7 +54,11 @@ pub struct CartCtx<'a> {
     /// The frame-time statistics, kept by the runtime.
     pub(crate) perf_mon: &'a PerfMon,
 
+    /// The input manager, which holds each player's controller.
     pub(crate) input_manager: &'a InputManager,
+
+    /// The cart's files, owned by the runtime.
+    pub(crate) files: &'a Files,
 
     /// Whether this run draws: a surface texture has been acquired, and
     /// `draw` is called.
@@ -80,6 +85,7 @@ impl<'a> CartCtx<'a> {
         drawn_tick: bool,
         frame_timing: &'a FrameTiming,
         input_manager: &'a InputManager,
+        files: &'a Files,
     ) -> Self {
         #[cfg(not(feature = "diagnostics"))]
         {
@@ -94,6 +100,7 @@ impl<'a> CartCtx<'a> {
             framebuffer,
             perf_mon,
             input_manager,
+            files,
             #[cfg(feature = "diagnostics")]
             drawn_tick,
             #[cfg(feature = "diagnostics")]
@@ -128,7 +135,7 @@ impl<'a> CartCtx<'a> {
     ///
     /// The framebuffer is an `Rgba16Float` texture in display-referred linear
     /// light, where 1.0 is paper white. Its size comes from the
-    /// [`FramebufferSizing`](crate::config::FramebufferSizing): a fixed
+    /// [`FramebufferSizing`]: a fixed
     /// 640×360 by default. GEEB never clears it, so its contents carry over
     /// from the previous draw.
     ///
@@ -260,6 +267,16 @@ impl<'a> CartCtx<'a> {
     #[must_use]
     pub const fn perf_mon(&self) -> &PerfMon {
         self.perf_mon
+    }
+
+    /// Returns the cart's files: `/data/` and `/save/`, and its NVRAM.
+    ///
+    /// Reads and writes return futures that own what they need, so they can
+    /// outlive this callback; poll them each tick with
+    /// [`poll_once`](crate::files::poll_once) until they're ready.
+    #[must_use]
+    pub const fn files(&self) -> &'a Files {
+        self.files
     }
 
     /// Returns whether this run draws. During

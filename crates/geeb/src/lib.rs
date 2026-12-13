@@ -55,6 +55,16 @@ pub mod input {
     pub use geeb_core_input::{Axis, Axis2, Controller, Cursor, Digital, Modular, ModularMode, Pad};
 }
 
+/// The cart's files, through [`CartCtx::files`]: `/data/` and `/save/` in
+/// one namespace, read and written as futures, and the cart's NVRAM, a small
+/// synchronous blob for checkpoints. Paths are in [`files::path`].
+pub mod files {
+    pub use geeb_core_files::{
+        DirBaseNative, DirBaseWeb, Files, FilesError, FilesNativeSettings, FilesResult, FilesSettings,
+        FilesWebSettings, InvalidPathReason, NVRAM_CAP, NvramError, PlatformError, path, poll_once,
+    };
+}
+
 pub use runtime::perfmon::PerfMon;
 
 #[cfg(feature = "capture")]

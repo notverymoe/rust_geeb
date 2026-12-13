@@ -52,4 +52,4 @@ impl Cart for IdleCart {
     }
 }
 
-geeb_main!(IdleCart);
+geeb_main!(IdleCart, "moe", "notvery", "geeb-idle");

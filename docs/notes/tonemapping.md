@@ -1,6 +1,6 @@
 # Tonemapping
 
-**Checked:** 2026-11-27. **For:** B9, which ships one simple curve; the rest are compared later on Blackout's lit scene.
+**Checked:** 2026-11-27. **For:** B7, which ships one simple curve; the rest are compared later on Blackout's lit scene.
 
 ## Requirements
 

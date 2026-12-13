@@ -15,6 +15,7 @@ version = "0.1.0"
 geeb = { version = "0.1.0", path = "crates/geeb" }
 geeb-core-wgpu = { version = "0.1.0", path = "crates/geeb_core_wgpu" }
 geeb-core-input = { version = "0.1.0", path = "crates/geeb_core_input" }
+geeb-core-files = { version = "0.1.0", path = "crates/geeb_core_files" }
 
 # Logging. GEEB logs through `log`. The `tracing` entry exists only so
 # `geeb` can turn on tracing's log bridge for winit's events.
@@ -41,6 +42,7 @@ keyboard-types = { version = "0.8.3", default-features = false }
 png = { version = "0.18.1", default-features = false }
 basisu = { version = "=0.1.0", default-features = false, features = ["std", "zstd"] }
 gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
+relative-path = { version = "2.1.0", default-features = false, features = ["std", "alloc"] }
 
 # Diagnostics only: the input script's format, RON read through serde.
 serde = { version = "1.0.230", default-features = false, features = ["std", "derive"] }
@@ -48,6 +50,7 @@ ron = { version = "0.12.3", default-features = false, features = ["std"] }
 
 # Native only. Drives the async GPU request to completion.
 pollster = { version = "1.0", default-features = false }
+directories = { version = "6.0.0", default-features = false }
 
 # Web only. wasm-bindgen is pinned exactly because wasm-bindgen-cli must match it.
 wasm-bindgen = { version = "=0.2.130" }
