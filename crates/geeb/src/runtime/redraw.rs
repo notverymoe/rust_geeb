@@ -125,10 +125,10 @@ impl<T: Cart + 'static> Runtime<T> {
     /// requested if the surface can present, so the next redraw draws this
     /// tick's update.
     ///
-    /// A fallback tick at least half of `max_dt` after the last present, or
-    /// before any present, means nothing was drawing, so it empties the
-    /// frame-time statistics. One sooner than that follows a hitch, which
-    /// the statistics keep.
+    /// A fallback tick long after the last present, or before any present,
+    /// means nothing was drawing, so it empties the frame-time statistics.
+    /// One sooner than that follows a hitch or a slow frame, which the
+    /// statistics keep.
     pub(super) fn on_tick(&mut self, event_loop: &dyn ActiveEventLoop) {
         #[cfg(feature = "diagnostics")]
         self.run_scripted_input(event_loop);
@@ -139,9 +139,7 @@ impl<T: Cart + 'static> Runtime<T> {
             return;
         };
         let fallback_at = Timestamp::now_fallback();
-        if self.last_present.is_none() || fallback_at.since(self.last_present.unwrap()) >= self.cart.max_dt() / 2 {
-            self.perf_mon.reset();
-        }
+        self.perf_mon.note_fallback_tick(fallback_at, self.last_present, self.cart.max_dt());
 
         Self::update_input(
             self.window.as_deref(),
