@@ -1,6 +1,6 @@
 # shadows
 
-Stencil shadow volumes for convex brushes, in the style of Doom 3, with a fly camera. Brushes are plane sets, as a TrenchBroom map gives them. Each brush's shadow from a bounded point light is built as another plane set, so it's a closed convex hull with no extrusion to infinity.
+Stencil shadow volumes for convex brushes, the technique Doom 3 shipped, with a fly camera. Brushes are plane sets, as a TrenchBroom map gives them. Doom 3 extruded each caster's silhouette to infinity; here each brush's shadow from a bounded point light is built as another plane set instead, so it's a closed convex hull clipped to the light's box.
 
 World space is right-handed and Z-up, like TrenchBroom and Blender, so map coordinates need only a scale. Depth follows wgpu's 0..1 range with reversed Z and an infinite far plane.
 
@@ -48,15 +48,31 @@ It strikes every 6 to 14 seconds, or on R, with three quick pulses that fade ove
 
 ## Framebuffer sizing
 
-Tab cycles GEEB's default 640×360 fixed framebuffer, then window-sized ones at render scales 0.5, 1, 1.5 and 2. A window-sized framebuffer is the window's size times the scale, with the window's aspect, bilinearly filtered onto the surface; it follows resizes. Each change replaces the framebuffer, and the cart rebuilds its own targets on `FramebufferReconfigured`.
+The cart starts with a window-sized framebuffer at render scale 1, the display's own resolution. Tab cycles on to 1.5 and 2, GEEB's default 640×360 fixed framebuffer, then 0.5 and back to 1. A window-sized framebuffer is the window's size times the scale, with the window's aspect, bilinearly filtered onto the surface; it follows resizes. Each change replaces the framebuffer, and the cart rebuilds its own targets on `FramebufferReconfigured`.
 
-Backquote logs the average frame time every 2 seconds, until pressed again, with the shadow-volume triangles drawn per frame: split into z-pass and z-fail, and the moving light's share. Fill is what volumes really cost, but GPU timing needs timestamp queries, an optional feature GEEB doesn't request; triangles at least track the volumes' size and number.
+Backquote logs the average frame time every 2 seconds, until pressed again, with the shadow-volume triangles drawn per frame: split into z-pass and z-fail, and the moving light's share. The average is GEEB's, which stays empty below about 19 fps; benchmarking (below) still measures there. Fill is what volumes really cost, but GPU timing needs timestamp queries, an optional feature GEEB doesn't request; triangles at least track the volumes' size and number.
 
 ## Frame capture
 
 Natively, the cart can render viewpoints into PNG files and exit, for checking the render without a person at the screen (`capture.rs`, through GEEB's frame capture). Setting `SHADOWS_CAPTURE` to anything turns it on, and GEEB writes the files into `GEEB_CAPTURE_DIR`, or `captures` in the working directory, numbering a name that's already there. It runs with a fixed 960×540 framebuffer, the headless example's size, so its viewpoints 1 to 6 compare directly with the example's output. Further variables pick the viewpoints, a camera pose as the pose key logs it, a debug view, how far to move the moving light and movers on, and a moment of a lightning strike to hold; the module docs list them. The window still has to be on screen, since frames are only drawn when the surface is.
 
 The capture is the framebuffer encoded to sRGB, as the present encodes it, so it shows nothing of scaling or frame pacing.
+
+## Benchmarking
+
+Natively, `SHADOWS_BENCH=<seconds>` holds each viewpoint for that long after a 2-second warm-up, logs its average and slowest frame, then exits (`bench.rs`). It runs at a fixed framebuffer, 3840×2160 unless `SHADOWS_BENCH_SIZE` gives another as `WIDTHxHEIGHT`, and `SHADOWS_VIEWPOINTS` picks the viewpoints as for capture. The moving light and the movers keep moving, and the lightning stays dark. Frame times come from the cart's own draws, not GEEB's average, which empties itself below about 19 fps. They include waiting on the present, so compare at a size where the GPU is the bottleneck.
+
+## The mall
+
+`SHADOWS_SCENE=mall` swaps the room for a scene of many lamps (`mall.rs`), here and in [shadows_hybrid](../shadows_hybrid/README.md): an abandoned mall's hall, four storeys around a void under an open skylight frame, with walkways in front of six shops a side a storey. Each shop's empty display has a lamp behind it, 48 in all, throwing light out across the hall. Railings give 360 balusters, among about 690 brushes. The lightning flashes down through the skylight frame, and the moving light is a patrol lamp on the ground floor. It has six viewpoints of its own, and no movers. `room`, the default, is the scene described everywhere else in this README.
+
+Its lamps' boxes end exactly at their ceilings and the shops' back walls, which exposed a bug every cart had: interpolating a position from vertices lying on a box's boundary lands a hair either side of it, and the light dropped out in specks. Every light now reaches a centimetre past its box (`BOX_SLACK` in `scene.wgsl`).
+
+## The enclosure
+
+Six slabs close the scene in, ceiling and floor included (`enclosure` in `scene.rs`), around every brush, light and viewpoint, the lightning and the lift's viewpoint included. They receive light and cast nothing: every light is inside them, so their shadows would fall outside, and casting would cost each light a cap the size of the walls. A test checks that everything stays inside.
+
+They're there for measuring. Without them most of the screen was void, cleared to infinite depth, and shadow volume fragments over it had nothing to fail the depth test against, so none were rejected early. That measured how far volumes spill into empty space, which an enclosed level never shows.
 
 ## Movers
 
@@ -77,13 +93,13 @@ Every 2 seconds it logs the average time a rebuild took, from the first volume b
 2. `src/shadow.rs`: one brush's shadow volume for one light.
 3. `src/surface.rs`: brush faces as drawable surfaces, the level build's output: polygons, then triangles with normals and UVs.
 4. `src/tjunction.rs`: the level build step that closes T-junction cracks.
-5. `src/texture.rs`: planar UVs, fixed per face corner before welding.
+5. `src/texture.rs`: planar UVs, fixed per face corner before welding. `src/material.rs`: the carpet every surface wears, decoded and mipmapped at start.
 6. `src/main.rs`: the cart: level build, then the frame, step by step. It reads as the algorithm alone.
 7. `src/camera.rs`: the fly camera, its projection and its near-plane pyramid.
-8. `src/moving.rs`: the moving light and its rebuild cost. `src/lightning.rs`: the lightning's flashes. `src/movers.rs`: the door and the lift. `src/capture.rs`: frame capture.
+8. `src/moving.rs`: the moving light and its rebuild cost. `src/lightning.rs`: the lightning's flashes. `src/movers.rs`: the door and the lift. `src/capture.rs` and `src/bench.rs`: frame capture and benchmarking.
 9. `src/renderer.rs`: the wgpu side, with each object's important options documented. Notes marked "wgpu:" are choices the API forces.
-10. `src/scene.wgsl`, `src/composite.wgsl`: shaders.
-11. `src/scene.rs`: the test scene. Each piece is there to show one behaviour.
+10. `src/scene.wgsl`: shaders.
+11. `src/scene.rs`: the test scene. Each piece is there to show one behaviour. `src/mall.rs`: the mall, for many lamps.
 
 ## The algorithm
 
@@ -107,8 +123,9 @@ All three are half-spaces, so the volume is their intersection, built by the sam
 1. Base pass: draw every surface once, laying down depth and ambient.
 2. For each light, inside the screen rectangle its box covers:
    1. Count volumes into stencil. Z-pass counts volume faces in front of the visible surface: cheap, but wrong if the eye is inside a volume or the near plane cuts one. Volumes touching the camera's near-plane pyramid (a bounds test, then a SAT test) use z-fail instead, which counts faces behind the surface. Both add into the same count. Each volume's front cap and the rest are draws of their own ranges, with depth biases of their own (below), so neither split costs uploads.
-   2. Shade the light where the count is zero, depth `Equal` against the base pass, into a float scratch target.
-   3. Add the scratch target into the frame. Per-light post-processing would go between 2 and 3.
+   2. Add the light into the frame where the count is zero, depth `Equal` against the base pass. The stencil test increments the count as it passes, so a sample two coplanar faces both reach, as hidden faces between bricks can on a shared edge, is lit once.
+
+A float scratch target per light, added into the frame by a pass of its own, was dropped: at 4K it cost a target clear, an extra pass and a read and blend over the light's whole screen rectangle per light, and the moving light's covers the screen. Per-light post-processing would need it back.
 
 ## Robustness decisions
 
@@ -135,7 +152,7 @@ The headless version used `Depth32FloatStencil8`, an optional feature. GEEB requ
 
 Where a brick's long edge has its neighbours' corners lying on it, those corners aren't its own vertices. After snapping to the rasterizer's subpixel grid they no longer lie exactly on the edge, and isolated pixels are covered by neither side. Shadow volumes are unaffected, because each one is closed on its own.
 
-`tjunction.rs` runs once when the level loads. For every face edge it finds every brush corner lying strictly inside that edge (within `ON_EDGE`, 1/1024) and inserts it, at the corner's own position, so both sides of the seam share the exact same vertices. `surface.rs` then triangulates each polygon as a fan from its centroid: a fan from a corner would produce zero-area triangles along any edge that gained collinear vertices.
+`tjunction.rs` runs once when the level loads. For every face edge it finds every brush corner lying strictly inside that edge (within `ON_EDGE`, 1/1024) and inserts it, at the corner's own position, so both sides of the seam share the exact same vertices. `surface.rs` then triangulates each polygon as a fan from its centre, the corners' average: a fan from a corner would produce zero-area triangles along any edge that gained collinear vertices.
 
 Why this fix:
 
@@ -152,16 +169,20 @@ Measured in the headless version against the same wall built as one brush, the c
 
 Growing every face slightly in its own plane was tried and dropped: at each convex edge the grown face pokes past its neighbour, so hidden faces between bricks showed through, which was worse.
 
-## UVs and the checkerboard
+## UVs and the material
 
-Surfaces carry UVs from a paraxial planar projection (`texture.rs`), the default a Valve 220 face gets before a mapper aligns it. Each face corner's UV is fixed once, from the corner as the brush's planes put it, before snapping moves it by up to half a grid step. The texture stays where the brush was authored, and differs from the drawn corners by no more than the snap moved them, under 0.7 mm (`welding_warps_textures_by_less_than_a_step`). It's taken in the brush's own frame: the world for a static brush, its rest place for a mover, so the door's and the lift's checkerboards travel with them instead of sliding across them. Vertices inserted by the T-junction step take the UV at their place along the edge, and the checkerboard runs unbroken across every brick of the wall.
+Surfaces carry UVs from a paraxial planar projection (`texture.rs`), the default a Valve 220 face gets before a mapper aligns it. Each face corner's UV is fixed once, from the corner as the brush's planes put it, before snapping moves it by up to half a grid step. The texture stays where the brush was authored, and differs from the drawn corners by no more than the snap moved them, under 0.7 mm (`welding_warps_textures_by_less_than_a_step`). It's taken in the brush's own frame: the world for a static brush, its rest place for a mover, so the door's and the lift's textures travel with them instead of sliding across them. Vertices inserted by the T-junction step take the UV at their place along the edge, and the texture runs unbroken across every brick of the wall.
 
-`CHECKERBOARD` in `renderer.rs` (on by default) modulates albedo by a low-contrast checkerboard. It reaches the shader as a WGSL `override` constant, so turning it off compiles the branch away. The checkerboard is box-filtered with screen-space derivatives, so distant floors fade to grey instead of shimmering.
+Every surface wears one material, a carpet (Carpet004 from [ambientCG](https://ambientcg.com/), CC0), for a realistic shading load. Its colour and normal maps are built in with `include_bytes!`, baked from the 1024² originals down to 512², 8-bit RGB, about 1 MB together (`textures/`). [shadows_hybrid](../shadows_hybrid/README.md) builds in this same copy. At start, `material.rs` decodes them and builds full mip chains on the CPU, since wgpu has no mip generation: colour is averaged in linear light, normals as vectors, renormalised. They're sampled trilinearly with 8× anisotropy. Lighting is Lambert on the bent normal; roughness, occlusion and displacement aren't used.
+
+The vertex format carries no tangents. The projection fixes them: across a face, u grows along the world axis it keeps for u, slid along the dropped axis back onto the face's plane, and likewise v (`paraxial_frame` in `scene.wgsl`). The normal map is the DirectX-convention one, whose green points down the image, because WebGPU's v does too.
+
+`CHECKERBOARD` in `renderer.rs` (off by default) modulates albedo by a low-contrast checkerboard. It reaches the shader as a WGSL `override` constant, so turning it off compiles the branch away. The checkerboard is box-filtered with screen-space derivatives, so distant floors fade to grey instead of shimmering.
 
 The edge overlay (toggled in the cart) darkens every surface polygon's sides over the finished frame, so individual bricks are visible, with a break at every corner, including those the T-junction step inserted. It draws the surfaces again rather than lines (`fs_edges` in `scene.wgsl`). Each vertex carries a weight that is 0 along its triangle's polygon side and 1 at the fan's centre, and the weight divided by its change across a pixel gives the distance to the side in pixels, so the line keeps its width at any angle. The pass tests depth `Equal` against the base pass, as the light pass does, so a line is exactly as deep as its surface. Lines drawn over the surfaces were nudged toward the camera instead, and at a glancing angle, where depth changes by more than the nudge across one pixel, they broke into dashes.
 
 ## MSAA
 
-`SAMPLE_COUNT` in `renderer.rs` (1 by default, so raster artefacts stay visible; 4 enables it). With MSAA the frame is a multisampled target of the cart's own, which every pass that writes it resolves into GEEB's framebuffer. Depth and stencil are per sample, so volumes count per sample and shadow edges are antialiased like geometry edges. The composite pass reads the scratch target per sample.
+`SAMPLE_COUNT` in `renderer.rs`: 1 by default, so raster artefacts stay visible; 4 enables it. With MSAA the frame is a multisampled target of the cart's own, resolved into GEEB's framebuffer once, by an empty pass at the end of the frame. A resolve covers the whole target whatever the pass drew, so resolving in every pass that writes the frame cost a full 4K read and write per light. Depth and stencil are per sample, so volumes count per sample and shadow edges are antialiased like geometry edges. The shader runs once per pixel, though, and a pixel's centre can lie past the edge of a triangle that only partly covers it: outside the scene, or outside the light's box, which masks the light off along the scene's boundary. So the world position is interpolated at the centroid of the covered samples instead (`centroid` in `scene.wgsl`), which always lies on the triangle.
 
 Note for HDR: a hardware resolve averages linear HDR before tonemapping, which undoes antialiasing on high-contrast edges. A real renderer should resolve in a shader, weighting samples by `1 / (1 + luma)`.

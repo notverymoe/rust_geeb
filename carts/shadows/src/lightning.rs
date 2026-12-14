@@ -1,9 +1,10 @@
-//! Lightning outside the barred window: a very bright, distant light that
-//! flashes now and then, throwing the bars' thin shadows across the room.
+//! Lightning: a very bright, distant light that flashes now and then,
+//! through the room's barred window, throwing the bars' thin shadows across
+//! it, or down through the mall's skylight frame (`scene::lightning`).
 //!
-//! Its volumes never change, since the light never moves, so only its
-//! colour is rewritten, and only while a flash is fading. Between flashes
-//! the colour is zero, and the cart skips the light altogether.
+//! It never moves, so its volumes never change: only its colour does, and
+//! only while a flash is fading. Between flashes the colour is zero, and the
+//! cart skips the light altogether.
 
 use crate::scene;
 use crate::shadow::PointLight;
@@ -46,7 +47,7 @@ impl Lightning {
 
     /// The light as it is now.
     pub(crate) fn light(&self) -> PointLight {
-        let mut light = scene::lightning();
+        let mut light = scene::active().lightning();
         light.colour *= self.brightness;
         light
     }

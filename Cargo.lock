@@ -1456,6 +1456,18 @@ dependencies = [
  "geeb",
  "glam",
  "log",
+ "png",
+]
+
+[[package]]
+name = "shadows_hybrid"
+version = "0.1.0"
+dependencies = [
+ "geeb",
+ "glam",
+ "log",
+ "png",
+ "pollster",
 ]
 
 [[package]]

@@ -306,8 +306,10 @@ impl ConvexHull {
     }
 
     /// Fan-triangulated faces as triangle soup, wound counter-clockwise
-    /// seen from outside. Triangles are emitted as they are; larger faces
-    /// fan from their centre, as brush surfaces do (`surface.rs`).
+    /// seen from outside. Larger faces fan from their centre, the corners'
+    /// average, as brush surfaces do (`surface.rs`). Triangles are emitted
+    /// whole: surfaces fan those too, for the edge overlay, but a triangle
+    /// is always planar, so the two differ only by rounding.
     ///
     /// The fans must match because snapping can leave a turned face
     /// slightly non-planar, so different triangulations of the same corners

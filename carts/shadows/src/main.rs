@@ -49,16 +49,20 @@
 //! 4. `tjunction.rs`: a level build step that makes surfaces watertight
 //!    where brushes meet.
 //! 5. `texture.rs`: planar UVs, fixed per face corner before welding.
+//!    `material.rs`: the carpet every surface wears.
 //! 6. This file: the level build, then the frame, step by step.
 //! 7. `camera.rs`: the fly camera, its projection and its near-plane
 //!    pyramid.
 //! 8. `moving.rs`: the moving light and its rebuild cost. `lightning.rs`:
 //!    the lightning's flashes. `movers.rs`: the door and the lift.
-//!    `capture.rs`: scripted frame capture of viewpoints, natively.
+//!    `capture.rs` and `bench.rs`: scripted frame capture and benchmarking
+//!    of viewpoints, natively.
 //! 9. `renderer.rs`: the wgpu side. Every GPU object is built there, with
 //!    its important options documented, so this file reads as the
 //!    algorithm alone.
-//! 10. `scene.wgsl`, `composite.wgsl`: shaders.
+//! 10. `scene.wgsl`: shaders.
+//! 11. `scene.rs` and `mall.rs`: the two scenes, `SHADOWS_SCENE` choosing.
+//!     Each piece of the room is there to show one behaviour.
 //!
 //! The frame:
 //!
@@ -70,17 +74,20 @@
 //!     Volumes the camera's near plane might touch use z-fail counting,
 //!     the rest the cheaper z-pass. Front caps, which lie on their
 //!     casters' lit faces, are drawn with a depth bias of their own.
-//!   - Shade the light where the count is zero, into a scratch target.
-//!   - Add the scratch target into the frame. Per-light post-processing
-//!     would read the scratch target between these two steps.
+//!   - Add the light into the frame where the count is zero, each sample
+//!     once.
 
 #![forbid(unsafe_code)]
 
+#[cfg(not(target_arch = "wasm32"))]
+mod bench;
 mod camera;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
 mod hull;
 mod lightning;
+mod mall;
+mod material;
 mod movers;
 mod moving;
 mod renderer;
@@ -111,7 +118,7 @@ use surface::SurfaceMesh;
 const FRAME_TIME_PERIOD: Duration = Duration::from_secs(2);
 
 /// The framebuffer sizes the cart cycles through: GEEB's default, then the
-/// window's size at increasing scales.
+/// window's size at increasing scales. It starts at [`START_SIZING`].
 fn sizings() -> [FramebufferSizing; 5] {
     [
         FramebufferSizing::default(),
@@ -121,6 +128,10 @@ fn sizings() -> [FramebufferSizing; 5] {
         FramebufferSizing::Window { render_scale: 2.0 },
     ]
 }
+
+/// The index into [`sizings`] the cart starts at: the window's own size,
+/// render scale 1, so the scene is drawn at the display's resolution.
+const START_SIZING: usize = 2;
 
 /// What the frame shows in place of, or over, the lit scene.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -162,8 +173,11 @@ struct Shadows {
     /// The static brushes, then the movers' brushes where they are now.
     brushes: Vec<ConvexHull>,
     movers: Vec<Mover>,
-    /// The static lights, then the lightning, then the moving light.
+    /// The static lights, then the lightning, then the moving light, each
+    /// fitted to `bounds` (`PointLight::fitted`).
     lights: Vec<PointLight>,
+    /// The bounds of every brush, wherever it moves, as `(min, max)`.
+    bounds: (DVec3, DVec3),
     /// Per light, per brush: the brush's shadow volume, `None` where it
     /// casts nothing into the light's box.
     volumes: Vec<Vec<Option<ShadowVolume>>>,
@@ -173,7 +187,7 @@ struct Shadows {
     lightning: Lightning,
     renderer: Renderer,
     camera: FlyCamera,
-    /// Index into [`scene::viewpoints`] of the last viewpoint jumped to.
+    /// Index into the scene's viewpoints of the last viewpoint jumped to.
     viewpoint: usize,
     /// Whether the edge overlay is drawn.
     edges: bool,
@@ -189,6 +203,9 @@ struct Shadows {
     /// The frame capture in progress, which replaces the controls.
     #[cfg(not(target_arch = "wasm32"))]
     capture: Option<capture::Capture>,
+    /// The benchmark in progress, which replaces the controls.
+    #[cfg(not(target_arch = "wasm32"))]
+    bench: Option<bench::Bench>,
 }
 
 impl Cart for Shadows {
@@ -196,9 +213,16 @@ impl Cart for Shadows {
         #[cfg(not(target_arch = "wasm32"))]
         let capture = capture::Settings::from_env();
         #[cfg(not(target_arch = "wasm32"))]
-        let framebuffer = if capture.is_some() { capture::FRAMEBUFFER } else { FramebufferSizing::default() };
+        let bench = bench::Settings::from_env();
+        // Capture wins over benchmarking, with its own fixed size.
+        #[cfg(not(target_arch = "wasm32"))]
+        let framebuffer = match (&capture, &bench) {
+            (Some(_), _) => capture::FRAMEBUFFER,
+            (None, Some(bench)) => bench.framebuffer,
+            (None, None) => sizings()[START_SIZING],
+        };
         #[cfg(target_arch = "wasm32")]
-        let framebuffer = FramebufferSizing::default();
+        let framebuffer = sizings()[START_SIZING];
 
         let config = CartConfig {
             window: WindowSettings {
@@ -217,6 +241,8 @@ impl Cart for Shadows {
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(settings) = capture {
                     cart.start_capture(ctx, &settings);
+                } else if let Some(settings) = bench {
+                    cart.bench = Some(bench::Bench::new(&settings, scene::active().viewpoints().len()));
                 }
                 Ok(cart)
             }),
@@ -245,16 +271,14 @@ impl Cart for Shadows {
     fn tick(&mut self, ctx: &mut CartCtx<'_>, dt: Duration) {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(capture) = &mut self.capture {
-            // The index past the scene's viewpoints is `SHADOWS_CAMERA`'s.
-            let name = |index: usize| {
-                scene::viewpoints()
-                    .get(index)
-                    .map_or_else(|| "camera".to_owned(), |(name, _)| name.replace(' ', "_").replace('\'', ""))
-            };
-            match capture.tick(name) {
+            match capture.tick(viewpoint_name) {
                 capture::Step::Jump(index) => {
-                    let camera =
-                        scene::viewpoints().into_iter().nth(index).map(|(_, camera)| camera).or(capture.camera());
+                    let camera = scene::active()
+                        .viewpoints()
+                        .into_iter()
+                        .nth(index)
+                        .map(|(_, camera)| camera)
+                        .or(capture.camera());
                     if let Some(camera) = camera {
                         self.camera.jump_to(camera);
                     }
@@ -262,6 +286,23 @@ impl Cart for Shadows {
                 capture::Step::Wait => {}
                 capture::Step::Done => ctx.exit(),
             }
+            return;
+        }
+
+        // Benchmarking: each viewpoint in turn, with the moving light and the
+        // movers moving and the lightning dark, for steady frames.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(bench) = &mut self.bench {
+            match bench.tick(Instant::now(), viewpoint_name) {
+                bench::Step::Jump(index) => {
+                    if let Some((_, camera)) = scene::active().viewpoints().into_iter().nth(index) {
+                        self.camera.jump_to(camera);
+                    }
+                }
+                bench::Step::Wait => {}
+                bench::Step::Done => ctx.exit(),
+            }
+            self.advance_motion(ctx.queue(), dt);
             return;
         }
 
@@ -276,7 +317,7 @@ impl Cart for Shadows {
 
         let jumps = i64::from(controller.dir.east.presses) - i64::from(controller.dir.west.presses);
         if jumps != 0 {
-            let mut viewpoints = scene::viewpoints();
+            let mut viewpoints = scene::active().viewpoints();
             self.viewpoint = (self.viewpoint as i64 + jumps).rem_euclid(viewpoints.len() as i64) as usize;
             let (name, camera) = viewpoints.swap_remove(self.viewpoint);
             log::info!("shadows: viewpoint {}, {name}", self.viewpoint + 1);
@@ -288,25 +329,14 @@ impl Cart for Shadows {
             log::info!("shadows: motion {}", if self.paused { "paused" } else { "running" });
         }
         if !self.paused {
-            // Movers first, so the moving light's rebuild sees them where
-            // they are now.
-            for mover in 0..self.movers.len() {
-                if self.movers[mover].advance(dt.as_secs_f64()) {
-                    self.move_mover(ctx.queue(), mover);
-                }
-            }
-            if self.moving.advance(dt.as_secs_f64()) {
-                self.rebuild_moving_light(ctx.queue());
-            }
+            self.advance_motion(ctx.queue(), dt);
         }
 
         if controller.face.west.presses > 0 {
             self.lightning.strike();
         }
         if self.lightning.advance(dt.as_secs_f64()) {
-            let light = self.lightning.light();
-            self.renderer.write_light(ctx.queue(), self.lightning.index, &light);
-            self.lights[self.lightning.index] = light;
+            self.update_lightning(ctx.queue());
         }
 
         if controller.face.east.presses > 0 {
@@ -404,26 +434,19 @@ impl Cart for Shadows {
             }
             z_fail_count += z_fail.len();
 
-            {
-                let mut pass = frame.light_pass(index, scissor);
-                let z_pass_triangles = u64::from(pass.count_volumes(&z_pass, Counting::ZPass));
-                let z_fail_triangles = u64::from(pass.count_volumes(&z_fail, Counting::ZFail));
-                tally.z_pass += z_pass_triangles;
-                tally.z_fail += z_fail_triangles;
-                if index == self.moving.index {
-                    tally.moving += z_pass_triangles + z_fail_triangles;
-                }
-                if self.view == DebugView::Counts {
-                    pass.show_count();
-                } else {
-                    pass.shade_unshadowed();
-                }
+            let mut pass = frame.light_pass(index, scissor);
+            let z_pass_triangles = u64::from(pass.count_volumes(&z_pass, Counting::ZPass));
+            let z_fail_triangles = u64::from(pass.count_volumes(&z_fail, Counting::ZFail));
+            tally.z_pass += z_pass_triangles;
+            tally.z_fail += z_fail_triangles;
+            if index == self.moving.index {
+                tally.moving += z_pass_triangles + z_fail_triangles;
             }
-
-            // Per-light post-processing would go here, reading the scratch
-            // target before it is added.
-
-            frame.add_light(scissor);
+            if self.view == DebugView::Counts {
+                pass.show_count();
+            } else {
+                pass.shade_unshadowed();
+            }
 
             if self.view == DebugView::Volumes {
                 debug_volumes.push((index, z_pass, Counting::ZPass));
@@ -437,10 +460,15 @@ impl Cart for Shadows {
         if self.edges {
             frame.edges();
         }
+        frame.finish();
 
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(capture) = &mut self.capture {
             capture.draw(ctx);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(bench) = &mut self.bench {
+            bench.draw(Instant::now());
         }
 
         if z_fail_count != self.z_fail_count {
@@ -454,14 +482,19 @@ impl Shadows {
     /// Builds the level, uploads it, and places the camera at the first
     /// viewpoint.
     fn new(ctx: &CartCtx<'_>) -> Self {
-        let mut brushes = scene::brushes();
+        let scene = scene::active();
+        log::info!("shadows: {scene:?} scene");
+        let mut brushes = scene.brushes();
         let statics = brushes.len();
-        let movers = scene::movers(statics);
-        let mut lights = scene::lights();
+        let movers = scene.movers(statics);
+        let enclosure = scene.enclosure();
+        let bounds = scene_bounds(brushes.iter().chain(&enclosure), &movers);
+        let mut lights = scene.lights();
         let lightning = Lightning::new(lights.len());
         lights.push(lightning.light());
         let moving = MovingLight::new(lights.len());
         lights.push(moving.light());
+        let lights: Vec<PointLight> = lights.into_iter().map(|light| light.fitted(bounds)).collect();
 
         // Level build: everything below depends only on the level, not on
         // the camera, so it runs once at load.
@@ -471,6 +504,11 @@ impl Shadows {
         // then triangulated with normals and UVs.
         let mut surfaces = surface::brush_faces(&brushes);
         tjunction::insert_corners(&mut surfaces, &brushes);
+        // The enclosure's slabs meet only each other, and it receives light
+        // without casting, so it joins the surfaces and nothing else.
+        let mut walls = surface::brush_faces(&enclosure);
+        tjunction::insert_corners(&mut walls, &enclosure);
+        surfaces.extend(walls);
         let mesh = SurfaceMesh::new(&surfaces);
 
         // Movers join the brushes after that step: their edges slide past
@@ -516,19 +554,27 @@ impl Shadows {
             volumes.iter().flatten().flatten().count(),
         );
 
-        let mut renderer =
-            Renderer::new(ctx.device(), &mesh, &mover_meshes, &lights, &capacities, ctx.framebuffer().texture());
+        let mut renderer = Renderer::new(
+            ctx.device(),
+            ctx.queue(),
+            &mesh,
+            &mover_meshes,
+            &lights,
+            &capacities,
+            ctx.framebuffer().texture(),
+        );
         for (light, light_volumes) in volumes.iter().enumerate() {
             for (brush, volume) in light_volumes.iter().enumerate() {
                 renderer.write_volume(ctx.queue(), light, brush, volume.as_ref());
             }
         }
 
-        let (_, camera) = scene::viewpoints().swap_remove(0);
+        let (_, camera) = scene::active().viewpoints().swap_remove(0);
         Self {
             brushes,
             movers,
             lights,
+            bounds,
             volumes,
             moving,
             paused: false,
@@ -538,12 +584,28 @@ impl Shadows {
             viewpoint: 0,
             edges: true,
             view: DebugView::Off,
-            sizing: 0,
+            sizing: START_SIZING,
             frame_time_logged: None,
             volume_tally: VolumeTally::default(),
             z_fail_count: 0,
             #[cfg(not(target_arch = "wasm32"))]
             capture: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            bench: None,
+        }
+    }
+
+    /// Moves the movers and the moving light on by `dt`.
+    fn advance_motion(&mut self, queue: &wgpu::Queue, dt: Duration) {
+        // Movers first, so the moving light's rebuild sees them where
+        // they are now.
+        for mover in 0..self.movers.len() {
+            if self.movers[mover].advance(dt.as_secs_f64()) {
+                self.move_mover(queue, mover);
+            }
+        }
+        if self.moving.advance(dt.as_secs_f64()) {
+            self.rebuild_moving_light(queue);
         }
     }
 
@@ -556,23 +618,20 @@ impl Shadows {
             Some("counts") => self.view = DebugView::Counts,
             Some(other) => log::warn!("shadows: no debug view {other:?}; use volumes or counts"),
         }
-        if settings.advance > 0.0 {
-            for mover in 0..self.movers.len() {
-                if self.movers[mover].advance(settings.advance) {
-                    self.move_mover(ctx.queue(), mover);
-                }
-            }
-            if self.moving.advance(settings.advance) {
-                self.rebuild_moving_light(ctx.queue());
-            }
-        }
+        self.advance_motion(ctx.queue(), Duration::from_secs_f64(settings.advance));
         if let Some(since) = settings.strike {
             self.lightning.hold_at(since);
-            let light = self.lightning.light();
-            self.renderer.write_light(ctx.queue(), self.lightning.index, &light);
-            self.lights[self.lightning.index] = light;
+            self.update_lightning(ctx.queue());
         }
-        self.capture = Some(capture::Capture::new(settings, scene::viewpoints().len()));
+        self.capture = Some(capture::Capture::new(settings, scene::active().viewpoints().len()));
+    }
+
+    /// Writes the lightning as it is now: its colour changes as a flash
+    /// fades, and its volumes never do.
+    fn update_lightning(&mut self, queue: &wgpu::Queue) {
+        let light = self.lightning.light().fitted(self.bounds);
+        self.renderer.write_light(queue, self.lightning.index, &light);
+        self.lights[self.lightning.index] = light;
     }
 
     /// Moves mover `index`'s brush to where it is now, rewrites its
@@ -593,7 +652,7 @@ impl Shadows {
     /// is now, and writes each into its own slot, then the light itself.
     fn rebuild_moving_light(&mut self, queue: &wgpu::Queue) {
         let started = Instant::now();
-        let light = self.moving.light();
+        let light = self.moving.light().fitted(self.bounds);
         let index = self.moving.index;
         let mut built = 0;
         for (brush, (hull, volume)) in self.brushes.iter().zip(&mut self.volumes[index]).enumerate() {
@@ -605,6 +664,17 @@ impl Shadows {
         self.lights[index] = light;
         self.moving.record(started.elapsed(), built);
     }
+}
+
+/// Viewpoint `index`'s name, for files and logs: spaces become underscores
+/// and apostrophes go. The index past the scene's viewpoints is
+/// `SHADOWS_CAMERA`'s.
+#[cfg(not(target_arch = "wasm32"))]
+fn viewpoint_name(index: usize) -> String {
+    scene::active()
+        .viewpoints()
+        .get(index)
+        .map_or_else(|| "camera".to_owned(), |(name, _)| name.replace(' ', "_").replace('\'', ""))
 }
 
 /// A mover's surfaces, built from its brush where it is now, `offset` from
@@ -622,11 +692,22 @@ fn touches(volume: &ConvexHull, near_pyramid: &ConvexHull, near_bounds: (DVec3, 
     min.cmple(near_max).all() && max.cmpge(near_min).all() && volume.intersects(near_pyramid)
 }
 
+/// The bounds of every brush, the movers' over their whole travel, as
+/// `(min, max)`: nothing outside them can be lit.
+fn scene_bounds<'a>(brushes: impl IntoIterator<Item = &'a ConvexHull>, movers: &[Mover]) -> (DVec3, DVec3) {
+    let all = brushes.into_iter().map(ConvexHull::bounds).chain(movers.iter().map(Mover::extent));
+    all.fold((DVec3::MAX, DVec3::MIN), |(min, max), (lo, hi)| (min.min(lo), max.max(hi)))
+}
+
 /// Screen rectangle covering the light's box, in pixels of a frame of
 /// `size`, as `[x, y, width, height]`, or `None` when it is empty. Falls
 /// back to the full frame when any corner is behind the camera, where
 /// projecting it would be meaningless.
 fn light_scissor(light: &PointLight, view_proj: Mat4, size: wgpu::Extent3d) -> Option<[u32; 4]> {
+    // A light fitted to nothing lights nothing.
+    if light.box_min.cmpgt(light.box_max).any() {
+        return None;
+    }
     let screen = Vec2::new(size.width as f32, size.height as f32);
     let (lo, hi) = (light.box_min.as_vec3(), light.box_max.as_vec3());
     let mut min = Vec2::splat(f32::MAX);

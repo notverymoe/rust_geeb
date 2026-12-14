@@ -45,4 +45,4 @@ Every `apis/` and `notes/` file says when it was checked.
 ## Notes
 
 - **Platforms:** [web](notes/web.md), [android](notes/android.md), [hdr](notes/hdr.md), [device loss](notes/device-loss.md), [adapters](notes/adapters.md), [build](notes/build.md), [distribution](notes/distribution.md).
-- **Techniques:** [tonemapping](notes/tonemapping.md), [retro rendering](notes/retro-rendering.md), [asset tooling](notes/asset-tooling.md), [hitch compensation](notes/hitch-compensation.md) (deferred).
+- **Techniques:** [tonemapping](notes/tonemapping.md), [retro rendering](notes/retro-rendering.md), [shadow volumes](notes/shadow-volumes.md), [asset tooling](notes/asset-tooling.md), [hitch compensation](notes/hitch-compensation.md) (deferred).

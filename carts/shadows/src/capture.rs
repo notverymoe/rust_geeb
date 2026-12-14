@@ -69,7 +69,7 @@ impl Settings {
 
 /// Viewpoint indices from 0, from a list of numbers from 1 separated by
 /// commas. Anything that isn't a positive number is logged and skipped.
-fn parse_viewpoints(list: &str) -> Vec<usize> {
+pub(crate) fn parse_viewpoints(list: &str) -> Vec<usize> {
     list.split(',')
         .filter_map(|number| match number.trim().parse::<usize>() {
             Ok(n) if n > 0 => Some(n - 1),
