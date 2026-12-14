@@ -22,11 +22,14 @@ use crate::time::{Duration, Timestamp};
 /// of the latest frame. The interval that crosses the window's start counts
 /// whole, so a hitch longer than the period still shows, as the only interval.
 ///
-/// A fallback tick at least half of `max_dt` after the last present means
-/// nothing was drawing, such as in a hidden window or tab. It empties the
-/// window, and the average is `None` until a full period has passed again. A
-/// fallback tick sooner than that follows a hitch, and leaves the window as it
-/// is.
+/// A fallback tick at least a period after the last present means nothing was
+/// drawing, such as in a hidden window or tab. It empties the window, and the
+/// average is `None` until a full period has passed again. A gap that long
+/// would fill the window on its own, so the window couldn't tell it from a
+/// hitch anyway. A fallback tick sooner than that follows a hitch or a slow
+/// frame, and leaves the window as it is: below about `1 / max_dt` frames per
+/// second a fallback tick runs between most frames, so a shorter limit would
+/// take slow drawing for idling.
 #[derive(Debug)]
 pub struct PerfMon {
     /// How far back the window reaches from the latest frame.
@@ -82,9 +85,26 @@ impl PerfMon {
         self.samples.push_back(sample);
     }
 
+    /// Notes a fallback tick at `at`, and empties the window if nothing was
+    /// presented before it, or nothing has been for long enough to count as
+    /// idling.
+    ///
+    /// The limit is the period, raised to two `max_dt`s if it's shorter. The
+    /// first fallback tick after a present comes just under `max_dt` after
+    /// it, plus however late the event loop wakes, so a limit of a single
+    /// `max_dt` would race it.
+    pub(crate) fn note_fallback_tick(&mut self, at: Timestamp, last_present: Option<Timestamp>, max_dt: Duration) {
+        let idle_after = self.period.max(max_dt * 2);
+        if last_present.is_none_or(|present| at.since(present) >= idle_after) {
+            self.reset();
+        }
+    }
+}
+
+impl PerfMon {
     /// Empties the window, after an idle stretch. The average is `None` until
     /// a full period has passed again.
-    pub(crate) fn reset(&mut self) {
+    fn reset(&mut self) {
         self.samples.clear();
         self.average.set(None);
         self.filled = false;
@@ -221,5 +241,67 @@ mod tests {
 
         monitor.push_sample(start.after(ms(6008)));
         assert_eq!(monitor.average_frame_time(), Some(ms(16)));
+    }
+
+    /// The default `max_dt`.
+    const MAX_DT: Duration = Duration::from_millis(53);
+
+    /// Steady 55 ms frames, slower than `max_dt`, with a fallback tick 53 ms
+    /// after each one, keep their average rather than reading as idle.
+    #[test]
+    fn fallback_ticks_between_slow_frames_keep_the_average() {
+        let (mut monitor, start) = monitor();
+        for at in (0..=1100).step_by(55) {
+            let present = start.after(ms(at));
+            monitor.push_sample(present);
+            monitor.note_fallback_tick(present.after(MAX_DT), Some(present), MAX_DT);
+        }
+        assert_eq!(monitor.average_frame_time(), Some(ms(55)));
+    }
+
+    /// A fallback tick just short of a period after the last present follows
+    /// a hitch, and leaves the window as it is.
+    #[test]
+    fn fallback_tick_within_a_period_keeps_the_window() {
+        let (mut monitor, start) = monitor();
+        push_every(&mut monitor, start, 0, 1008, 16);
+        monitor.note_fallback_tick(start.after(ms(2007)), Some(start.after(ms(1008))), MAX_DT);
+        assert_eq!(monitor.average_frame_time(), Some(ms(16)));
+    }
+
+    /// A fallback tick a full period after the last present means nothing was
+    /// drawing, and empties the window.
+    #[test]
+    fn fallback_tick_a_period_after_the_last_present_empties_the_window() {
+        let (mut monitor, start) = monitor();
+        push_every(&mut monitor, start, 0, 1008, 16);
+        monitor.note_fallback_tick(start.after(ms(2008)), Some(start.after(ms(1008))), MAX_DT);
+        assert_eq!(monitor.average_frame_time(), None);
+    }
+
+    /// A fallback tick before anything was presented empties the window.
+    #[test]
+    fn fallback_tick_before_any_present_empties_the_window() {
+        let (mut monitor, start) = monitor();
+        push_every(&mut monitor, start, 0, 1008, 16);
+        monitor.note_fallback_tick(start.after(ms(1010)), None, MAX_DT);
+        assert_eq!(monitor.average_frame_time(), None);
+    }
+
+    /// A period shorter than two `max_dt`s is raised to them for the idle
+    /// limit, so the fallback tick after a slow frame doesn't empty a short
+    /// window.
+    #[test]
+    fn idle_limit_is_at_least_two_max_dts() {
+        let mut monitor = PerfMon::new(ms(100));
+        let start = Timestamp::now_fallback();
+        push_every(&mut monitor, start, 0, 200, 50);
+        let present = start.after(ms(200));
+
+        monitor.note_fallback_tick(present.after(ms(105)), Some(present), MAX_DT);
+        assert_eq!(monitor.average_frame_time(), Some(ms(50)));
+
+        monitor.note_fallback_tick(present.after(ms(106)), Some(present), MAX_DT);
+        assert_eq!(monitor.average_frame_time(), None);
     }
 }
