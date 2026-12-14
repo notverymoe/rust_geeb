@@ -12,7 +12,7 @@
 - **Dropping a read's future cancels it** if it hasn't started. **A write always goes ahead,** since a cart that asked to save expects the save.
 - **Writes are atomic:** natively a temporary file beside the target, synced, then renamed over it, with the directory synced on Unix; on web a writable stream, which replaces the file only on `close()`. An interrupted write leaves the earlier file.
 - **Errors say what a cart does about them:** `FilesError::NotFound` (carry on without the file; a web 404 lands here too), `InvalidPath` (a bug in the cart: an unknown mount, a path above the root, a bad component, a write to `/data/`), or `Failed` (the platform, with a non-exhaustive `PlatformError` as the source). Text that isn't UTF-8 is `Failed` with an I/O error of kind `InvalidData`, as `std::fs::read_to_string` reports it.
-- **No caching by path;** carts cache if they want.
+- **No caching by path;** carts cache if they want. On web, `/data/` goes through the browser's HTTP cache, which the host's headers control ([web.md](../notes/web.md)).
 - **Later:** mod overlays over `/data/`, native only.
 
 ## NVRAM
@@ -30,7 +30,7 @@
   2. Otherwise, when Cargo runs the cart, the executable's directory means the cart's package directory, and the per-user data directory means `appdata/<application>/` beside the executable in `target`. That keeps development saves out of the real per-user directory and apart from an installed build's; debug and release keep separate saves, and `cargo clean` wipes them. The working directory is left alone.
   3. Otherwise, the settings as they are.
 - **Cargo is detected at runtime,** from `CARGO_MANIFEST_DIR`, which `cargo run` and `cargo test` set for the program in any profile, as Bevy finds its assets. Nothing is baked into a binary, and a shipped build falls through to the executable's directory. A debugger that runs the binary itself sets `GEEB_DATA_DIR` instead.
-- **Nothing is checked at startup:** a read from a missing directory is `NotFound`, and the first write into one creates it. The resolved directories are logged at startup.
+- **No directory is checked at startup:** a read from a missing directory is `NotFound`, and the first write into one creates it. The resolved directories are logged at startup.
 - **On web,** `/data/` is fetched from `data/` beside the page, or under a remote base (`DirBaseWeb`), with each component URL-encoded; `/save/` is OPFS, in the cart's own directory. `scripts/web/serve.sh` links the cart's `data/` beside the page, and `scripts/package.sh` copies it into both builds.
 - **Captures** go through the files too, outside the VFS: natively into the capture directory, numbered on the I/O thread; on web as a download ([loop.md](loop.md), "Frame capture").
 

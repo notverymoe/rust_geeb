@@ -11,10 +11,6 @@
 //! [`FilesIdentity`] from `geeb_main!`.
 
 #![forbid(unsafe_code)]
-// Temp options during development
-#![allow(unreachable_pub)]
-#![allow(dead_code)]
-#![allow(clippy::empty_structs_with_brackets)]
 
 /// VFS paths, such as `/data/textures/door.png`: `relative-path`'s types,
 /// re-exported so carts don't depend on it themselves.
@@ -148,12 +144,15 @@ impl Files {
     ///
     /// # Errors
     ///
-    /// The future resolves to [`FilesError::NotFound`] if nothing exists at
-    /// `path`, natively with exactly this case, and then with the path as it
-    /// exists as a hint if only the case differs; on web, whether case
-    /// matters is up to the browser's storage and the server; to [`FilesError::InvalidPath`] if `path`
-    /// names no mount, climbs above the root, or holds `\` or `:`; or to
-    /// [`FilesError::Failed`] if the platform couldn't read it.
+    /// The future resolves to:
+    ///
+    /// - [`FilesError::NotFound`] if nothing exists at `path`. Natively the
+    ///   case must match exactly, and a path that differs only in case comes
+    ///   with the path as it exists as a hint. On web, whether case matters
+    ///   is up to the browser's storage and the server.
+    /// - [`FilesError::InvalidPath`] if `path` names no mount, climbs above
+    ///   the root, or holds `\` or `:`.
+    /// - [`FilesError::Failed`] if the platform couldn't read it.
     pub fn read_bytes(&self, path: impl AsRef<Path>) -> impl Future<Output = FilesResult<Vec<u8>>> + Send + 'static {
         self.backend.read_bytes(path)
     }

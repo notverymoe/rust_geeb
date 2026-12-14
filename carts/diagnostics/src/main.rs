@@ -32,7 +32,11 @@
 //!    the tab during it.
 //! 4. **The ending.** With [`ENDING`] set to [`Ending::None`], the cart exits.
 //!    Otherwise it triggers a fatal error, and the report callback checks that
-//!    the error was the expected one.
+//!    the error was the expected one. It waits for the files exercise.
+//!
+//! The files exercise runs beside all of this from the first run: reads from
+//! the cart's `data/` folder, and writes to `/save/` and NVRAM that the next
+//! run checks. Set [`FILES_ONLY`] to run it alone and exit once it's done.
 //!
 //! Every step logs each run it watched, then a line starting with `PASS` or
 //! `FAIL`. The script ends with a summary, which also counts `dt` misses in
@@ -58,9 +62,11 @@
 //! - [`script`]: the steps, their actions and what each one expects.
 //! - [`soak`]: the soak after the script.
 //! - [`pattern`]: the test pattern, and what each part should read.
+//! - [`files`]: the files exercise, and what each check expects.
 
 #![forbid(unsafe_code)]
 
+mod files;
 mod pattern;
 mod run;
 mod script;
@@ -77,6 +83,7 @@ use geeb::{
     wgpu,
 };
 
+use files::FilesExercise;
 use pattern::Pattern;
 use run::{Run, RunKind, millis};
 use script::{Action, Phase, STEPS, stall};
@@ -112,6 +119,10 @@ const SOAK_LOG_ALL: bool = false;
 
 /// The fatal scenario to finish with, after the script and the soak.
 const ENDING: Ending = Ending::None;
+
+/// Whether to run only the files exercise, skipping the script, the soak and
+/// the ending, and exit once it's done.
+const FILES_ONLY: bool = false;
 
 // Tolerances for the checks. These rarely need changing.
 
@@ -187,6 +198,9 @@ struct DiagnosticCart {
 
     /// The test pattern, copied into the framebuffer after each clear.
     pattern: Pattern,
+
+    /// The files exercise, polled on every run.
+    files: FilesExercise,
 }
 
 /// Where the cart is in its startup, before the script runs.
@@ -311,6 +325,7 @@ impl DiagnosticCart {
             last_run: now,
             last_kind: None,
             pattern,
+            files: FilesExercise::new(),
         }
     }
 
@@ -319,7 +334,7 @@ impl DiagnosticCart {
     /// can be compared across machines and browsers.
     fn log_settings(ctx: &CartCtx<'_>) {
         log::info!(
-            "settings: min_dt {MIN_DT:?}, max_dt {MAX_DT:?}, startup {STARTUP:?}, soak {SOAK:?}, ending {ENDING:?}"
+            "settings: min_dt {MIN_DT:?}, max_dt {MAX_DT:?}, startup {STARTUP:?}, soak {SOAK:?}, ending {ENDING:?}, files only {FILES_ONLY}"
         );
         log::info!(
             "leave the window alone until \"script done\": resizing, minimising or maximising it makes steps that expect a Tick fail"
@@ -368,11 +383,21 @@ impl DiagnosticCart {
         }
     }
 
-    /// Handles one complete run: the startup gate, then the script.
+    /// Handles one complete run: the files exercise, then the startup gate,
+    /// then the script, unless [`FILES_ONLY`] is set.
     ///
     /// A run that neither a step nor the soak checks has its `dt` checked
     /// here instead.
     fn run(&mut self, ctx: &mut CartCtx<'_>, run: &Run) {
+        self.files.poll(ctx.files());
+        if FILES_ONLY {
+            if self.files.is_done() && !self.ending_queued {
+                self.ending_queued = true;
+                ctx.exit();
+            }
+            return;
+        }
+
         if !self.is_watched() {
             self.check_unwatched(run);
         }
@@ -530,12 +555,13 @@ impl DiagnosticCart {
         kind_ok && time_ok
     }
 
-    /// Runs the ending, on the first run that draws once the script is done.
+    /// Runs the ending, on the first run that draws once the script is done
+    /// and the files exercise has finished.
     ///
     /// Starting on a run that draws means a redraw is already requested, so
     /// the queued results reach an acquire straight away.
     fn finish(&mut self, ctx: &mut CartCtx<'_>, run: &Run) {
-        if self.ending_queued || run.kind == RunKind::Tick {
+        if self.ending_queued || run.kind == RunKind::Tick || !self.files.is_done() {
             return;
         }
         self.ending_queued = true;

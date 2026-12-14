@@ -193,6 +193,33 @@ mod tests {
     }
 
     #[test]
+    fn the_send_wakes_the_waker_of_the_last_poll() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::task::Wake;
+
+        /// Counts its wakes.
+        struct Count(AtomicU32);
+
+        impl Wake for Count {
+            fn wake(self: Arc<Self>) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        let (sender, mut receiver) = channel();
+        let first = Arc::new(Count(AtomicU32::new(0)));
+        let second = Arc::new(Count(AtomicU32::new(0)));
+        // As when a future moves to another task between polls.
+        for count in [&first, &second] {
+            let waker = Waker::from(Arc::clone(count));
+            assert_eq!(Pin::new(&mut receiver).poll(&mut Context::from_waker(&waker)), Poll::Pending);
+        }
+        sender.send(1);
+        assert_eq!(first.0.load(Ordering::Relaxed), 0);
+        assert_eq!(second.0.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
     fn polling_before_the_send_is_pending() {
         let (sender, mut receiver) = channel();
         let mut cx = Context::from_waker(Waker::noop());

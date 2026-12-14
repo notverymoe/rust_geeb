@@ -51,7 +51,7 @@ impl ResolvedDirs {
     /// Returns which directory couldn't be resolved and from what. None of
     /// them need exist: a read from a missing one is `NotFound`, and the
     /// first write into one creates it.
-    pub fn from_settings(identity: &FilesIdentity, settings: FilesSettings) -> Result<Self, FilesStartError> {
+    pub(crate) fn from_settings(identity: &FilesIdentity, settings: FilesSettings) -> Result<Self, FilesStartError> {
         let exe_dir = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
         Self::from_environment(identity, settings, |name| std::env::var_os(name), exe_dir.as_deref())
     }
@@ -221,6 +221,18 @@ mod tests {
         settings.on_native.data_dir = PathBuf::from("assets");
         let resolved = resolve(settings, &[("CARGO_MANIFEST_DIR", &manifest)], &exe_dir).expect("resolves");
         assert_eq!(resolved.data, manifest.join("assets"));
+    }
+
+    #[test]
+    fn under_cargo_an_absolute_directory_fails_as_it_would_outside_cargo() {
+        let (manifest, exe_dir) = cargo_dirs();
+        let mut settings = FilesSettings::default();
+        settings.on_native.data_dir = std::env::temp_dir();
+        let result = resolve(settings, &[("CARGO_MANIFEST_DIR", &manifest)], &exe_dir);
+        assert!(matches!(
+            result,
+            Err(FilesStartError::Unresolved { mount: "data", base: DirBaseNative::Executable, .. })
+        ));
     }
 
     #[test]

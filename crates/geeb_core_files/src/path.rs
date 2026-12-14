@@ -57,6 +57,7 @@ impl CheckedPath {
     /// Returns `within`, a path inside this path's mount, as a whole VFS
     /// path in the same normalised form as [`full`](Self::full): joined onto
     /// the mount's name.
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
     pub(crate) fn in_mount(&self, within: &Path) -> PathBuf {
         PathBuf::from(self.mount.name()).join(within)
     }
@@ -101,5 +102,54 @@ impl CheckedPath {
         }
 
         Ok(Self { within, mount, full: normalized })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Checks `path`, returning its mount and path within the mount, or why
+    /// it was refused: `None` for any error but an invalid path, which no
+    /// check expects.
+    fn check(path: &str) -> Result<(Mount, String), Option<InvalidPathReason>> {
+        match CheckedPath::try_new(Path::new(path)) {
+            Ok(checked) => Ok((checked.mount, checked.within.into_string())),
+            Err(FilesError::InvalidPath { reason, .. }) => Err(Some(reason)),
+            Err(_) => Err(None),
+        }
+    }
+
+    #[test]
+    fn the_leading_slash_is_optional() {
+        assert_eq!(check("/data/textures/door.png"), Ok((Mount::Data, "textures/door.png".to_owned())));
+        assert_eq!(check("save/slot"), Ok((Mount::Save, "slot".to_owned())));
+    }
+
+    #[test]
+    fn dots_inside_the_vfs_are_resolved() {
+        assert_eq!(check("/data/./a/../b"), Ok((Mount::Data, "b".to_owned())));
+        assert_eq!(check("/save/../data/x"), Ok((Mount::Data, "x".to_owned())));
+    }
+
+    #[test]
+    fn climbing_above_the_root_escapes_it() {
+        assert_eq!(check("/data/../../x"), Err(Some(InvalidPathReason::EscapesRoot)));
+        assert_eq!(check("../save/x"), Err(Some(InvalidPathReason::EscapesRoot)));
+    }
+
+    #[test]
+    fn a_path_outside_the_mounts_or_only_a_mount_names_no_file() {
+        assert_eq!(check("/other/x"), Err(Some(InvalidPathReason::UnknownMount)));
+        assert_eq!(check("/data"), Err(Some(InvalidPathReason::UnknownMount)));
+        assert_eq!(check("/save/a/.."), Err(Some(InvalidPathReason::UnknownMount)));
+        assert_eq!(check(""), Err(Some(InvalidPathReason::UnknownMount)));
+    }
+
+    #[test]
+    fn a_backslash_or_a_colon_alone_makes_a_component_invalid() {
+        let invalid = |component: &str| Err(Some(InvalidPathReason::InvalidComponent(component.to_owned())));
+        assert_eq!(check("/save/a\\b"), invalid("a\\b"));
+        assert_eq!(check("/save/dir/c:d"), invalid("c:d"));
     }
 }

@@ -44,24 +44,29 @@ fi
 
 [ "${SERVE:-1}" = 0 ] && exit 0
 
-if [ "${ISOLATE:-0}" = 1 ]; then
-    # `http.server` can't add headers from the command line, so this
-    # subclasses its handler. The page loads nothing from another origin, so
-    # `require-corp` blocks nothing, and 127.0.0.1 counts as a secure
-    # context, so isolation works over plain HTTP.
-    python3 - <<'EOF'
-import functools, http.server
+# `http.server` can't add headers from the command line, so this subclasses
+# its handler. Every response says `no-cache`: without it, the server's
+# `Last-Modified` alone lets browsers cache heuristically and skip the server,
+# so Chrome kept reading data files that had been moved away. `no-cache` still
+# stores, but revalidates every time, and an unchanged file costs a 304.
+#
+# With ISOLATE=1, the page loads nothing from another origin, so
+# `require-corp` blocks nothing, and 127.0.0.1 counts as a secure context, so
+# isolation works over plain HTTP.
+ISOLATE="${ISOLATE:-0}" python3 - <<'EOF'
+import functools, http.server, os
 
-class Isolated(http.server.SimpleHTTPRequestHandler):
+isolate = os.environ["ISOLATE"] == "1"
+
+class Handler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
-        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
-        self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
+        self.send_header("Cache-Control", "no-cache")
+        if isolate:
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+            self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
         super().end_headers()
 
-handler = functools.partial(Isolated, directory="target/web")
-print("Serving cross-origin isolated on http://127.0.0.1:8000")
+handler = functools.partial(Handler, directory="target/web")
+print("Serving" + (" cross-origin isolated" if isolate else "") + " on http://127.0.0.1:8000")
 http.server.ThreadingHTTPServer(("127.0.0.1", 8000), handler).serve_forever()
 EOF
-else
-    python3 -m http.server --bind 127.0.0.1 --directory target/web 8000
-fi

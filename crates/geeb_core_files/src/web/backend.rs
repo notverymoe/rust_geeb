@@ -33,7 +33,7 @@ use crate::{
 /// since OPFS lets several writable streams hold one file. `/data/` reads
 /// don't wait, since nothing writes there.
 #[derive(Debug)]
-pub struct FilesWebBackend {
+pub(crate) struct FilesWebBackend {
     /// The data URL and the cart's storage names.
     resolved: ResolvedWeb,
 
