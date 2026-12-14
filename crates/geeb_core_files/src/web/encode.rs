@@ -1,7 +1,8 @@
 //! The web backend's pure helpers: building fetch URLs and storage keys, and
 //! carrying bytes through `localStorage`, which only holds strings.
 //!
-//! They're compiled on every target, so their tests run natively.
+//! They're compiled for tests on every target too, so their tests run
+//! natively.
 
 use crate::path::{Component, Path};
 

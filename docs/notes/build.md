@@ -9,6 +9,7 @@
 - **Baseline (2026-12-02):** about 2.0 MiB raw and 490 KiB gzipped per cart, with the `diagnostics` feature on.
 - **CI builds with `--all-features`,** so every cart carries `capture`'s PNG encoder, about 60 KiB gzipped, though only carts that capture turn it on. A cart without it is that much smaller than CI reports.
 - **At B1's close (2026-12-13):** about 2.2 MiB raw and 591–611 KiB gzipped per cart (`shadows` 641 KiB). Input, the debug tooling and winit's changes added about 55 KiB over B0, and capture the 60 KiB above.
+- **At B2's close (2026-12-14):** about 2.3–2.4 MiB raw and 604–636 KiB gzipped per cart. The files, `web-sys`'s OPFS features included, added about 13 KiB gzipped, and `diagnostics` its files exercise. `shadows` and `shadows_hybrid` embed their carpet's two PNGs (about 1.03 MiB, which gzip can't shrink), so they're 1.7–1.8 MiB gzipped; without them, `shadows` is about 685 KiB.
 
 ## Wasm
 

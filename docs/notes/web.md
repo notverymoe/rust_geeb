@@ -47,6 +47,10 @@
 - **A refused pointer lock is silent in Chrome,** since winit's plain request path drops the promise. GEEB watches `pointerlockerror` and logs each refusal as a warning.
 - **A click on the page outside the canvas** doesn't take the grab in Chrome; only the canvas does.
 
+## Data
+
+- **`/data/` goes through the HTTP cache,** like any `fetch`. With `Last-Modified` and no `Cache-Control`, as Python's `http.server` sends, browsers may cache heuristically and skip the server: Chrome kept reading `/data/` files after they'd been moved away (2026-12-14), while Firefox reported `NotFound`. `serve.sh` sends `no-cache`, which revalidates every time. GEEB leaves caching to the host, so a shipped game's server sets its own `Cache-Control`. **Open:** a build-dependent cache buster, so a new build's data isn't served from an old build's cache.
+
 ## Saves
 
 - **`localStorage`:** about 5 MiB per origin, shared by every game on that origin (itch.io-style hosts). Going over throws `QuotaExceededError`; check `name`, not the class.

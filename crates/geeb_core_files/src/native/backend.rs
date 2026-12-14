@@ -26,7 +26,7 @@ use std::{
 /// happen in the order they were asked. NVRAM runs on the caller's thread,
 /// since it's synchronous by design.
 #[derive(Debug)]
-pub struct FilesNativeBackend {
+pub(crate) struct FilesNativeBackend {
     /// The directories, worked out at startup.
     resolved: ResolvedDirs,
 
@@ -139,12 +139,6 @@ impl FilesNativeBackend {
             Mount::Data => self.resolved.data.as_ref(),
             Mount::Save => self.resolved.save.as_ref(),
         }
-    }
-
-    /// Returns where `checked` lives on disk: its path within the mount,
-    /// joined onto the mount's resolved directory.
-    fn resolve(&self, checked: &CheckedPath) -> StdPathBuf {
-        checked.within.to_path(self.resolve_root(checked))
     }
 
     /// Queues `request` for the I/O thread, and returns whether it was
@@ -305,7 +299,7 @@ mod tests {
     use std::pin::pin;
 
     use super::*;
-    use crate::{NVRAM_CAP, oneshot::block_on, poll::poll_once};
+    use crate::{oneshot::block_on, poll::poll_once};
 
     /// A data and a save directory under the system's temporary directory,
     /// removed on drop.
@@ -434,12 +428,31 @@ mod tests {
     }
 
     #[test]
-    fn nvram_over_the_cap_is_refused() {
+    fn nvram_over_64_kib_is_refused() {
         let roots = TempRoots::new("nvram-cap", &[]);
         let backend = roots.backend();
-        let too_large = vec![0; NVRAM_CAP + 1];
+        let too_large = vec![0; 64 * 1024 + 1];
         assert!(matches!(backend.write_nvram(&too_large), Err(NvramError::TooLarge { .. })));
-        backend.write_nvram(&too_large[..NVRAM_CAP]).expect("writes exactly the cap");
+        backend.write_nvram(&too_large[..64 * 1024]).expect("writes exactly the cap");
+    }
+
+    #[test]
+    fn nvram_that_cant_be_read_is_an_error_not_a_first_run() {
+        let roots = TempRoots::new("nvram-unreadable", &[]);
+        let backend = roots.backend();
+        // A directory where the file should be: reading it fails, but not
+        // because nothing is there.
+        fs::create_dir_all(roots.0.join("save.nvram")).expect("creates the directory");
+        assert!(matches!(backend.read_nvram(), Err(NvramError::Failed(_))));
+    }
+
+    #[test]
+    fn dropping_the_backend_finishes_the_queued_writes() {
+        let roots = TempRoots::new("drop-finishes", &[]);
+        let backend = roots.backend();
+        drop(backend.write_bytes("/save/slot", vec![7; 1 << 20]));
+        drop(backend);
+        assert_eq!(fs::read(roots.0.join("save").join("slot")).expect("reads it").len(), 1 << 20);
     }
 
     #[test]
@@ -484,11 +497,13 @@ mod tests {
     }
 
     #[test]
-    fn nvram_round_trips_text() {
+    fn nvram_round_trips_text_and_bytes() {
         let roots = TempRoots::new("nvram-text", &[]);
-        let backend = roots.files();
-        assert_eq!(backend.read_nvram_string().expect("reads nothing"), None);
-        backend.write_nvram("look = 0.5").expect("writes a str");
-        assert_eq!(backend.read_nvram_string().expect("reads it"), Some("look = 0.5".to_owned()));
+        let files = roots.files();
+        assert_eq!(files.read_nvram_string().expect("reads nothing"), None);
+        assert_eq!(files.read_nvram().expect("reads nothing"), None);
+        files.write_nvram("look = 0.5").expect("writes a str");
+        assert_eq!(files.read_nvram_string().expect("reads it"), Some("look = 0.5".to_owned()));
+        assert_eq!(files.read_nvram().expect("reads it"), Some(b"look = 0.5".to_vec()));
     }
 }

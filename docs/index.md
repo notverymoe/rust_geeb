@@ -4,7 +4,7 @@ GEEB is a code-only game framework in Rust, in the spirit of Love2D. It's being 
 
 **Start here:** [target.md](target.md) for what's being built, [milestones/overview.md](milestones/overview.md) for the plan, and [design/principles.md](design/principles.md) for how GEEB is shaped.
 
-**Current:** B2, VFS ([overview.md](milestones/overview.md)), in progress. What's left is tracked in `todo.md` on the working branch; it's left out of merges.
+**Current:** B3, job system ([overview.md](milestones/overview.md)), not started. What's left is tracked in `todo.md` on the working branch; it's left out of merges.
 
 **Source of truth, in order:** the code, `design/`, `milestones/`, `apis/` and `notes/`. `CLAUDE.md` holds the working rules.
 
