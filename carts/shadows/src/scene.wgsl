@@ -19,14 +19,23 @@ struct Light {
 };
 
 // Set from `CHECKERBOARD` in renderer.rs when each pipeline is created.
-override CHECKERBOARD: bool = true;
+override CHECKERBOARD: bool = false;
 
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(1) @binding(0) var<uniform> light: Light;
 
+// The material every surface wears (material.rs).
+@group(2) @binding(0) var material_colour: texture_2d<f32>;
+@group(2) @binding(1) var material_normal: texture_2d<f32>;
+@group(2) @binding(2) var material_sampler: sampler;
+
 struct SurfaceOut {
     @invariant @builtin(position) clip: vec4<f32>,
-    @location(0) world: vec3<f32>,
+    // At the centroid: with MSAA, a pixel the triangle only partly covers
+    // is shaded once, and at the pixel's centre its position can lie past
+    // the triangle's edge, outside the scene and the light's box, which
+    // masks the light off. The centroid lies on the triangle.
+    @location(0) @interpolate(perspective, centroid) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     // x: 0 along the polygon side opposite the fan's centre, 1 at the
@@ -66,31 +75,83 @@ fn checker(uv: vec2<f32>) -> f32 {
     return 0.5 - 0.5 * i.x * i.y;
 }
 
-// Surface colour, shared by the base and light passes so they agree.
-fn albedo(in: SurfaceOut) -> vec3<f32> {
+// The world directions in which u and v grow across a face with normal
+// `n`, as the columns of a tangent frame with `n` last. UVs are a paraxial
+// projection (`planar_uv` in texture.rs): the face's dominant axis is
+// dropped and the other two kept. So `dP/du` is the axis kept for u, slid
+// along the dropped axis back onto the face's plane, and likewise for v.
+// On a face square to an axis that's the axis itself; on a slanted one it
+// follows the stretch the projection gives the texture.
+fn paraxial_frame(n: vec3<f32>) -> mat3x3<f32> {
+    let a = abs(n);
+    var u_axis = vec3<f32>(1.0, 0.0, 0.0);
+    var v_axis = vec3<f32>(0.0, 1.0, 0.0);
+    var dropped = vec3<f32>(0.0, 0.0, 1.0);
+    if a.x >= a.y && a.x >= a.z {
+        u_axis = vec3<f32>(0.0, 0.0, 1.0);
+        dropped = vec3<f32>(1.0, 0.0, 0.0);
+    } else if a.y >= a.z {
+        v_axis = vec3<f32>(0.0, 0.0, 1.0);
+        dropped = vec3<f32>(0.0, 1.0, 0.0);
+    }
+    let along = dot(n, dropped);
+    let t = normalize(u_axis - dropped * (dot(n, u_axis) / along));
+    let b = normalize(v_axis - dropped * (dot(n, v_axis) / along));
+    return mat3x3<f32>(t, b, n);
+}
+
+struct Surface {
+    albedo: vec3<f32>,
+    normal: vec3<f32>,
+};
+
+// The surface's material at a point: albedo from the colour map, and the
+// face's normal bent by the normal map. Shared by the base and light
+// passes so they agree.
+fn surface(in: SurfaceOut) -> Surface {
+    let colour = textureSample(material_colour, material_sampler, in.uv).rgb;
+    let bump = textureSample(material_normal, material_sampler, in.uv).xyz * 2.0 - 1.0;
     let squares = mix(0.85, 1.0, checker(in.uv));
-    return vec3<f32>(0.8) * select(1.0, squares, CHECKERBOARD);
+    let albedo = colour * select(1.0, squares, CHECKERBOARD);
+    return Surface(albedo, normalize(paraxial_frame(normalize(in.normal)) * bump));
 }
 
 // Base pass: lays depth and writes the ambient floor.
 @fragment
 fn fs_ambient(in: SurfaceOut) -> @location(0) vec4<f32> {
     let ambient = vec3<f32>(0.007, 0.007, 0.0105);
-    return vec4<f32>(albedo(in) * ambient, 1.0);
+    return vec4<f32>(surface(in).albedo * ambient, 1.0);
 }
 
-// Light pass: Lambert with a smooth radial falloff to the light's radius,
-// masked to the light box.
+// How far past its box a light still reaches, in world units. A surface
+// lying on the box's boundary, as a ceiling over a shop lamp or a back wall
+// does in the mall, has its position interpolated from vertices exactly on
+// the boundary, but rounding puts each pixel's a hair either side, and the
+// light drops out in specks. A centimetre keeps such surfaces in, and lets
+// the light past its box by no more.
+const BOX_SLACK: f32 = 0.01;
+
+// Light pass: Lambert on the bent normal with a smooth radial falloff to
+// the light's radius, masked to the light box.
+//
+// The mask is what makes the box a bound. Shadow volumes stop at the box,
+// so a surface outside it is counted in no volume and would be lit
+// unshadowed; the light must not reach it.
+//
+// The bent normal can't light a face turned away from the light. Its
+// brush's own volume holds it, behind every lit face and inside every side
+// plane, so its count is never zero and this pass never runs there.
 @fragment
 fn fs_light(in: SurfaceOut) -> @location(0) vec4<f32> {
+    let material = surface(in);
     let to_light = light.position.xyz - in.world;
     let distance = length(to_light);
-    let n_dot_l = max(dot(normalize(in.normal), to_light / distance), 0.0);
+    let n_dot_l = max(dot(material.normal, to_light / distance), 0.0);
 
     let falloff = pow(clamp(1.0 - distance / light.box_min.w, 0.0, 1.0), 2.0);
 
-    let inside = all(in.world >= light.box_min.xyz) && all(in.world <= light.box_max.xyz);
-    let lit = albedo(in) * light.colour.rgb * n_dot_l * falloff * select(0.0, 1.0, inside);
+    let inside = all(in.world >= light.box_min.xyz - BOX_SLACK) && all(in.world <= light.box_max.xyz + BOX_SLACK);
+    let lit = material.albedo * light.colour.rgb * n_dot_l * falloff * select(0.0, 1.0, inside);
     return vec4<f32>(lit, 0.0);
 }
 

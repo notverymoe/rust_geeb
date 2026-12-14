@@ -1,0 +1,20 @@
+[package]
+name = "shadows_hybrid"
+description = "Deferred shading with stencil shadow volumes for convex brushes: built once on the CPU for what stays still, on the GPU each frame for what moves. Z-up, as TrenchBroom maps are."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+geeb = { workspace = true, features = ["capture"] }
+glam = { workspace = true }
+log = { workspace = true }
+png = { workspace = true }
+
+[dev-dependencies]
+# Blocks on wgpu's futures in the tests that run the compute shader.
+pollster = { workspace = true }
+
+[lints]
+workspace = true

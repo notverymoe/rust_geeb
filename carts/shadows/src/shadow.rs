@@ -3,7 +3,7 @@
 //! A convex brush lit from a point casts a convex shadow: the cone from the
 //! light through the brush's silhouette, cut by the brush's lit faces. That
 //! region is an intersection of half-spaces, so clipping it to the light's
-//! box is just three more planes, and the result is an ordinary
+//! box is just six more planes, and the result is an ordinary
 //! `ConvexHull`: finite and closed, so it can be counted into stencil with
 //! either z-pass or z-fail.
 //!
@@ -44,6 +44,26 @@ impl PointLight {
     /// The distance at which the light's falloff reaches zero.
     pub(crate) fn falloff_radius(&self) -> f64 {
         self.reach.unwrap_or_else(|| ((self.box_max - self.box_min) * 0.5).max_element())
+    }
+
+    /// The light with its box cut down to where it can light anything: the
+    /// scene's bounds, `scene`, and the box around its falloff's reach. Its
+    /// reach is pinned first, as by default it follows the box.
+    ///
+    /// Everything a light does stays inside its box: the screen rectangle
+    /// its passes are clipped to, the brushes that cast for it, and how far
+    /// their volumes reach. Outside the scene there is nothing to light,
+    /// and past the reach the light is zero, so the cut changes no pixel
+    /// and shrinks all three. The box may no longer hold the light, as the
+    /// lightning's doesn't: nothing needs it to.
+    pub(crate) fn fitted(self, scene: (DVec3, DVec3)) -> Self {
+        let reach = self.falloff_radius();
+        Self {
+            box_min: self.box_min.max(scene.0).max(self.position - reach),
+            box_max: self.box_max.min(scene.1).min(self.position + reach),
+            reach: Some(reach),
+            ..self
+        }
     }
 
     fn overlaps(&self, min: DVec3, max: DVec3) -> bool {
@@ -97,7 +117,8 @@ pub(crate) fn shadow_volume(brush: &ConvexHull, light: &PointLight) -> Option<Sh
         return None;
     }
 
-    // A face is lit when the light is in front of its plane. No extra margin
+    // A face is lit when the light is in front of its plane, by more than
+    // `EPSILON`, the hull builder's rounding tolerance. No margin beyond that
     // is applied for lights that hug a face (e.g. ceiling fixtures). That
     // margin is a fix for infinitely extruded volumes, whose side quads go
     // nearly coplanar with the face. Here the front cap and the light box

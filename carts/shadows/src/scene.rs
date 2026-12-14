@@ -7,9 +7,82 @@
 
 use crate::camera::FlyCamera;
 use crate::hull::{ConvexHull, Plane};
+use crate::mall;
 use crate::movers::Mover;
 use crate::shadow::PointLight;
 use glam::{DMat3, DVec3, Vec3};
+
+/// Which scene a run shows, from `SHADOWS_SCENE`: `room`, the default, the
+/// test scene this module builds, or `mall`, many lamps (`mall.rs`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Scene {
+    Room,
+    Mall,
+}
+
+/// The scene this run shows, read from `SHADOWS_SCENE` the first time.
+pub(crate) fn active() -> Scene {
+    static ACTIVE: std::sync::OnceLock<Scene> = std::sync::OnceLock::new();
+    *ACTIVE.get_or_init(|| match std::env::var("SHADOWS_SCENE").as_deref() {
+        Ok("mall") => Scene::Mall,
+        Ok("room") | Err(_) => Scene::Room,
+        Ok(other) => {
+            log::warn!("shadows: no scene {other:?}; use room or mall");
+            Scene::Room
+        }
+    })
+}
+
+impl Scene {
+    pub(crate) fn viewpoints(self) -> Vec<(&'static str, FlyCamera)> {
+        match self {
+            Self::Room => viewpoints(),
+            Self::Mall => mall::viewpoints(),
+        }
+    }
+
+    pub(crate) fn brushes(self) -> Vec<ConvexHull> {
+        match self {
+            Self::Room => brushes(),
+            Self::Mall => mall::brushes(),
+        }
+    }
+
+    pub(crate) fn movers(self, first_brush: usize) -> Vec<Mover> {
+        match self {
+            Self::Room => movers(first_brush),
+            Self::Mall => mall::movers(first_brush),
+        }
+    }
+
+    pub(crate) fn enclosure(self) -> Vec<ConvexHull> {
+        match self {
+            Self::Room => enclosure(),
+            Self::Mall => mall::enclosure(),
+        }
+    }
+
+    pub(crate) fn lights(self) -> Vec<PointLight> {
+        match self {
+            Self::Room => lights(),
+            Self::Mall => mall::lights(),
+        }
+    }
+
+    pub(crate) const fn lightning(self) -> PointLight {
+        match self {
+            Self::Room => lightning(),
+            Self::Mall => mall::lightning(),
+        }
+    }
+
+    pub(crate) fn moving_light(self, phase: f64) -> PointLight {
+        match self {
+            Self::Room => moving_light(phase),
+            Self::Mall => mall::moving_light(phase),
+        }
+    }
+}
 
 /// Places to jump the camera to, each set up to show one behaviour. The
 /// first is where the camera starts.
@@ -205,6 +278,41 @@ const BAR_THICKNESS: f64 = 0.06;
 
 /// Where the partition wall and its door stand, from west to east.
 const PARTITION_X: (f64, f64) = (-8.3, -8.0);
+
+/// The inside of the enclosure (`enclosure`), as `(min, max)`: room for
+/// every brush, every mover's travel, every light, the lightning behind the
+/// back wall included, and every viewpoint, the lift's outside the room
+/// included. A test checks that they all stay inside.
+pub(crate) const ENCLOSURE_INSIDE: (DVec3, DVec3) = (DVec3::new(-15.0, -19.0, -3.0), DVec3::new(28.0, 23.0, 12.0));
+
+/// Six slabs closing the scene in, ceiling and floor included, around
+/// `ENCLOSURE_INSIDE`: surfaces to receive light, never to cast.
+///
+/// Without them most of the screen is void, cleared to infinite depth.
+/// A shadow volume's fragments over the void have nothing in front of them
+/// to fail the depth test against, so none are rejected early and every one
+/// writes stencil. That made the measurements a test of how far volumes
+/// spill into empty space, which an enclosed level never shows. The walls
+/// give every pixel a surface.
+///
+/// They cast no shadows. Every light is inside them, so their shadows would
+/// fall outside, where nothing is lit; casting would only cost each light a
+/// cap the size of the walls.
+pub(crate) fn enclosure() -> Vec<ConvexHull> {
+    let (lo, hi) = ENCLOSURE_INSIDE;
+    let t = 1.0;
+    vec![
+        // Floor and ceiling, spanning the walls' thickness.
+        ConvexHull::authored_box(DVec3::new(lo.x - t, lo.y - t, lo.z - t), DVec3::new(hi.x + t, hi.y + t, lo.z)),
+        ConvexHull::authored_box(DVec3::new(lo.x - t, lo.y - t, hi.z), DVec3::new(hi.x + t, hi.y + t, hi.z + t)),
+        // West and east, spanning the south and north walls' thickness.
+        ConvexHull::authored_box(DVec3::new(lo.x - t, lo.y - t, lo.z), DVec3::new(lo.x, hi.y + t, hi.z)),
+        ConvexHull::authored_box(DVec3::new(hi.x, lo.y - t, lo.z), DVec3::new(hi.x + t, hi.y + t, hi.z)),
+        // South and north, between the west and east walls.
+        ConvexHull::authored_box(DVec3::new(lo.x, lo.y - t, lo.z), DVec3::new(hi.x, lo.y, hi.z)),
+        ConvexHull::authored_box(DVec3::new(lo.x, hi.y, lo.z), DVec3::new(hi.x, hi.y + t, hi.z)),
+    ]
+}
 
 /// The movers, whose brushes follow the static ones from `first_brush` on.
 pub(crate) fn movers(first_brush: usize) -> Vec<Mover> {
@@ -542,6 +650,59 @@ mod tests {
             let volume = shadow_volume(bar, &light).expect("a bar casts no shadow");
             let (min, _) = volume.hull.bounds();
             assert!(min.z <= 0.0 && min.y < 11.0, "a bar's shadow stops short of the floor: {min}");
+        }
+    }
+
+    /// Fitting a light keeps its reach, and only ever shrinks its box, to
+    /// within the scene and the reach.
+    #[test]
+    fn fitting_keeps_the_reach_and_shrinks_the_box() {
+        let brushes = brushes();
+        let bounds = crate::scene_bounds(&brushes, &movers(brushes.len()));
+        for light in lights().into_iter().chain([lightning()]).chain(moving_path()) {
+            let reach = light.falloff_radius();
+            let (min, max) = (light.box_min, light.box_max);
+            let fitted = PointLight { ..light }.fitted(bounds);
+            assert_eq!(fitted.falloff_radius(), reach);
+            assert!(fitted.box_min.cmpge(min).all() && fitted.box_max.cmple(max).all());
+            assert!(fitted.box_min.cmpge(bounds.0).all() && fitted.box_max.cmple(bounds.1).all());
+            assert!((fitted.box_max - fitted.position).max_element() <= reach + 1e-9);
+            assert!((fitted.position - fitted.box_min).max_element() <= reach + 1e-9);
+        }
+    }
+
+    /// As `every_volume_is_closed`, from the lights as the cart uses them,
+    /// fitted to the scene. Their boxes are the volumes' back caps, and the
+    /// lightning ends up outside its own.
+    #[test]
+    fn fitted_volumes_are_closed() {
+        let brushes = brushes_and_mover_paths();
+        let statics = super::brushes();
+        let bounds = crate::scene_bounds(&statics, &movers(statics.len()));
+        for light in lights().into_iter().chain([lightning()]).chain(moving_path()) {
+            let light = light.fitted(bounds);
+            for brush in &brushes {
+                let Some(volume) = shadow_volume(brush, &light) else { continue };
+                assert!(volume.hull.is_closed(), "a volume from the fitted light at {} is open", light.position);
+            }
+        }
+    }
+
+    /// Every brush, every mover over its whole travel, every light and every
+    /// viewpoint lies inside the enclosure, so its walls, which cast no
+    /// shadows, would only ever shadow the outside.
+    #[test]
+    fn everything_is_enclosed() {
+        let (lo, hi) = ENCLOSURE_INSIDE;
+        let inside = |p: DVec3| p.cmpgt(lo).all() && p.cmplt(hi).all();
+        let statics = brushes();
+        let bounds = crate::scene_bounds(&statics, &movers(statics.len()));
+        assert!(inside(bounds.0) && inside(bounds.1), "brushes reach {bounds:?}");
+        for light in lights().into_iter().chain([lightning()]).chain(moving_path()) {
+            assert!(inside(light.position), "a light at {}", light.position);
+        }
+        for (name, camera) in viewpoints() {
+            assert!(inside(camera.eye), "the {name} viewpoint");
         }
     }
 }

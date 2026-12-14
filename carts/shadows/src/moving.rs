@@ -1,7 +1,8 @@
-//! The moving light, a stress test: it orbits the scene with a box holding
-//! every brush, so each tick it moves, every brush's shadow volume is
-//! rebuilt and written into its own slot. The cost is logged every
-//! [`REPORT_PERIOD`].
+//! The moving light, a stress test: it follows a path through the scene,
+//! circling the room or patrolling the mall (`scene::moving_light`), with a
+//! box holding every brush, so each tick it moves, every brush's shadow
+//! volume is rebuilt and written into its own slot. The cost is logged
+//! every [`REPORT_PERIOD`].
 
 use crate::scene;
 use crate::shadow::PointLight;
@@ -38,7 +39,7 @@ impl MovingLight {
 
     /// The light where it is now.
     pub(crate) fn light(&self) -> PointLight {
-        scene::moving_light(self.phase)
+        scene::active().moving_light(self.phase)
     }
 
     /// Moves the light on by `dt` seconds, and returns whether it moved.

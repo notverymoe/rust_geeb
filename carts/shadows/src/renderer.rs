@@ -13,15 +13,11 @@
 
 use std::ops::Range;
 
+use crate::material::Material;
 use crate::shadow::{PointLight, ShadowVolume};
 use crate::surface::{SurfaceMesh, Vertex};
 use geeb::wgpu::{self, util::DeviceExt};
 use glam::Mat4;
-
-/// One light's contribution is rendered here before being added to the
-/// frame. Float, so it stays linear and HDR, ready for per-light
-/// post-processing between the two steps.
-const SCRATCH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// Depth with 8-bit stencil, and reversed Z: near maps to 1 and infinity to
 /// 0, so every depth test is `Greater`, not `Less`.
@@ -36,22 +32,23 @@ const SCRATCH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// volumes get a metre past their edges.
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
 
-/// Samples per pixel for the frame, scratch and depth-stencil targets; 1
+/// Samples per pixel for the frame and depth-stencil targets; 1
 /// disables MSAA. Depth and stencil are per sample, so volumes count per
 /// sample and the light writes only the samples that pass: shadow edges
 /// are antialiased like geometry edges, with no change to the algorithm.
 /// With MSAA the frame is a multisampled target of the cart's own,
-/// resolved into the framebuffer by every pass that writes it.
+/// resolved into the framebuffer once, when the frame finishes.
 const SAMPLE_COUNT: u32 = 1;
 
 /// Modulates surface albedo by a low-contrast checkerboard in texture
 /// space, to show UVs (and that the T-junction step leaves them intact).
+/// Off, since the carpet shows them as well.
 ///
 /// wgpu: passed to `scene.wgsl` as a pipeline-overridable constant
 /// (`override CHECKERBOARD: bool`), set when each pipeline is created. The
 /// shader compiler sees it as a constant and drops the unused branch, so
 /// switching it costs nothing per pixel and needs no shader text edits.
-const CHECKERBOARD: bool = true;
+const CHECKERBOARD: bool = false;
 
 /// Pushes the side and back faces of shadow volumes away from the camera,
 /// so where one meets a receiver at a depth tie, as a standing brush's side
@@ -195,6 +192,7 @@ pub(crate) struct Renderer {
     light_buffers: Vec<wgpu::Buffer>,
     light_layout: wgpu::BindGroupLayout,
     light_groups: Vec<wgpu::BindGroup>,
+    material: Material,
     pipelines: Pipelines,
     targets: Targets,
 }
@@ -207,6 +205,7 @@ impl Renderer {
     /// empty: write the volumes with [`write_volume`](Self::write_volume).
     pub(crate) fn new(
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         mesh: &SurfaceMesh,
         movers: &[SurfaceMesh],
         lights: &[PointLight],
@@ -250,8 +249,9 @@ impl Renderer {
             mapped_at_creation: false,
         });
 
-        // Group 0 holds the camera, group 1 the light. Splitting them lets
-        // a frame bind the camera once and swap only the light per pass.
+        // Group 0 holds the camera, group 1 the light, group 2 the
+        // material. Splitting them lets a frame bind the camera and the
+        // material once a pass, and swap only the light.
         let camera_layout = uniform_layout(device, "camera layout");
         let light_layout = uniform_layout(device, "light layout");
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
@@ -273,8 +273,9 @@ impl Renderer {
             .collect();
         let light_groups = light_buffers.iter().map(|buffer| uniform_group(device, &light_layout, buffer)).collect();
 
+        let material = Material::new(device, queue);
         let targets = Targets::new(device, framebuffer);
-        let pipelines = Pipelines::new(device, &camera_layout, &light_layout, &targets);
+        let pipelines = Pipelines::new(device, &camera_layout, &light_layout, &material.layout, &targets);
 
         Self {
             surfaces,
@@ -289,6 +290,7 @@ impl Renderer {
             light_buffers,
             light_layout,
             light_groups,
+            material,
             pipelines,
             targets,
         }
@@ -362,7 +364,8 @@ impl Renderer {
     /// matching its format.
     pub(crate) fn reconfigure(&mut self, device: &wgpu::Device, framebuffer: &wgpu::Texture) {
         self.targets = Targets::new(device, framebuffer);
-        self.pipelines = Pipelines::new(device, &self.camera_layout, &self.light_layout, &self.targets);
+        self.pipelines =
+            Pipelines::new(device, &self.camera_layout, &self.light_layout, &self.material.layout, &self.targets);
     }
 
     /// Begins a frame seen through `view_proj`, recorded into `encoder` and
@@ -389,6 +392,30 @@ pub(crate) struct Frame<'a> {
 }
 
 impl Frame<'_> {
+    /// Ends the frame. With MSAA, resolves the frame into the framebuffer:
+    /// once, here, rather than by every pass that writes it. A resolve
+    /// reads every sample of the whole target, whatever the pass drew, so
+    /// resolving per pass cost a full-target read and write per light.
+    /// The multisampled frame isn't needed after the resolve, as the next
+    /// frame's base pass clears it, so it's discarded.
+    pub(crate) fn finish(self) {
+        let r = self.renderer;
+        let Some(multisampled) = &r.targets.multisampled else {
+            return;
+        };
+        // wgpu: an empty pass resolves at its end like any other.
+        self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("resolve"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: multisampled,
+                depth_slice: None,
+                resolve_target: Some(self.framebuffer),
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard },
+            })],
+            ..Default::default()
+        });
+    }
+
     /// Draws every surface once: depth for the whole frame, plus ambient.
     pub(crate) fn base_pass(&mut self) {
         let r = self.renderer;
@@ -408,6 +435,7 @@ impl Frame<'_> {
         });
         pass.set_pipeline(&r.pipelines.base);
         pass.set_bind_group(0, &r.camera_group, &[]);
+        pass.set_bind_group(2, &r.material.group, &[]);
         // wgpu: every group the pipeline layout declares must be bound,
         // even though the ambient shader never reads the light.
         pass.set_bind_group(1, &r.light_groups[0], &[]);
@@ -415,21 +443,13 @@ impl Frame<'_> {
         pass.draw(0..r.surface_count, 0..1);
     }
 
-    /// Begins light `light`'s pass, rendering into the scratch target with a
-    /// fresh stencil count. Everything is clipped to `scissor`.
+    /// Begins light `light`'s pass, adding into the frame, with a fresh
+    /// stencil count. Everything is clipped to `scissor`.
     pub(crate) fn light_pass(&mut self, light: usize, scissor: [u32; 4]) -> LightPass<'_> {
         let r = self.renderer;
         let mut pass = self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("light"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &r.targets.scratch,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
+            color_attachments: &[Some(r.targets.frame_attachment(self.framebuffer, wgpu::LoadOp::Load))],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &r.targets.depth,
                 // Depth from the base pass is what volumes and the light
@@ -444,27 +464,11 @@ impl Frame<'_> {
         let [x, y, width, height] = scissor;
         pass.set_scissor_rect(x, y, width, height);
         pass.set_bind_group(0, &r.camera_group, &[]);
+        pass.set_bind_group(2, &r.material.group, &[]);
         pass.set_bind_group(1, &r.light_groups[light], &[]);
         // Compared against by the light pipeline's stencil test.
         pass.set_stencil_reference(0);
         LightPass { renderer: r, pass, slots: &r.slots[light] }
-    }
-
-    /// Adds the scratch target into the frame.
-    pub(crate) fn add_light(&mut self, scissor: [u32; 4]) {
-        let r = self.renderer;
-        // wgpu: a texture cannot be sampled while it is a render target in
-        // the same pass, so this is a pass of its own.
-        let mut pass = self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("add light"),
-            color_attachments: &[Some(r.targets.frame_attachment(self.framebuffer, wgpu::LoadOp::Load))],
-            ..Default::default()
-        });
-        let [x, y, width, height] = scissor;
-        pass.set_scissor_rect(x, y, width, height);
-        pass.set_pipeline(&r.pipelines.composite);
-        pass.set_bind_group(0, &r.pipelines.composite_group, &[]);
-        pass.draw(0..3, 0..1);
     }
 
     /// Draws shadow volumes over the frame as a debug view: each batch is
@@ -480,6 +484,7 @@ impl Frame<'_> {
             ..Default::default()
         });
         pass.set_bind_group(0, &r.camera_group, &[]);
+        pass.set_bind_group(2, &r.material.group, &[]);
         pass.set_vertex_buffer(0, r.volumes.slice(..));
         for (light, brushes, counting) in batches {
             let pipeline = match counting {
@@ -516,6 +521,7 @@ impl Frame<'_> {
         });
         pass.set_pipeline(&r.pipelines.edges);
         pass.set_bind_group(0, &r.camera_group, &[]);
+        pass.set_bind_group(2, &r.material.group, &[]);
         // wgpu: bound because the layout declares it; nothing reads it.
         pass.set_bind_group(1, &r.light_groups[0], &[]);
         pass.set_vertex_buffer(0, r.surfaces.slice(..));
@@ -594,7 +600,6 @@ struct Targets {
     /// framebuffer directly.
     multisampled: Option<wgpu::TextureView>,
     depth: wgpu::TextureView,
-    scratch: wgpu::TextureView,
 }
 
 impl Targets {
@@ -620,29 +625,24 @@ impl Targets {
             multisampled: (SAMPLE_COUNT > 1)
                 .then(|| target("frame", framebuffer.format(), wgpu::TextureUsages::empty())),
             depth: target("depth", DEPTH_FORMAT, wgpu::TextureUsages::empty()),
-            // Read by the composite shader, so it needs TEXTURE_BINDING. It
-            // shares the depth-stencil target, so it needs the same sample
-            // count.
-            scratch: target("scratch", SCRATCH_FORMAT, wgpu::TextureUsages::TEXTURE_BINDING),
         }
     }
 
-    /// The frame as a pass attachment. With MSAA, every pass that writes it
-    /// also resolves it into the framebuffer, so the framebuffer is current
-    /// whichever pass comes last.
+    /// The frame as a pass attachment: the multisampled frame with MSAA,
+    /// resolved by `Frame::finish`, or the framebuffer itself without.
     const fn frame_attachment<'a>(
         &'a self,
         framebuffer: &'a wgpu::TextureView,
         load: wgpu::LoadOp<wgpu::Color>,
     ) -> wgpu::RenderPassColorAttachment<'a> {
-        let (view, resolve_target) = match &self.multisampled {
-            Some(multisampled) => (multisampled, Some(framebuffer)),
-            None => (framebuffer, None),
+        let view = match &self.multisampled {
+            Some(multisampled) => multisampled,
+            None => framebuffer,
         };
         wgpu::RenderPassColorAttachment {
             view,
             depth_slice: None,
-            resolve_target,
+            resolve_target: None,
             ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
         }
     }
@@ -691,19 +691,16 @@ struct Pipelines {
     caps_z_fail: wgpu::RenderPipeline,
     /// Depth test `Equal` against the base pass, so only the visible
     /// surface shades; stencil test equal to 0, so only unshadowed points
-    /// do. Replace blending into the scratch target: the composite does the
-    /// adding.
+    /// do, then incremented, so each sample is shaded once
+    /// (`stencil_shade_once`). Added into the frame.
     light: wgpu::RenderPipeline,
-    /// Fullscreen triangle adding the scratch target into the frame.
-    composite: wgpu::RenderPipeline,
-    composite_group: wgpu::BindGroup,
     /// Debug view: volumes added into the frame, green. Both faces drawn,
     /// no depth-stencil attachment.
     debug_volumes_z_pass: wgpu::RenderPipeline,
     /// As `debug_volumes_z_pass`, red.
     debug_volumes_z_fail: wgpu::RenderPipeline,
-    /// Debug view: a fullscreen triangle added into the scratch target
-    /// where the stencil count is at least the reference. Depth test
+    /// Debug view: a fullscreen triangle added into the frame where the
+    /// stencil count is at least the reference. Depth test
     /// `Always`, so the background shows its count too.
     count: wgpu::RenderPipeline,
     /// Debug overlay: surfaces again, depth test `Equal` against the base
@@ -751,12 +748,13 @@ impl Pipelines {
         device: &wgpu::Device,
         camera_layout: &wgpu::BindGroupLayout,
         light_layout: &wgpu::BindGroupLayout,
+        material_layout: &wgpu::BindGroupLayout,
         targets: &Targets,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("scene.wgsl"));
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("scene layout"),
-            bind_group_layouts: &[Some(camera_layout), Some(light_layout)],
+            bind_group_layouts: &[Some(camera_layout), Some(light_layout), Some(material_layout)],
             immediate_size: 0,
         });
         let surface_layout = wgpu::VertexBufferLayout {
@@ -817,7 +815,7 @@ impl Pipelines {
             fragment: "fs_none",
             overrides: &scene_overrides,
             cull: None,
-            target: SCRATCH_FORMAT,
+            target: targets.frame_format,
             blend: None,
             write_mask: wgpu::ColorWrites::empty(),
             depth_stencil: Some(depth_stencil(false, wgpu::CompareFunction::Greater, stencil, bias)),
@@ -838,12 +836,9 @@ impl Pipelines {
             depth_stencil: None,
         };
 
-        let (composite, composite_group) = composite_pipeline(device, targets);
-
         Self {
-            // Replace blending for the base and light pipelines: the frame
-            // is written once by the base pass, the scratch target once per
-            // light.
+            // Replace blending for the base pipeline, which writes the frame
+            // first; every light adds to it.
             base: build(ScenePipeline {
                 label: "base",
                 vertex: "vs_surface",
@@ -872,18 +867,16 @@ impl Pipelines {
                 fragment: "fs_light",
                 overrides: &scene_overrides,
                 cull: Some(wgpu::Face::Back),
-                target: SCRATCH_FORMAT,
-                blend: None,
+                target: targets.frame_format,
+                blend: Some(ADDITIVE),
                 write_mask: wgpu::ColorWrites::ALL,
                 depth_stencil: Some(depth_stencil(
                     false,
                     wgpu::CompareFunction::Equal,
-                    stencil_equal_zero(),
+                    stencil_shade_once(),
                     wgpu::DepthBiasState::default(),
                 )),
             }),
-            composite,
-            composite_group,
             debug_volumes_z_pass: build(debug_volumes("debug volumes, z-pass", &scene_overrides)),
             debug_volumes_z_fail: build(debug_volumes("debug volumes, z-fail", &z_fail_overrides)),
             count: build(ScenePipeline {
@@ -893,7 +886,7 @@ impl Pipelines {
                 fragment: "fs_count",
                 overrides: &scene_overrides,
                 cull: None,
-                target: SCRATCH_FORMAT,
+                target: targets.frame_format,
                 blend: Some(ADDITIVE),
                 write_mask: wgpu::ColorWrites::ALL,
                 depth_stencil: Some(depth_stencil(
@@ -983,15 +976,20 @@ fn z_fail_stencil() -> wgpu::StencilState {
 }
 
 /// Pass only where the count equals the reference, 0: outside every
-/// volume. Read-only.
-const fn stencil_equal_zero() -> wgpu::StencilState {
+/// volume. Then increment it, so each sample is shaded once.
+///
+/// The light adds into the frame, and where two coplanar faces both pass
+/// the depth test `Equal`, as hidden faces between bricks can along a
+/// shared edge, it would add twice. The second fails here instead. Nothing
+/// reads the count after shading, and the next light clears it.
+const fn stencil_shade_once() -> wgpu::StencilState {
     let face = wgpu::StencilFaceState {
         compare: wgpu::CompareFunction::Equal,
         fail_op: wgpu::StencilOperation::Keep,
         depth_fail_op: wgpu::StencilOperation::Keep,
-        pass_op: wgpu::StencilOperation::Keep,
+        pass_op: wgpu::StencilOperation::IncrementClamp,
     };
-    wgpu::StencilState { front: face, back: face, read_mask: 0xff, write_mask: 0x00 }
+    wgpu::StencilState { front: face, back: face, read_mask: 0xff, write_mask: 0xff }
 }
 
 /// Pass only where the count is at least the reference. Read-only.
@@ -1006,72 +1004,4 @@ const fn stencil_at_least_reference() -> wgpu::StencilState {
         pass_op: wgpu::StencilOperation::Keep,
     };
     wgpu::StencilState { front: face, back: face, read_mask: 0xff, write_mask: 0x00 }
-}
-
-/// The composite pipeline and its bind group, which holds the scratch
-/// target.
-///
-/// wgpu: a multisampled texture is a different binding type
-/// (`texture_multisampled_2d`) and can only be read per sample with
-/// `textureLoad`. The shader declares both kinds; the layout holds only the
-/// one `SAMPLE_COUNT` needs.
-fn composite_pipeline(device: &wgpu::Device, targets: &Targets) -> (wgpu::RenderPipeline, wgpu::BindGroup) {
-    let shader = device.create_shader_module(wgpu::include_wgsl!("composite.wgsl"));
-    let multisampled = SAMPLE_COUNT > 1;
-    let (binding, entry_point) = if multisampled { (1, "fs_composite_ms") } else { (0, "fs_composite") };
-    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("composite layout"),
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                // `textureLoad` reads exact texels, so no filtering and no
-                // sampler are needed.
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled,
-            },
-            count: None,
-        }],
-    });
-    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("composite"),
-        layout: &layout,
-        entries: &[wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(&targets.scratch) }],
-    });
-    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("composite pipeline layout"),
-        bind_group_layouts: &[Some(&layout)],
-        immediate_size: 0,
-    });
-
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("composite"),
-        layout: Some(&pipeline_layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_fullscreen"),
-            buffers: &[],
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-        },
-        primitive: wgpu::PrimitiveState::default(),
-        // No depth-stencil attachment in this pass: the scratch target
-        // already holds only visible, unshadowed light.
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState { count: SAMPLE_COUNT, ..Default::default() },
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some(entry_point),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: targets.frame_format,
-                // Lights only add colour; the frame keeps its alpha.
-                blend: Some(ADDITIVE),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-        }),
-        multiview_mask: None,
-        cache: None,
-    });
-    (pipeline, group)
 }

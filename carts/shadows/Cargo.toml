@@ -10,6 +10,7 @@ publish = false
 geeb = { workspace = true, features = ["capture"] }
 glam = { workspace = true }
 log = { workspace = true }
+png = { workspace = true }
 
 [lints]
 workspace = true

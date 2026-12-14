@@ -55,6 +55,15 @@ Because every piece is a half-space, the volume is just another plane set, and t
 
 The volume includes the brush's own interior. That costs nothing, as nothing inside a solid brush is ever visible.
 
+### The light's box
+
+The back cap makes each light's box part of the algorithm, not only a way to save work:
+
+- **It has to bound the light.** Volumes stop at the box, so a surface outside it lies in no volume, and its count would read zero: lit, whatever stands between it and the light. So the light pass masks its light to the box (`fs_light` in `scene.wgsl`), and nothing outside is lit at all.
+- **Surfaces lying on its boundary need a little slack.** A ceiling that a shop lamp's box ends at has its position interpolated from vertices exactly on the box's boundary, and rounding puts each pixel a hair either side, so the light drops out in specks. The mask lets the light a centimetre past the box (`BOX_SLACK`). The price is a centimetre-thin band past the box where the light reaches but no volume does, which in practice holds only those boundary surfaces themselves.
+- **Smaller is cheaper.** Everything a light does is confined to its box: the screen rectangle its passes are scissored to, the brushes that can cast for it, and how far their volumes reach. `PointLight::fitted` shrinks every box to the scene's bounds and to the reach of the light's falloff, past which it adds nothing, so fitting changes no pixel. Nothing in the construction needs the light inside its own box, so a fitted box may not even hold its light, as the lightning's doesn't.
+- **What's outside every light needn't cast.** The enclosure's walls (`enclosure` in `scene.rs`) receive light and cast nothing: every light is inside them, so their shadows would fall outside, where nothing is lit.
+
 Why the front cap is the lit faces themselves, not pulled back inside the brush: an inset front cap drops the shadow wherever the brush is thinner than the inset, such as the thin end of the wedge where it meets the floor, leaving a lit gap at the contact. The price is that the cap is exactly coplanar with lit surfaces the camera sees, the first of several depth ties, which section 4 covers.
 
 ### From planes to polygons
@@ -173,7 +182,7 @@ The tilt and the rules above fix every failure the tests and captures have found
 The viewpoints (2 and 4 to step) are set up as exhibits, in this order:
 
 1. **Overview.** The whole room.
-2. **In shadow.** The camera stands in the tall box's shadow. Switch to the volumes view (C): each volume adds green when counted with z-pass and red with z-fail. The tall box's volume holds the eye, so it's counted with z-fail, and its faces surround the eye: its red tints the whole screen, even the empty sky, under the green of every other volume. The wedge's ramp, on the right, is the face that used to shadow itself (section 6).
+2. **In shadow.** The camera stands in the tall box's shadow. Switch to the volumes view (C): each volume adds green when counted with z-pass and red with z-fail. The tall box's volume holds the eye, so it's counted with z-fail, and its faces surround the eye: its red tints the whole screen, the walls included, under the green of every other volume. The wedge's ramp, on the right, is the face that used to shadow itself (section 6).
 3. **Fixture.** A light 2 mm under the canopy: the grazed-face case, with the canopy still casting.
 4. **Above the fixture.** The column's upper half, above the fixture's plane, must stay unlit.
 5. **Brick wall.** Toggle the edge overlay (F) to see each brick, and the corners the T-junction step inserted.
@@ -205,3 +214,5 @@ Two more fail no test and show only on screen, because what they break is raster
 
 - Cass Everitt and Mark Kilgard, *Practical and Robust Stenciled Shadow Volumes for Hardware-Accelerated Rendering* (2002): z-fail, infinite far planes, and why closed volumes matter.
 - Doom 3 (id Software, 2004) shipped stencil shadow volumes for an entire game; its source release shows the classic extruded approach this cart replaces with plane sets.
+- Brandon Lloyd, Jeremy Wendt, Naga Govindaraju and Dinesh Manocha, *CC Shadow Volumes* (2004): culling casters whose shadows land on nothing visible, and clamping volumes to the receivers, to cut the fill that dominates the cost.
+- [shadows_hybrid](../shadows_hybrid/README.md): the same counting with the classic extrusion as well, built on the GPU for whatever moves, and deferred shading. Its README's "Extrusion" walks through building a volume that way, to compare with section 3 here. [Shadow volumes](../../docs/notes/shadow-volumes.md) in the docs measures what each choice costs.

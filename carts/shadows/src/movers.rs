@@ -6,8 +6,8 @@
 //! is never rebuilt from planes or welded again, so its shape doesn't
 //! wobble as it moves, and it's off the grid everywhere but at rest.
 //!
-//! Whenever it moves, its surfaces are rewritten and its shadow volume is
-//! rebuilt for every light, each into its own slot. Its surfaces skip the
+//! Whenever it moves, the cart rewrites its surfaces and its shadow volume
+//! for every light (`move_mover` in `main.rs`). Its surfaces skip the
 //! level build's T-junction step: their edges slide past their neighbours'
 //! corners, so there is nothing fixed to insert.
 
@@ -40,6 +40,12 @@ impl Mover {
     /// Its brush where it is now.
     pub(crate) fn hull(&self) -> ConvexHull {
         self.rest.translated(self.offset())
+    }
+
+    /// The bounds of everywhere it goes, as `(min, max)`.
+    pub(crate) fn extent(&self) -> (DVec3, DVec3) {
+        let (min, max) = self.rest.bounds();
+        (min.min(min + self.travel), max.max(max + self.travel))
     }
 
     /// How far it is from its rest place now. Its surfaces keep the UVs

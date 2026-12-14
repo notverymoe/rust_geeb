@@ -36,6 +36,8 @@ Who does what: **hers** is runtime code and running things; **Claude's** is test
 - [x] 4. **The dev data directory** (decision 6, finished by Claude): `choose_dir` in `resolve.rs`, with the environment and the executable's directory passed in so tests drive both; the resolved directories are logged at startup.
 - [x] 5. **Captures through `Files`** (decision 8, done by Claude): `runtime/capture.rs` takes each capture from reading back to writing to finished, polling its write each run, still finishing in the order asked; its file writing, naming and their tests are gone, now in `geeb-core-files`.
 
+- [ ] 6. **Review: `PerfMon` goes blind below about 19 fps.** A frame longer than `max_dt` (53 ms by default) lets the fallback tick run more than `max_dt / 2` after the last present, so `on_tick` takes it for idling and calls `perf_mon.reset()`; under a steady GPU-bound 50–60 ms a frame, `average_frame_time()` stays `None`, or fills only in the fastest windows and reads low. Found in the shadows benchmarks at 4K with 4× MSAA. Idling and drawing slowly need telling apart.
+
 ### Runs (hers; Claude reads the logs)
 
 - [ ] 1. **Native:** the startup log's directories under `cargo run`, a read, a wrong-case read and its hint, a read with no data directory as `NotFound`, `GEEB_DATA_DIR` and `GEEB_SAVE_DIR`, a `/save/` round trip, and NVRAM surviving a restart.
