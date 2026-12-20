@@ -68,6 +68,7 @@ impl<T: Cart + 'static> Runtime<T> {
                     &self.frame_timing,
                     &mut self.input_manager,
                     &self.files,
+                    &mut self.jobs,
                 ) else {
                     return false;
                 };
@@ -157,6 +158,7 @@ impl<T: Cart + 'static> Runtime<T> {
             &self.frame_timing,
             &mut self.input_manager,
             &self.files,
+            &mut self.jobs,
         ) else {
             return;
         };

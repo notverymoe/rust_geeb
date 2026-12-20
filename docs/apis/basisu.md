@@ -1,6 +1,6 @@
 # Compressed textures: KTX2 and Basis
 
-**Checked:** 2026-11-21. **For:** later.
+**Checked:** 2026-11-21; transcode costs 2026-12-20 (with 0.1.1). **For:** B3's KTX2 decoding, behind `geeb-images`' `ktx2` feature.
 
 ## Crates
 
@@ -9,16 +9,26 @@
 - **`basisu = "=0.1.0"`:** a pure-Rust port of Basis v2.1.0, young, with one maintainer. It claims byte-exact output, which a third party confirmed. It has no output selection and nothing incremental, and its `unsafe` use is unverified.
   - Keep it inside its add-on, behind a one-file boundary, and plan to fork it from the start: trimming the outputs took wasm from about 1.24 MB to 0.81 MB. Fuzz the loading path.
   - The fallback is `basisu_c_sys` (the C API, needing clang 21 and a vendored libc++).
+  - **Only its `Transcoder` API:** the lower modules (`ktx2`, `dispatch`) are public but internal, and could split a UASTC level into bands; GEEB doesn't use them. A level is one call.
 - **Assets:** ETC1S or UASTC LDR, with Zstd for UASTC. The port can't decode XUASTC, XUBC7 or v2.50 deblocked files.
 
 ## Choosing the target format
 
-- **Pick from what the adapter supports;** the order only breaks ties. BC7 (BC5 for normals, BC4 for single-channel), then ASTC 4x4, then ETC2/EAC, then RGBA8 so loading never fails.
+- **Pick from what the adapter supports;** the order only breaks ties. BC7 (BC5 for normals, BC4 for single-channel), then ASTC 4x4, then ETC2/EAC, then RGBA8 so loading never fails. For ETC1S sources, BC1 before BC7: ETC1S maps almost directly onto BC1, and transcodes to it 5× faster (below).
 - **Desktop** has BC; **Android** has ETC2 nearly everywhere and ASTC commonly, with BC rare outside Adreno 7xx+.
 - **Request every compression feature** the adapter offers at device creation.
 - **On web,** transcode one mip level per job step, smallest first.
 
+## Transcode cost
+
+Level 0 of three Khronos sample textures, with the decode bench ([web.md](../notes/web.md), "Image decoding"), on the 5950X in Chrome 158 and Firefox 164, `+simd128`; native is 1.2–1.7× faster.
+
+- **ETC1S colour, 2048²:** BC1 8.5–10 ms, ASTC 4x4 13–14, RGBA8 17, BC7 43–45.
+- **UASTC colour and alpha, 2048×1024** (Zstd included): ASTC 4x4 27–32 ms, RGBA8 32–41, BC7 40–42, BC1 51–59. UASTC maps directly onto BC7, so BC1 is slower.
+- **UASTC normal map, 1024²:** ASTC 4x4 7.6–9 ms, RGBA8 9–12, BC7 13–14.
+- **No 2048² level fits a frame** in one call, and a call is the smallest step; a 1024² level is 8–14 ms.
+
 ## Open
 
-- Transcode time on wasm for 1024² and 2048², ETC1S and UASTC to BC7, with and without `+simd128`. Does a level fit in 4 ms?
+- Transcode time without `+simd128`, and for UASTC HDR (BC6H, ASTC HDR, RGB9E5).
 - The wasm size with every output, against a trimmed fork.

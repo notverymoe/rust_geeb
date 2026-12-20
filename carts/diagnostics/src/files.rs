@@ -1,9 +1,10 @@
 //! The files exercise: reads from `/data/`, round trips through `/save/` and
 //! NVRAM, and what the last run left, each checked and logged.
 //!
-//! It starts on the cart's first run and runs beside the script. Each
-//! operation is started in one run and polled in every run after, with
-//! [`poll_once`], until it finishes.
+//! It starts on the cart's first run and runs beside the script, as jobs.
+//! Each `/data/` read is a job of its own; the rest is one job, since each
+//! step needs the one before. Their handles are polled once a run, and each
+//! job's checks are logged when its result shows.
 //!
 //! # What it checks
 //!
@@ -16,20 +17,25 @@
 //!    last run's number. The first run finds neither; a later one should
 //!    find the same number in both, so both survived the restart or reload.
 //! 3. **NVRAM:** this run's number, written and read straight back.
-//! 4. **The round trip:** `/save/round trip/note.txt` written, then read
+//! 4. **This run's number,** written to `/save/run.txt` for the next run.
+//! 5. **A write and a read started together:** `/save/race.txt` written and
+//!    read, both started before either is awaited. `/save/` operations
+//!    finish in the order they're asked, so the read sees this run's
+//!    contents, not the last run's or none.
+//! 6. **The round trip:** `/save/round trip/note.txt` written, then read
 //!    back once the write has finished. Its directory doesn't exist until
 //!    the first write creates it.
-//! 5. **A write and a read started together:** `/save/race.txt` written and
-//!    read in the same run. `/save/` operations finish in the order they're
-//!    asked, so the read sees this run's contents, not the last run's or
-//!    none.
 //!
 //! Each check logs a line starting with `PASS files` or `FAIL files`, and a
 //! summary follows once they've all finished.
 
-use std::{error::Error, pin::Pin};
+use std::error::Error;
 
-use geeb::files::{Files, FilesError, FilesResult, poll_once};
+use geeb::{
+    CartCtx,
+    files::{FilesError, FilesResult},
+    jobs::{JobCtx, JobHandle, RecvError},
+};
 
 /// What `/data/hello.txt` holds.
 const HELLO: &str = "hello from /data/";
@@ -50,25 +56,16 @@ const ROUND_TRIP_PATH: &str = "/save/round trip/note.txt";
 /// with what went wrong.
 type Verdict = Result<String, String>;
 
-/// A file operation in progress.
-type Op<T> = Pin<Box<dyn Future<Output = FilesResult<T>> + Send>>;
-
-/// A check in progress.
-struct Check {
-    /// What it checks, for the log.
-    name: &'static str,
-
-    /// The operation, and the test of its result.
-    future: Pin<Box<dyn Future<Output = Verdict> + Send>>,
-}
+/// What a job hands back: each of its checks, named, with its verdict.
+type Checks = Vec<(&'static str, Verdict)>;
 
 /// The files exercise's state.
 pub(crate) struct FilesExercise {
-    /// Where the exercise is.
-    stage: Stage,
+    /// Whether the jobs have been spawned.
+    started: bool,
 
-    /// The checks in progress, in the order they started.
-    checks: Vec<Check>,
+    /// The jobs whose checks haven't shown yet.
+    jobs: Vec<JobHandle<Checks>>,
 
     /// The number of checks that passed.
     passed: u32,
@@ -77,160 +74,75 @@ pub(crate) struct FilesExercise {
     failed: u32,
 }
 
-/// Where the exercise is. The stages are the operations that have to finish
-/// before the next ones can start.
-enum Stage {
-    /// Not started yet: the first poll starts it.
-    NotStarted,
-
-    /// Reading the last run's number from `/save/`.
-    Previous {
-        /// The read.
-        read: Op<String>,
-
-        /// NVRAM, read when the exercise started, or why it couldn't be.
-        nvram: Result<Option<String>, String>,
-    },
-
-    /// Writing the round trip's file, to read it back once written.
-    RoundTrip {
-        /// The write.
-        write: Op<()>,
-
-        /// What it writes.
-        contents: String,
-    },
-
-    /// Waiting for the remaining checks.
-    Finishing,
-
-    /// Every check has finished, and the summary is logged.
-    Done,
-}
-
 impl FilesExercise {
     /// Creates the exercise, to start on the first poll.
     pub(crate) const fn new() -> Self {
-        Self { stage: Stage::NotStarted, checks: Vec::new(), passed: 0, failed: 0 }
+        Self { started: false, jobs: Vec::new(), passed: 0, failed: 0 }
     }
 
     /// Returns whether every check has finished.
     pub(crate) const fn is_done(&self) -> bool {
-        matches!(self.stage, Stage::Done)
+        self.started && self.jobs.is_empty()
     }
 
-    /// Moves the exercise on: starts what the finished operations allow,
-    /// and logs each check that finishes. Call it on every run.
-    pub(crate) fn poll(&mut self, files: &Files) {
-        self.stage = match std::mem::replace(&mut self.stage, Stage::Done) {
-            Stage::NotStarted => self.start(files),
-            Stage::Previous { mut read, nvram } => match poll_once(read.as_mut()) {
-                Some(save) => self.write(files, save, nvram),
-                None => Stage::Previous { read, nvram },
-            },
-            Stage::RoundTrip { mut write, contents } => match poll_once(write.as_mut()) {
-                Some(Ok(())) => {
-                    self.add("/save/ round trip", expect_contents(files.read_string(ROUND_TRIP_PATH), contents));
-                    Stage::Finishing
-                }
-                Some(Err(error)) => {
-                    self.record("/save/ round trip", Err(format!("the write failed: {}", describe(&error))));
-                    Stage::Finishing
-                }
-                None => Stage::RoundTrip { write, contents },
-            },
-            stage => stage,
-        };
+    /// Moves the exercise on: starts its jobs on the first call, and logs the
+    /// checks of each job whose result has shown. Call it on every run.
+    pub(crate) fn poll(&mut self, ctx: &CartCtx<'_>) {
+        if !self.started {
+            self.start(ctx);
+            return;
+        }
+        if self.jobs.is_empty() {
+            return;
+        }
 
         let mut finished = Vec::new();
-        self.checks.retain_mut(|check| match poll_once(check.future.as_mut()) {
-            Some(verdict) => {
-                finished.push((check.name, verdict));
+        self.jobs.retain_mut(|job| match job.try_recv(ctx.tick()) {
+            Ok(checks) => {
+                finished.extend(checks);
                 false
             }
-            None => true,
+            Err(RecvError::NotReady) => true,
+            Err(RecvError::Empty | RecvError::Cancelled) => {
+                finished.push(("a job", Err("it gave no result".to_owned())));
+                false
+            }
         });
         for (name, verdict) in finished {
             self.record(name, verdict);
         }
 
-        if matches!(self.stage, Stage::Finishing) && self.checks.is_empty() {
+        if self.jobs.is_empty() {
             log::info!("files done: {} passed, {} failed", self.passed, self.failed);
-            self.stage = Stage::Done;
         }
     }
 }
 
 impl FilesExercise {
-    /// Starts the `/data/` reads, reads NVRAM, and starts reading the last
-    /// run's number from `/save/`.
-    fn start(&mut self, files: &Files) -> Stage {
+    /// Spawns the `/data/` reads, one job each, and the job that checks what
+    /// the last run left and then makes this run's writes.
+    fn start(&mut self, ctx: &CartCtx<'_>) {
         log::info!("files: starting");
-        self.add("/data/ read", expect_contents(files.read_string("/data/hello.txt"), HELLO.to_owned()));
-        self.add(
-            "/data/ read of a name with a space and a #",
-            expect_contents(files.read_string("/data/with space #1.txt"), SPACED.to_owned()),
-        );
-        self.add("/data/ wrong-case read", expect_case_hint(files.read_bytes("/data/HELLO.txt")));
-        self.add("/data/ missing file", expect_not_found(files.read_bytes("/data/missing.txt")));
-
-        let nvram = files.read_nvram_string().map_err(|error| describe(&error));
-        Stage::Previous { read: Box::pin(files.read_string(RUN_PATH)), nvram }
-    }
-
-    /// Checks what the last run left, then starts this run's writes: NVRAM,
-    /// this run's number, the write and read started together, and the
-    /// round trip's write.
-    fn write(&mut self, files: &Files, save: FilesResult<String>, nvram: Result<Option<String>, String>) -> Stage {
-        let save = match save {
-            Ok(text) => Ok(Some(text)),
-            Err(FilesError::NotFound { .. }) => Ok(None),
-            Err(error) => Err(describe(&error)),
-        };
-        let verdict = match (&save, &nvram) {
-            (Ok(None), Ok(None)) => Ok("nothing saved yet, so this is the first run".to_owned()),
-            (Ok(Some(save)), Ok(Some(nvram))) if save == nvram => {
-                Ok(format!("run {save} left its number in both /save/ and NVRAM"))
-            }
-            (save, nvram) => Err(format!("/save/ holds {save:?}, NVRAM holds {nvram:?}")),
-        };
-        self.record("what the last run left", verdict);
-
-        let last = save.ok().flatten().or_else(|| nvram.ok().flatten());
-        let run = last.and_then(|last| last.trim().parse::<u32>().ok()).unwrap_or(0) + 1;
-        log::info!("files: this is run {run}");
-
-        let number = run.to_string();
-        let verdict = match files.write_nvram(&number) {
-            Ok(()) => match files.read_nvram_string() {
-                Ok(Some(read)) if read == number => Ok(format!("wrote and read back {number:?}")),
-                other => Err(format!("wrote {number:?}, read back {other:?}")),
-            },
-            Err(error) => Err(format!("the write failed: {}", describe(&error))),
-        };
-        self.record("NVRAM round trip", verdict);
-
-        self.add("/save/ write of this run's number", expect_written(files.write_bytes(RUN_PATH, number)));
-
-        // Both are queued here, one after the other, before either is
-        // polled.
-        let contents = format!("written and read in the same run by run {run}");
-        let write = files.write_bytes(RACE_PATH, contents.clone());
-        let read = files.read_string(RACE_PATH);
-        self.add("/save/ write and read started together", async move {
-            if let Err(error) = write.await {
-                return Err(format!("the write failed: {}", describe(&error)));
-            }
-            expect_contents(read, contents).await
-        });
-
-        let contents = format!("round trip by run {run}");
-        Stage::RoundTrip { write: Box::pin(files.write_bytes(ROUND_TRIP_PATH, contents.clone())), contents }
-    }
-
-    /// Adds a check, to be polled from now on.
-    fn add(&mut self, name: &'static str, future: impl Future<Output = Verdict> + Send + 'static) {
-        self.checks.push(Check { name, future: Box::pin(future) });
+        self.started = true;
+        self.jobs = vec![
+            ctx.spawn(|job| async move {
+                let read = job.files().read_string("/data/hello.txt");
+                vec![("/data/ read", expect_contents(read, HELLO).await)]
+            }),
+            ctx.spawn(|job| async move {
+                let read = job.files().read_string("/data/with space #1.txt");
+                vec![("/data/ read of a name with a space and a #", expect_contents(read, SPACED).await)]
+            }),
+            ctx.spawn(|job| async move {
+                let read = job.files().read_bytes("/data/HELLO.txt");
+                vec![("/data/ wrong-case read", expect_case_hint(read).await)]
+            }),
+            ctx.spawn(|job| async move {
+                let read = job.files().read_bytes("/data/missing.txt");
+                vec![("/data/ missing file", expect_not_found(read).await)]
+            }),
+            ctx.spawn(saves),
+        ];
     }
 
     /// Logs a finished check, and counts it.
@@ -248,9 +160,72 @@ impl FilesExercise {
     }
 }
 
+/// Checks what the last run left, then makes this run's writes, each step
+/// after the one before: NVRAM, this run's number, the write and read started
+/// together, and the round trip.
+async fn saves(job: JobCtx) -> Checks {
+    let mut checks = Checks::new();
+
+    let nvram = job.files().read_nvram_string().map_err(|error| describe(&error));
+    let read = job.files().read_string(RUN_PATH);
+    let save = match read.await {
+        Ok(text) => Ok(Some(text)),
+        Err(FilesError::NotFound { .. }) => Ok(None),
+        Err(error) => Err(describe(&error)),
+    };
+    let verdict = match (&save, &nvram) {
+        (Ok(None), Ok(None)) => Ok("nothing saved yet, so this is the first run".to_owned()),
+        (Ok(Some(save)), Ok(Some(nvram))) if save == nvram => {
+            Ok(format!("run {save} left its number in both /save/ and NVRAM"))
+        }
+        (save, nvram) => Err(format!("/save/ holds {save:?}, NVRAM holds {nvram:?}")),
+    };
+    checks.push(("what the last run left", verdict));
+
+    let last = save.ok().flatten().or_else(|| nvram.ok().flatten());
+    let run = last.and_then(|last| last.trim().parse::<u32>().ok()).unwrap_or(0) + 1;
+    log::info!("files: this is run {run}");
+
+    let number = run.to_string();
+    let verdict = match job.files().write_nvram(&number) {
+        Ok(()) => match job.files().read_nvram_string() {
+            Ok(Some(read)) if read == number => Ok(format!("wrote and read back {number:?}")),
+            other => Err(format!("wrote {number:?}, read back {other:?}")),
+        },
+        Err(error) => Err(format!("the write failed: {}", describe(&error))),
+    };
+    checks.push(("NVRAM round trip", verdict));
+
+    let write = job.files().write_bytes(RUN_PATH, number);
+    checks.push(("/save/ write of this run's number", expect_written(write).await));
+
+    // Both are queued here, one after the other, before either is awaited.
+    let contents = format!("written and read in the same run by run {run}");
+    let write = job.files().write_bytes(RACE_PATH, contents.clone());
+    let read = job.files().read_string(RACE_PATH);
+    let verdict = match write.await {
+        Ok(()) => expect_contents(read, &contents).await,
+        Err(error) => Err(format!("the write failed: {}", describe(&error))),
+    };
+    checks.push(("/save/ write and read started together", verdict));
+
+    let contents = format!("round trip by run {run}");
+    let write = job.files().write_bytes(ROUND_TRIP_PATH, contents.clone());
+    let verdict = match write.await {
+        Ok(()) => {
+            let read = job.files().read_string(ROUND_TRIP_PATH);
+            expect_contents(read, &contents).await
+        }
+        Err(error) => Err(format!("the write failed: {}", describe(&error))),
+    };
+    checks.push(("/save/ round trip", verdict));
+
+    checks
+}
+
 /// Passes if `read` gives `expected`, ignoring trailing whitespace, so a
 /// data file's final newline doesn't matter.
-async fn expect_contents(read: impl Future<Output = FilesResult<String>>, expected: String) -> Verdict {
+async fn expect_contents(read: impl Future<Output = FilesResult<String>>, expected: &str) -> Verdict {
     match read.await {
         Ok(text) if text.trim_end() == expected => Ok(format!("read {expected:?}")),
         Ok(text) => Err(format!("read {text:?}, expected {expected:?}")),

@@ -1,11 +1,17 @@
 //! [`CartCtx`], what a cart reaches during a callback, and the requests it
 //! collects for the runtime to apply.
 
+use std::time::Duration;
+
 use geeb_core_files::Files;
 use geeb_core_input::{Controller, InputManager, ModularMode};
+use geeb_core_jobs::{JobHandle, Tick};
 use geeb_core_wgpu::{FramebufferSizing, GpuState};
 
-use crate::runtime::{RequestEvent, frame_timing::FrameTiming, perfmon::PerfMon};
+use crate::{
+    jobs::{CartJobs, JobCtx},
+    runtime::{RequestEvent, frame_timing::FrameTiming, perfmon::PerfMon},
+};
 
 #[cfg(feature = "diagnostics")]
 use crate::runtime::diagnostics::Diagnostic;
@@ -60,6 +66,10 @@ pub struct CartCtx<'a> {
     /// The cart's files, owned by the runtime.
     pub(crate) files: &'a Files,
 
+    /// The cart's jobs, owned by the runtime, which advances their tick and
+    /// raises their panics between callbacks.
+    pub(crate) jobs: &'a mut CartJobs,
+
     /// Whether this run draws: a surface texture has been acquired, and
     /// `draw` is called.
     #[cfg(feature = "diagnostics")]
@@ -86,6 +96,7 @@ impl<'a> CartCtx<'a> {
         frame_timing: &'a FrameTiming,
         input_manager: &'a InputManager,
         files: &'a Files,
+        jobs: &'a mut CartJobs,
     ) -> Self {
         #[cfg(not(feature = "diagnostics"))]
         {
@@ -101,6 +112,7 @@ impl<'a> CartCtx<'a> {
             perf_mon,
             input_manager,
             files,
+            jobs,
             #[cfg(feature = "diagnostics")]
             drawn_tick,
             #[cfg(feature = "diagnostics")]
@@ -272,11 +284,67 @@ impl<'a> CartCtx<'a> {
     /// Returns the cart's files: `/data/` and `/save/`, and its NVRAM.
     ///
     /// Reads and writes return futures that own what they need, so they can
-    /// outlive this callback; poll them each tick with
-    /// [`poll_once`](crate::files::poll_once) until they're ready.
+    /// outlive this callback: await them in a job, started with
+    /// [`spawn`](Self::spawn), whose context lends these files too.
     #[must_use]
     pub const fn files(&self) -> &'a Files {
         self.files
+    }
+
+    /// Returns the current tick, which a job's handle takes to tell whether
+    /// its result may show yet.
+    ///
+    /// It advances once per tick, the fallback tick included, and not on
+    /// redraws that only draw. It's `Copy` and ordered, and only GEEB makes
+    /// one, so a cart can keep it as a compact key, such as when a level was
+    /// last loaded.
+    #[must_use]
+    pub const fn tick(&self) -> Tick {
+        self.jobs.tick()
+    }
+
+    /// Sets the least time jobs get each frame on web while the page is
+    /// visible, even when the browser has no idle time to give. Natively it
+    /// does nothing, since jobs run on worker threads.
+    ///
+    /// Jobs already get the browser's idle time, so most carts never need
+    /// this. A cart that fills its frames can raise it behind a loading
+    /// screen and lower it again in play. It applies from the current frame
+    /// on; the starting value is
+    /// [`JobsSettings::min_budget`](crate::jobs::JobsSettings::min_budget).
+    pub fn set_job_min_budget(&self, min_budget: Duration) {
+        self.jobs.set_min_budget(min_budget);
+    }
+
+    /// Starts a job: async work, such as loading a level or decoding a
+    /// texture, that runs while the cart carries on. Natively it runs on
+    /// worker threads; on web, on the main thread between frames, in the
+    /// browser's idle time and for at least
+    /// [`JobsSettings::min_budget`](crate::jobs::JobsSettings::min_budget)
+    /// each frame.
+    ///
+    /// `job` is given a [`JobCtx`] and returns the job's future. The context
+    /// lends the cart's files, as `ctx.files()`, so a job can read what an
+    /// earlier read named. Jobs are `Send + 'static`, so they can't borrow
+    /// cart state: move in what else they need. An `Rc`, or a `RefCell`
+    /// borrow, held across an `.await` makes the future non-`Send`, and the
+    /// compiler's error points at the await.
+    ///
+    /// Poll the returned handle in later callbacks with
+    /// [`JobHandle::try_recv`] and [`tick`](Self::tick). Its result shows
+    /// from the tick after this one, on every platform. Dropping the handle
+    /// cancels the job.
+    ///
+    /// Never wait for a job inside a callback. On web the job can't run
+    /// until the callback returns, so the page hangs; and since results show
+    /// from the next tick, waiting in this one hangs natively too. Debug
+    /// builds warn when a handle is polled many times within one tick.
+    pub fn spawn<T, F>(&self, job: impl FnOnce(JobCtx) -> F) -> JobHandle<T>
+    where
+        T: Send + 'static,
+        F: Future<Output = T> + Send + 'static,
+    {
+        self.jobs.spawn(job)
     }
 
     /// Returns whether this run draws. During

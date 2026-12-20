@@ -7,7 +7,7 @@
 - **One namespace:** `/data/` (read-only) and `/save/` are mounts in one tree, and the leading `/` is optional. Paths are `relative-path`'s, re-exported as `geeb::files::path` (`Path`, `PathBuf` and the rest). Making a path never fails, as in std; the read or write checks it: normalised, the first component names the mount, `..` can't climb above the root, and no component holds `\` or `:`, which Windows reads as a separator, a drive or a stream.
 - **Exact case natively; on web, whatever the storage does.** Natively, each read and write walks the path's components against the directory entries, so a path that only works on a case-insensitive filesystem fails on every one. A mismatch is `NotFound` with the path as it exists as a hint, and a write is refused rather than making a second file that differs in case.
 - **On web nothing checks case.** OPFS is case-sensitive in Firefox and Chrome but follows the host's filesystem in WebKit ([web.md](../notes/web.md)), and `/data/` is whatever the server does. `/data/` is the same folder natively, so a native run catches a wrong-case path before it reaches a web host; `/save/` paths are the cart's own. A check is possible for OPFS, by listing each directory on the way, but only matters in WebKit; one for `/data/` would need a manifest of its names built by the scripts, since HTTP lists no directories.
-- **Reads and writes are futures:** `read_bytes`, `read_string` and `write_bytes`, which takes anything that becomes bytes. Each future owns what it needs (`Send + 'static`), so it can outlive the callback and move into a job. A path error is found when the future is made and comes out of its first poll, with no I/O. Until B3's executor, carts poll them each tick with `poll_once`; natively a cart may block on one, on web never.
+- **Reads and writes are futures:** `read_bytes`, `read_string` and `write_bytes`, which takes anything that becomes bytes. Each future owns what it needs (`Send + 'static`), so it can outlive the callback and move into a job. A path error is found when the future is made and comes out of its first poll, with no I/O. Carts await them in jobs, whose context lends the files; `geeb` polls its own captures each tick with `poll_once`, which isn't public. Natively a cart may block on one, on web never.
 - **In the order asked:** natively one I/O thread does every read and write from a queue. On web, `/save/` operations take turns in the same order, since browser tasks interleave at every `await` and OPFS orders nothing itself; `/data/` fetches run side by side, since nothing writes there.
 - **Dropping a read's future cancels it** if it hasn't started. **A write always goes ahead,** since a cart that asked to save expects the save.
 - **Writes are atomic:** natively a temporary file beside the target, synced, then renamed over it, with the directory synced on Unix; on web a writable stream, which replaces the file only on `close()`. An interrupted write leaves the earlier file.
@@ -37,20 +37,29 @@
 ## Load jobs *(not built)*
 
 - **Loading is async Rust, and only jobs await.** The cart's callbacks stay synchronous, so the async surface stays small.
-- **A job returns whatever the cart wants,** from one image to a whole level. Dependencies, such as a glTF's buffers, are just more awaits, and loaders produce CPU data only. Carts upload it in any callback.
-- **Never wait for a job inside a callback.** On native it only stalls the frame; on web it hangs the page, because the job can't progress while the frame runs. GEEB can't detect this, so the docs carry it.
+- **A job returns whatever the cart wants,** from one image to a whole level. Dependencies, such as a glTF's buffers, are just more awaits, concurrent ones through `join_all`, and loaders produce CPU data only. Carts upload it in any callback.
+- **Never wait for a job inside a callback.** On web it hangs the page, because the job can't progress while the frame runs. Because of the delay below, waiting on a job spawned in the same tick hangs natively too. In debug builds, a cart handle polled past a threshold within one tick warns once that it's being waited on in a loop.
 - **Jobs are `'static + Send`,** so the API is the same on every platform and jobs can't borrow cart or engine state. The cost: an `Rc` or `RefCell` borrow held across an await makes a job non-`Send`, and the error points at the await. The docs need a section on that.
-- **Dropping a job cancels it.**
-- **Results appear whenever they're ready:** at any time on native, between frames on web. There's no latching at frame boundaries, because a job can share state through its own channels, which GEEB can't latch.
+- **Pull, not push:** `spawn` returns a typed cart handle that the cart polls. Taking the result empties the handle, so it can sit in a field and still hand its result over once. A set hands back many results as they finish.
+- **Results show from the tick after the spawn.** A cart handle records the tick it was spawned in and hides a finished result until a later tick, so no platform gives same-tick results. Ticks come from `CartCtx` as a `Tick`: `Copy`, ordered, and constructible only by GEEB, so a stale one can only delay a result. Fallback ticks count; redraws that only draw don't. Later results still land whenever they finish, mid-tick included natively; the delay is there to stop busy loops, not to make the platforms identical.
+- **Each job gets a `JobCtx`,** which spawns jobs whose tasks are awaited directly, with no tick delay or poll tracking; `join_all` is spawning each and awaiting them in turn. It also turns a cart handle moved into the job into such a task, so a job can await one the cart spawned. Only a `JobCtx` can, so a cart handle has no awaitable form in the cart's callbacks. Turning a handle whose result was already taken panics, since that's always a bug.
+- **Dropping a handle cancels its job,** so cancellation follows ownership: a cancelled job drops the handles it holds. Handles are `#[must_use]`, against dropping one by accident.
+- **A job's own channels aren't delayed:** a cart that wants push sends from its jobs into its own channel and gets results as they come.
 - **Loaders return clean errors** on truncated or corrupt files, never a panic, a hang, or an allocation sized from a garbage header. They aren't hardened against malicious files, since GEEB doesn't download content.
 
 ## The executor *(not built)*
 
-- **No async runtime,** and no `unsafe`: wakers from `std::task::Wake` on an `Arc` keep `forbid(unsafe_code)`.
-- **Two drivers behind one API:** a small worker pool on native, and polling between frames, within a time budget, on web.
+- **No async runtime.** `async-executor`, on `async-task`, under both drivers, with `futures-lite` for combinators; their `unsafe` stays out of GEEB's crates ([async-task.md](../apis/async-task.md)).
+- **Two drivers behind one API:**
+  - **Natively,** worker threads at cores minus one each run the executor, apart from the I/O thread. They aren't joined at exit, so a job that never yields can't hold up closing.
+  - **On web,** jobs run on the main thread as they're woken, drained from a `MessageChannel` message within a time budget counted per frame, so a chain of awaits doesn't wait a frame for each. In a hidden tab, where frames stop, the drain paces itself by the wall clock, so loading goes on.
+- **A job's panic is fatal everywhere.** Web aborts. Natively, the panic is caught in the job and raised again on the main thread at the next callback boundary, leaving the way a panic in `tick` does; the panic hook has already logged where it happened.
+- **No loop phase for jobs:** since results never show in the tick they were spawned in, nothing collects them between `tick` and `draw`.
+- **Long jobs yield:** the budget can only be checked between polls, so loaders await `yield_if_due` between steps, such as a PNG's row chunks; it gives way once the poll's 2 ms slice is up.
+- **Batch jobs are deferred:** splitting one job's work across cores, through rayon natively, waits until a cart needs more than a job per piece ([async-task.md](../apis/async-task.md) keeps the research).
 - **On web, JS futures aren't `Send`,** so they can't live inside jobs; each browser operation runs as a local task that answers its job through a one-shot channel, as the VFS already does.
 - **Decoding stays off the I/O thread,** in jobs: a long decode there would hold up every save queued behind it.
-- **On web every decode is a main-thread hitch,** so carts planning a web release load up front, in a boot set and behind loading screens.
+- **On web, most decodes don't hitch:** opaque images decode off the main thread in the browser, and the Rust decoders run between frames in slices. What can't be sliced still stalls a frame, such as translucent WebP and large KTX2 levels, so carts planning a web release load those up front, in a boot set or behind loading screens.
 
 ## Saves *(B4, not built)*
 

@@ -4,7 +4,7 @@ GEEB is a code-only game framework in Rust, in the spirit of Love2D. It's being 
 
 **Start here:** [target.md](target.md) for what's being built, [milestones/overview.md](milestones/overview.md) for the plan, and [design/principles.md](design/principles.md) for how GEEB is shaped.
 
-**Current:** B3, job system ([overview.md](milestones/overview.md)), not started. What's left is tracked in `todo.md` on the working branch; it's left out of merges.
+**Current:** B3, job system ([overview.md](milestones/overview.md)), in progress. What's left is tracked in `todo.md` on the working branch; it's left out of merges.
 
 **Source of truth, in order:** the code, `design/`, `milestones/`, `apis/` and `notes/`. `CLAUDE.md` holds the working rules.
 
@@ -40,7 +40,7 @@ Every `apis/` and `notes/` file says when it was checked.
 
 ## APIs
 
-[wgpu](apis/wgpu.md), [winit](apis/winit.md), [kira](apis/kira.md) (with cpal), [gilrs](apis/gilrs.md), [png](apis/png.md), [basisu](apis/basisu.md) (with ktx2), [gltf](apis/gltf.md), [parry](apis/parry.md), [other crates](apis/other-crates.md).
+[wgpu](apis/wgpu.md), [winit](apis/winit.md), [kira](apis/kira.md) (with cpal), [gilrs](apis/gilrs.md), [png](apis/png.md), [async-task](apis/async-task.md) (with async-executor, futures-lite and rayon), [basisu](apis/basisu.md) (with ktx2), [gltf](apis/gltf.md), [parry](apis/parry.md), [other crates](apis/other-crates.md).
 
 ## Notes
 

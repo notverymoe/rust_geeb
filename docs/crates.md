@@ -23,10 +23,7 @@ Names are hyphenated and carry the kind. The kind prefix is terse; the name afte
 - **Add-ons:** everything optional, with names in full. Format add-ons such as PNG decoding run inside load jobs.
   - **`geeb-util-*`:** the simple ones, small helpers that record into the cart's passes or wrap one thing thinly, such as sprites, texture upload, mesh upload, a depth target and tonemapping.
   - **`geeb-*`:** the larger ones, with their own formats or state, such as glTF, fonts, animation and collision.
-  - They depend on wgpu and plain data rather than `geeb`, unless they need a GEEB integration. They never depend on `geeb-core-*` (a CI check for this comes with the first add-on).
+  - They depend on wgpu, plain data and the `geeb-core-*` crates they need, such as `geeb-core-jobs` for yielding, rather than `geeb`, unless they need a GEEB integration. No `geeb-core-*` crate depends on an add-on (a CI check for this comes with the first add-on).
   - They may assume they run inside GEEB: a linear `Rgba16Float` framebuffer, with 1.0 as paper white.
   - There's no umbrella 2D or rendering crate. Each add-on stays small.
-
-## Open
-
-- **Which tier PNG decoding goes in:** decided during B3's job system. PNG encoding already sits in `geeb`, behind the `capture` feature.
+  - **Images:** decoding is an add-on, `geeb-images`, used from load jobs. A decode takes the format wanted as a hint and returns the data with the format it gave, so supercompressed and cubemap formats can transcode later; PNG gives RGBA8. The source format can be named, as for a PNG inside a compressed blob, or else is recognised from the bytes. PNG encoding stays in `geeb`, behind the `capture` feature.

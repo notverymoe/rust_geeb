@@ -16,9 +16,10 @@ geeb = { version = "0.1.0", path = "crates/geeb" }
 geeb-core-wgpu = { version = "0.1.0", path = "crates/geeb_core_wgpu" }
 geeb-core-input = { version = "0.1.0", path = "crates/geeb_core_input" }
 geeb-core-files = { version = "0.1.0", path = "crates/geeb_core_files" }
+geeb-core-jobs = { version = "0.1.0", path = "crates/geeb_core_jobs" }
 
-# Logging. GEEB logs through `log`. The `tracing` entry exists only so
-# `geeb` can turn on tracing's log bridge for winit's events.
+# Logging and errors. GEEB logs through `log`. The `tracing` entry exists
+# only so `geeb` can turn on tracing's log bridge for winit's events.
 log = { version = "0.4.35", default-features = false }
 tracing = { version = "0.1.44", default-features = false, features = ["std", "log"] }
 thiserror = { version = "2.0.21", default-features = false, features = ["std"] }
@@ -38,11 +39,23 @@ kira = { version = "0.12.6", default-features = false, features = ["cpal", "ogg"
 gilrs = { version = "0.11.2", default-features = false, features = ["wgi"] }
 keyboard-types = { version = "0.8.3", default-features = false }
 
+# Files. relative-path is the VFS's path type; directories finds the
+# native data and save folders.
+relative-path = { version = "2.1.0", default-features = false, features = ["std", "alloc"] }
+directories = { version = "6.0.0", default-features = false }
+
+# Jobs. async-task 4.8.0 and async-executor 1.14.1 are floors for soundness
+# fixes in earlier releases; async-executor alone would accept async-task 4.4.
+# Rayon runs batch jobs natively only.
+async-task = { version = "4.8.0", default-features = false, features = ["std"] }
+async-executor = { version = "1.14.1", default-features = false }
+futures-lite = { version = "2.7.0", default-features = false, features = ["std"] }
+rayon = { version = "1.12.0", default-features = false }
+
 # Asset decoding.
 png = { version = "0.18.1", default-features = false }
 basisu = { version = "=0.1.0", default-features = false, features = ["std", "zstd"] }
 gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
-relative-path = { version = "2.1.0", default-features = false, features = ["std", "alloc"] }
 
 # Diagnostics only: the input script's format, RON read through serde.
 serde = { version = "1.0.230", default-features = false, features = ["std", "derive"] }
@@ -50,9 +63,9 @@ ron = { version = "0.12.3", default-features = false, features = ["std"] }
 
 # Native only. Drives the async GPU request to completion.
 pollster = { version = "1.0", default-features = false }
-directories = { version = "6.0.0", default-features = false }
 
-# Web only. wasm-bindgen is pinned exactly because wasm-bindgen-cli must match it.
+# Web only. wasm-bindgen is pinned exactly because wasm-bindgen-cli must match
+# it. web-time stands in for `std::time`, which panics on wasm.
 wasm-bindgen = { version = "=0.2.130" }
 wasm-bindgen-futures = { version = "0.4.80" }
 web-sys = { version = "0.3.107", default-features = false }

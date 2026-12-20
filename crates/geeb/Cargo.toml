@@ -17,6 +17,8 @@ capture = ["geeb-core-wgpu/capture", "dep:png"]
 geeb-core-wgpu = { workspace = true }
 geeb-core-input = { workspace = true }
 geeb-core-files = { workspace = true }
+geeb-core-jobs = { workspace = true }
+
 png = { workspace = true, optional = true }
 
 wgpu = { workspace = true }

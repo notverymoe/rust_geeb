@@ -329,7 +329,7 @@ mod tests {
 
         /// Returns the public facade over a backend on these directories.
         fn files(&self) -> crate::Files {
-            crate::Files { backend: self.backend() }
+            crate::Files { backend: std::sync::Arc::new(self.backend()) }
         }
     }
 
@@ -505,5 +505,36 @@ mod tests {
         files.write_nvram("look = 0.5").expect("writes a str");
         assert_eq!(files.read_nvram_string().expect("reads it"), Some("look = 0.5".to_owned()));
         assert_eq!(files.read_nvram().expect("reads it"), Some(b"look = 0.5".to_vec()));
+    }
+
+    #[test]
+    fn a_weak_handle_reads_while_the_files_live() {
+        let roots = TempRoots::new("weak-read", &[("level.txt", b"level")]);
+        let files = roots.files();
+        let weak = files.downgrade();
+        let lent = weak.upgrade().expect("the files are still owned");
+        assert_eq!(block_on(lent.read_bytes("/data/level.txt")).expect("reads the file"), b"level");
+    }
+
+    #[test]
+    fn a_weak_handle_is_empty_once_the_files_drop() {
+        let roots = TempRoots::new("weak-gone", &[]);
+        let files = roots.files();
+        let weak = files.downgrade();
+        drop(files);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn a_write_started_through_a_weak_handle_finishes_when_the_files_drop() {
+        let roots = TempRoots::new("weak-write", &[]);
+        let files = roots.files();
+        let lent = files.downgrade().upgrade().expect("the files are still owned");
+        // Queued, then never awaited: dropping the last owner joins the I/O
+        // thread, which does the queued work first.
+        let _write = lent.write_bytes("/save/slot", b"kept".as_slice());
+        drop(lent);
+        drop(files);
+        assert_eq!(fs::read(roots.0.join("save").join("slot")).expect("the write finished"), b"kept");
     }
 }

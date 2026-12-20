@@ -3,6 +3,7 @@
 use std::num::NonZeroU32;
 
 use geeb_core_files::FilesSettings;
+use geeb_core_jobs::JobsSettings;
 use winit::window::WindowAttributes;
 
 use crate::time::Duration;
@@ -64,6 +65,11 @@ pub struct CartConfig {
     /// `GEEB_DATA_DIR`, `GEEB_SAVE_DIR` and `GEEB_CAPTURE_DIR` override them.
     pub files: FilesSettings,
 
+    /// How jobs run: natively, how many worker threads; on web, the least
+    /// time jobs get each frame, on top of the browser's idle time. The
+    /// defaults suit most carts.
+    pub jobs: JobsSettings,
+
     /// Scenarios to run while the GPU request is pending.
     #[cfg(feature = "diagnostics")]
     pub diagnostics: StartupDiagnostics,
@@ -82,6 +88,7 @@ impl Default for CartConfig {
             window: WindowSettings::default(),
 
             files: FilesSettings::default(),
+            jobs: JobsSettings::default(),
 
             #[cfg(feature = "diagnostics")]
             diagnostics: StartupDiagnostics::default(),

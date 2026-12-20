@@ -8,6 +8,8 @@ GEEB is closer to Love2D than to PICO-8. Input and the filesystem are deliberate
 
 It's also deliberately less approachable than Love2D, aimed at experienced Rust developers. Anything beyond the utilities goes through raw wgpu, and loading is async Rust. In exchange, carts get rendering they can compose freely, and a typed language with real tooling.
 
+Besides games, it suits graphics demos in the demoscene spirit: a cart that exists to show off its rendering, shared as a link that runs in the browser. The rendering is the point, not music visualisation. This doesn't widen scope: Blackout still decides what gets built, but cheap wins for demos are taken when they come up.
+
 ## Principles
 
 1. **Good enough beats perfect.** Prefer the simple design that ships over the optimal one that stalls.

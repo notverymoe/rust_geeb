@@ -1,0 +1,19 @@
+[package]
+name = "thrasher"
+description = "The load thrasher: a run of job stages that try to break GEEB's jobs, while it watches frame times, errors and cancellation."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Ends the run by busy-looping on a job it just spawned, which hangs, with a
+# warning in debug builds.
+busy-loop = []
+
+[dependencies]
+geeb = { workspace = true }
+log = { workspace = true }
+
+[lints]
+workspace = true

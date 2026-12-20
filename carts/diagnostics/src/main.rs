@@ -389,7 +389,7 @@ impl DiagnosticCart {
     /// A run that neither a step nor the soak checks has its `dt` checked
     /// here instead.
     fn run(&mut self, ctx: &mut CartCtx<'_>, run: &Run) {
-        self.files.poll(ctx.files());
+        self.files.poll(ctx);
         if FILES_ONLY {
             if self.files.is_done() && !self.ending_queued {
                 self.ending_queued = true;

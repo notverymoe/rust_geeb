@@ -68,3 +68,15 @@ Platform facts (colour-space order and why, the C table, metadata values, driver
 - It targets the output headroom, with one function for SDR and HDR. A cart can always write its own pass instead, reading the headroom.
 - **The curve:** B7 ships one simple curve, as authored below its knee; the other candidates are compared later on Blackout's lit scene ([tonemapping.md](../notes/tonemapping.md)).
 - **Eye adaptation (later):** a compute log-luminance histogram on workgroup atomics (the web has no subgroups), read back asynchronously. The cart turns it into exposure.
+
+## Direct mode *(not built; B7)*
+
+- **Two modes:** composited, through the framebuffer as now, or direct, where the cart writes the surface itself. A cart chooses one in `CartConfig` and can switch at runtime, as with the framebuffer's sizing, with an event before the next `tick`.
+- **Why:** a cart that renders into a cheaper target such as `Rgb10a2Unorm`, tonemaps, and then runs output passes such as CMAA2 would otherwise pay an `Rgba16Float` write and an encode pass, and its output passes would see linear float rather than the encoded image.
+- **What `draw` gets:** the surface's view with its `PresentTarget`. The enum is exhaustive, so a new encoding fails to compile in the cart's own `match`. GEEB skips the present and allocates no framebuffer.
+- **The cart takes on** the encoding (a shader encode on web's canvas; scRGB and PQ once HDR lands), scaling, letterboxing and resizes. Add-ons that assume the framebuffer apply only to composited mode.
+- **Direct mode requires `COPY_SRC` on the surface,** because frame capture reads the surface itself there. GEEB configures direct surfaces with it, and a surface without it makes a surface capture fail with an error.
+  - DX12 always offers it.
+  - Vulkan offers it when the driver reports `TRANSFER_SRC`.
+  - wgpu 31's web backend reports only `RENDER_ATTACHMENT`, but passes the requested usage to the canvas.
+  - **Open:** Android drivers, whether both browsers accept it, and capturing an HDR surface, which isn't sRGB.

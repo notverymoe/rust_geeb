@@ -17,6 +17,7 @@
 
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
+use crate::jobs::{CartJobs, JobContext};
 use geeb_core_files::{Files, FilesIdentity};
 use winit::{
     application::ApplicationHandler,
@@ -136,6 +137,10 @@ pub(crate) struct Runtime<T: Cart> {
     /// reports of it.
     grab: PointerGrab,
 
+    /// The cart's jobs. Declared before the files, so it drops first: the
+    /// native workers stop before the files they lend jobs go.
+    jobs: CartJobs,
+
     /// The cart's files, which every callback reaches through its context,
     /// and which write captures.
     files: Files,
@@ -194,6 +199,7 @@ impl<T: Cart + 'static> Runtime<T> {
                 return Ok(());
             }
         };
+        let jobs = CartJobs::new("geeb", config.jobs, JobContext::new(&files));
 
         #[cfg_attr(not(feature = "diagnostics"), expect(unused_mut, reason = "only a script changes the manager"))]
         let mut input_manager = InputManager::default();
@@ -252,6 +258,7 @@ impl<T: Cart + 'static> Runtime<T> {
             grab: PointerGrab::default(),
 
             files,
+            jobs,
 
             #[cfg(feature = "capture")]
             captures: Vec::new(),
@@ -535,7 +542,15 @@ impl<T: Cart + 'static> Runtime<T> {
             let size = w.surface_size();
             (size.width, size.height)
         });
-        match self.cart.init(gpu, surface, &self.perf_mon, &self.frame_timing, &mut self.input_manager, &self.files) {
+        match self.cart.init(
+            gpu,
+            surface,
+            &self.perf_mon,
+            &self.frame_timing,
+            &mut self.input_manager,
+            &self.files,
+            &mut self.jobs,
+        ) {
             Ok(requests) => {
                 self.handle_requests(event_loop, requests);
                 self.input_manager.mark_ready();
@@ -545,10 +560,6 @@ impl<T: Cart + 'static> Runtime<T> {
     }
 
     /// Applies the requests the cart made during one callback.
-    #[cfg_attr(
-        not(feature = "diagnostics"),
-        expect(clippy::unused_self, reason = "only the diagnostics feature's requests need the runtime")
-    )]
     fn handle_requests(&mut self, event_loop: &dyn ActiveEventLoop, requests: Requests) {
         for request in requests.into_iter() {
             match request {

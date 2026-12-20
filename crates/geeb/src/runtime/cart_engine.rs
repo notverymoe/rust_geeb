@@ -3,6 +3,7 @@
 
 use std::error::Error;
 
+use crate::jobs::CartJobs;
 use geeb_core_files::Files;
 use geeb_core_input::InputManager;
 use geeb_core_wgpu::{Frame, FramebufferSizing, GpuState, Presenter};
@@ -180,6 +181,7 @@ impl<T: Cart> CartEngine<T> {
         frame_timing: &FrameTiming,
         input_manager: &mut InputManager,
         files: &Files,
+        jobs: &mut CartJobs,
     ) -> Result<Requests, CartStartError> {
         let init = match std::mem::replace(&mut self.state, CartState::Failed) {
             CartState::NotReady(init) => init,
@@ -206,6 +208,7 @@ impl<T: Cart> CartEngine<T> {
             frame_timing,
             input_manager,
             files,
+            jobs,
         ))?);
         self.presenter = Some(presenter);
         self.timer.reset_at(Timestamp::now_fallback());
@@ -247,6 +250,7 @@ impl<T: Cart> CartEngine<T> {
         frame_timing: &FrameTiming,
         input_manager: &mut InputManager,
         files: &Files,
+        jobs: &mut CartJobs,
     ) -> Option<Requests> {
         let (CartState::Running(cart), Some(presenter)) = (&mut self.state, &mut self.presenter) else {
             return None;
@@ -280,18 +284,25 @@ impl<T: Cart> CartEngine<T> {
             frame_timing,
             input_manager,
             files,
+            jobs,
         );
 
         if reconfigured {
+            ctx.jobs.raise_pending_panic();
             cart.event(&mut ctx, CartEvent::FramebufferReconfigured);
         }
         for event in self.pending_events.drain(..) {
+            ctx.jobs.raise_pending_panic();
             cart.event(&mut ctx, event);
         }
         if let Some(dt) = dt {
+            ctx.jobs.raise_pending_panic();
+            ctx.jobs.advance_tick();
             cart.tick(&mut ctx, dt);
         }
         if let Some(frame) = frame {
+            ctx.jobs.raise_pending_panic();
+            ctx.jobs.frame_started();
             cart.draw(&mut ctx);
             presenter.record(&mut encoder, frame);
         }

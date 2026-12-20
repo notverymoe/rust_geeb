@@ -51,6 +51,18 @@
 
 - **`/data/` goes through the HTTP cache,** like any `fetch`. With `Last-Modified` and no `Cache-Control`, as Python's `http.server` sends, browsers may cache heuristically and skip the server: Chrome kept reading `/data/` files after they'd been moved away (2026-12-14), while Firefox reported `NotFound`. `serve.sh` sends `no-cache`, which revalidates every time. GEEB leaves caching to the host, so a shipped game's server sets its own `Cache-Control`. **Open:** a build-dependent cache buster, so a new build's data isn't served from an old build's cache.
 
+## Image decoding
+
+Checked 2026-12-20.
+
+- **`createImageBitmap(Blob)` decodes on Firefox's main thread** ([bug 1778394](https://bugzilla.mozilla.org/show_bug.cgi?id=1778394), unassigned, patches from 2022 abandoned): a 2k PNG stalls the page for 56 ms. Chrome decodes it off-thread.
+- **WebCodecs' `ImageDecoder`** decodes off the main thread in both browsers, JPEG XL included in Firefox. Constructing one copies its input on the main thread (about 12 ms for 33 MB in Chrome) unless the buffer is passed in `transfer`. `isTypeSupported(mime)` checks a format up front.
+- **`copyTo`'s alpha is unspecified:** `ImageDecoderInit` lost `premultiplyAlpha` in 2022 ([webcodecs#508](https://github.com/w3c/webcodecs/issues/508)), and the spec doesn't say whether RGBA output is premultiplied. [webcodecs#972](https://github.com/w3c/webcodecs/issues/972) (open, from a Firefox engineer, 2026-10) proposes straight colour at every API boundary, with a Chromium editor agreeing and draft spec commits. No bug covers an `ImageDecoder` frame's readback; the WPT alpha tests use only opaque colours and transparent black, which can't tell the two apart. Today `copyTo` gives colour premultiplied with rounding in Firefox and straight in Chrome. Chrome's straight colour has been through premultiplication, so it loses precision at low alpha, but premultiplying it again with rounding recovers Firefox's bytes exactly. Both zero colour under alpha 0. Opaque pixels come back exact, with `colorSpaceConversion: "none"` ignoring `gAMA` and `sRGB` chunks.
+- **Its frames are `VideoFrame`s,** often YUV (I420) for lossy JPEG and WebP. `copyExternalImageToTexture` converts. `copyTo` needs `format` set to RGBA for RGBA pixels, and blocks the main thread for its whole run in both browsers, though it returns a promise: about 2.5 GB/s of output in Chrome and 2 GB/s in Firefox, so 22–33 ms for a 4k image. A `rect` of rows per call slices it, conversion included, at about the same total cost. Close each frame promptly, since it holds decoder memory until garbage collection.
+- **JPEG XL means the browser's decoder:** jxl-rs in wasm decodes at 4–5 MP/s lossless, and lossy can't be sliced under a frame at 2k or more (the longest `process` call is 13–14 ms however little input it's fed).
+- **The decode bench** measured all of this: a local tool kept out of git, `geeb-decode-bench/` at the root of the checkout, with its own README. A static page times the wasm decoders in a worker and, on the page's own thread, the browser decoders against a ping loop that records the longest stall; `examples/native_bench.rs` gives the native baseline. Measurements: [b3-claude.md](../milestones/b3-claude.md), "Image decoding in the browsers".
+- **web-sys gates `ImageDecoder`** behind `--cfg=web_sys_unstable_apis`. `VideoFrame`, `copyTo` included, is stable, and wgpu accepts a `VideoFrame` as a copy source, but Firefox's WebGPU doesn't yet ([bug 1922100](https://bugzilla.mozilla.org/show_bug.cgi?id=1922100), assigned, no fix landed), so `copyExternalImageToTexture` from a frame works in Chrome only. Hand-written `#[wasm_bindgen]` externs avoid the cfg and compile under `#![forbid(unsafe_code)]`.
+
 ## Saves
 
 - **`localStorage`:** about 5 MiB per origin, shared by every game on that origin (itch.io-style hosts). Going over throws `QuotaExceededError`; check `name`, not the class.
@@ -66,3 +78,18 @@
 - **Embedded games are third-party frames,** and browsers restrict a third-party frame's storage, all of it, OPFS included: Chrome and Firefox partition it by the top-level site, so it persists but apart from the same game opened directly; Brave makes it ephemeral and clears it soon after the player leaves. An itch.io thread (2025-10) traced "randomly lost" saves to Brave's ephemeral storage. `navigator.storage.persist()` only guards against eviction, not this. A save the player exports and imports as a file is the dependable fallback ([save-transfer.md](../features/save-transfer.md)).
 - **itch.io** runs HTML games in an iframe from `html-classic.itch.zone` (2025), apparently one origin for every game, so they share its storage quota.
 - **Open:** does Firefox count bytes or UTF-16 units? Does Brave's ephemeral storage cover OPFS (expected, since it covers a third-party frame's storage generally)? Can the Storage Access API unpartition non-cookie storage in Chrome, Firefox and Brave?
+
+## Threads, later
+
+Web builds are single-threaded. A threaded build could come later as an opt-in second web build behind a feature, never the only one. Worked through on 2026-12-15, not tried; re-check the toolchain before starting.
+
+- **The cart API is ready:** jobs are `'static + Send` on every platform, results show from the tick after the spawn, both drivers sit behind one API, and jobs do no GPU work. A threaded build runs what is essentially the native driver on web workers, with no change to carts.
+- **Toolchain:** std ships for `wasm32-unknown-unknown` without atomics, so threads need `+atomics,+bulk-memory` and std rebuilt on nightly (`-Zbuild-std`), as a build configuration of its own. Believed still nightly-only; unchecked.
+- **Hosting:** shared memory needs cross-origin isolation, through the COOP and COEP headers. `serve.sh` can send them; many hosts can't, which is why the single-threaded build stays.
+- **Workers:** `std::thread::spawn` doesn't work there. Each worker instantiates the same module over the shared memory through a JS shim, as `wasm-bindgen-rayon` does. Shared memory declares its maximum up front, and large reservations can fail on mobile browsers.
+- **The main thread can't block:** browsers forbid blocking waits there, and `memory.atomic.wait` is expected to trap as `Atomics.wait` throws, so any contended `std::sync::Mutex` on the main thread traps.
+  - async-task's state machine uses only atomics, so polling cart handles is safe.
+  - async-executor's `spawn` takes a `Mutex` that workers also take as tasks finish, so a spawn from the main thread could rarely trap.
+  - Every lock the main thread touches needs auditing, and patching or wrapping where it can contend. That's why `wasm-bindgen-rayon` asks for everything to run off the main thread, which GEEB can't do while winit's events arrive there.
+- **Rayon** would run through `wasm-bindgen-rayon`, giving batch jobs real parallelism on web, with the same rule: a job's worker may block on it, the main thread never.
+- **Until then, keep the door open:** where there's a choice, the main thread takes no lock that workers also take. It costs nothing now and saves the audit later.

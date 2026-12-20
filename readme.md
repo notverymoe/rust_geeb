@@ -20,24 +20,11 @@ GEEB is being built towards a single demo game, Blackout, and features it doesn'
 
 ## AI disclosure
 
-GEEB's runtime engine code is written by hand, apart from small pieces I've asked for. AI assistance is limited to:
+GEEB makes use of AI-assisted development. I write and design the majority of the code, whilst the AI provides r&d support, larger portions of the web platform code, diagnostic code, demo and test carts, refactoring, unit tests, documentation, continuous integration and small parts I've requested here and there.
 
-- answering questions and giving design advice
-- reviewing code
-- writing unit tests
-- drafting and maintaining the documentation in `docs/`, under my direction
-- writing the diagnostic and timing carts, which are test tools rather than part of the engine
+I have concerns about generative AIs and their usage in software projects. I'm compromising my position on them in this project to allow me to make genuine progress with this during my limited free-time. I plan to perform line-by-line reviews of new and changed code before every major release.
 
-The original build and CI configuration in the initial commit were drafted with AI assistance.
-
-`CLAUDE.md` is the brief the assistant works from, and `docs/` holds the design and plans.
-Both are kept in the repository so the assistant's role is visible.
-
-I have ethical concerns about the use of AI, such as the lack of explicit consent and
-credit for training data, its effect on both the technical and creative aspects of a
-project, the unpredictability of its outputs, the environmental impact of its creation
-and use, and my use of it contributing to the perception of wider adoption. I do feel like
-I've had to compromise here, in order to make use of the free time I have for development.
+I suggest avoiding this project if this usage conflicts with your position on the subject.
 
 ## License
 

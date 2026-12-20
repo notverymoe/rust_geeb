@@ -36,14 +36,18 @@ Three phases: B2–B7 build the engine's heavy foundations (files, jobs, saves, 
 | B11 | Lighting | show the storm |
 
 - **B2, VFS:** the `/data/` and `/save/` mounts, path rules, exact case natively, atomic asynchronous reads and writes, NVRAM, the sources (files natively; fetch, OPFS and `localStorage` on web), and where each directory is found, under Cargo too ([files.md](../design/files.md)).
-- **B3, job system:** load jobs on both executor drivers, over the VFS ([files.md](../design/files.md)). PNG decoding and texture upload are add-ons, used from jobs. Tried with the load thrasher.
+- **B3, job system:** load jobs on both executor drivers, over the VFS, with results shown to the cart from the tick after the spawn ([files.md](../design/files.md)). Image decoding (PNG, JPEG, WebP, JPEG XL, OpenEXR and KTX2, each behind a feature) is an add-on, used from jobs. Tried with the load thrasher, and with the shadows cart's still-volume builds as jobs ([shadow-volumes.md](../notes/shadow-volumes.md)).
   - **Checks:**
     - web frame times while decoding PNGs from 256² to 2048², in both browsers, give the loading guidance its numbers;
+    - a hidden tab still finishes loading;
+    - on web, a chain of awaits finishes without waiting a frame for each;
+    - a cart busy-looping on a job it just spawned hangs on both platforms, with the debug warning;
+    - a job dropped mid-decode stops at its next yield, and its memory comes back;
     - how bad the compiler error is for an `Rc` held across an await.
 - **B4, saves:** preferences, checkpoints writing B2's NVRAM, and the lifecycle events on desktop and web (focus loss, `visibilitychange`), and the web error page and panic hook ([files.md](../design/files.md), [loop.md](../design/loop.md)). Tried with the save toy.
   - **Blackout's input preferences:** invert-X, invert-Y and one look sensitivity scaling both the mouse's and the stick's turn, applied over Tilt's settings and saved ([input.md](../design/input.md), "Configuration"). Tried on the shadows cart until Blackout's cart exists.
   - **`PerfMon` empties on hide:** a hidden Firefox tab still redraws about once a second, and its throttled timers hold the fallback tick back, so the average briefly reads about a second before the idle rule catches it.
-  - **Decide first:** how a cart cancels a close (open in [loop.md](../design/loop.md)), and walk the Android checkpoint rules against the design, since Android won't test it until after Blackout.
+  - **Decide first:** how a cart cancels a close (open in [loop.md](../design/loop.md)), and walk the Android checkpoint rules against the design, since Android won't test it until after Blackout. Whether the runtime closes the files explicitly at exit: jobs hold `Files` handles to a shared backend, so today the I/O thread finishes queued writes only once the last handle drops, which a job still holding one at exit can delay past the process's end.
   - **Checks:**
     - saves survive `kill -9` mid-write in a loop;
     - NVRAM over its cap fails cleanly, natively and on web, and a full `localStorage` reaches the cart as an error;
@@ -59,13 +63,13 @@ Three phases: B2–B7 build the engine's heavy foundations (files, jobs, saves, 
 - **B6, PQ output:** a 10-bit PQ surface with BT.2020 primaries, chosen when scRGB isn't offered. The present converts BT.709 to BT.2020, clamps, then PQ-encodes. It's what HDR on Android, gamescope and some Windows drivers is likely to need ([hdr.md](../notes/hdr.md)).
   - **A forced-PQ override** for testing, since both dev GPUs prefer scRGB. Never chosen on NVIDIA: PQ without metadata gets the client disconnected.
   - **Checks:** a framebuffer 1.0 patch matches the desktop's white, and a saturated patch beside it isn't oversaturated, which a missing matrix would cause.
-- **B7, tonemapping:** a tonemap pass, as an add-on, targeting the headroom B5 provides, with one function for SDR and HDR. Ship one simple curve first, as authored below its knee (BT.2390 on maxRGB, or the knee with crosstalk), tried on the shadows cart's scene, and compare the others later on Blackout's lit scene ([tonemapping.md](../notes/tonemapping.md)).
+- **B7, tonemapping:** a tonemap pass, as an add-on, targeting the headroom B5 provides, with one function for SDR and HDR. Ship one simple curve first, as authored below its knee (BT.2390 on maxRGB, or the knee with crosstalk), tried on the shadows cart's scene, and compare the others later on Blackout's lit scene ([tonemapping.md](../notes/tonemapping.md)). Direct mode comes with it, for carts that write the surface themselves, and with it whether `draw` takes its target as an argument ([rendering.md](../design/rendering.md)).
 - **B8, sprites:** pixel-perfect sprite utilities, as an add-on. Blackout's cart is created here, reading input through the cart-facing API, as the seed of the top-down prototype.
   - One draw per sprite, with culling (a scissor rect for the minimap). Sprite data sits in one storage buffer indexed by `instance_index`, so batching later only merges draws.
   - Positions in whole framebuffer pixels, source rects in texels, nearest sampling.
   - Depth testing against a target the cart owns, with a helper to create one. Depth can vary across a quad, so sloped walls, characters and grass cut into each other.
   - Translucent sprites still need back-to-front submission, so carts can order their own calls.
-  - Textures load through B3's jobs.
+  - Textures load through B3's jobs, and upload through an add-on.
 - **B9, audio:** GEEB's audio API over Kira: pitch-varied sounds, streamed music and ambience, buses, a listener and emitters, and web's gesture gate. Audio pauses and resumes with B4's lifecycle events. Decide whether GEEB writes its own Kira backend ([kira.md](../apis/kira.md)).
 - **B10, static 3D:** glTF meshes for the kit, mesh upload, mipmapped textures, and first-person walking. One directional light, through B7's tonemap.
 - **B11, lighting:** the cart adds point lights, fog, lights-out and lightning, through B7's tonemap.
@@ -126,7 +130,8 @@ A second demo cart, after Blackout: a horizontal shmup at game-jam scope, entire
 - **Timing:** present timing on native; render-ahead; `Timeout` backoff; a mailbox override; timing runs on the AMD machine (60 Hz fixed, 240 Hz fixed and with adaptive sync: is NVIDIA's behaviour driver-specific, and where does Mesa's wait land?), gamescope and Windows.
 - **Rendering:** MSAA helpers; a frame rate lock; Firefox canvas `viewFormats`; eye adaptation.
 - **Input:** rumble, through gilrs's force feedback natively and `vibrationActuator` on web ([gilrs.md](../apis/gilrs.md)). Firefox's grab and Tilt, checked with the tester once winit fixes issue #4831; the winit patch goes once a release has the chorded-button fix ([winit.md](../apis/winit.md)).
-- **Content:** KTX2 and Basis Universal; MikkTSpace tangents; parry as an add-on.
+- **Content:** MikkTSpace tangents; parry as an add-on.
+- **Jobs:** batch jobs, splitting one job's work across cores through rayon natively (deferred from B3; research in [async-task.md](../apis/async-task.md)).
 - **Errors:** WebGPU error messages that name the fix; whether every uncaptured error stays fatal in release builds.
 - **Distribution:** licence notices before the first public release ([distribution.md](../notes/distribution.md)).
 - **Tools in games:** a launch flag (native) or URL parameter (web) runs one of GEEB's tool carts, starting with key rebinding, against the game's `/save/`. It needs the entry point to move above `geeb`.
