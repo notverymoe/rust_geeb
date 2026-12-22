@@ -33,7 +33,7 @@
 
 ## Rayon, for native batch jobs
 
-Batch jobs were deferred from B3 (2026-12-20), so rayon isn't in the workspace; this stands for when they return.
+Batch jobs were deferred from B3 (2026-12-20). Rayon stays in the workspace dependencies, though no crate uses it yet; this stands for when they return.
 
 Batch jobs split one job's work across cores natively, behind GEEB's own chunked API; on web the chunks run in order, with a yield between. These are rayon 1.12.0 (2026-04-13) and rayon-core 1.13.0 (2025-08-12), checked in their source.
 

@@ -32,6 +32,7 @@ Level 0 of three Khronos sample textures, with the decode bench ([web.md](../not
 
 ## Open
 
+- **Which version to pin:** the workspace has `=0.1.0`, but the transcode costs and the two-channel behaviour above were checked with 0.1.1. Settle it when the `ktx2` feature is built.
 - Transcode time without `+simd128`, and for UASTC HDR (BC6H, RGB9E5); whether the port's RGB9E5 output matches the C transcoder.
 - The wasm size with every output, against a trimmed fork.
 - BC3's transcode time from ETC1S, expected near BC1's since it adds a BC4 block from the alpha slice.

@@ -1,6 +1,6 @@
 # Files, jobs and saves
 
-**Status:** the VFS and NVRAM are built (B2), in `geeb-core-files`, reached through `CartCtx::files` with the types in `geeb::files`. Load jobs come in B3, and checkpoints and the lifecycle around saves in B4; their sections are the constraints going in. The code has the exact signatures.
+**Status:** the VFS and NVRAM are built (B2), in `geeb-core-files`, reached through `CartCtx::files` with the types in `geeb::files`. Load jobs and the executor are built (B3), in `geeb-core-jobs`, reached through `CartCtx::spawn` with the types in `geeb::jobs`; until B3 closes, the detail of what was built is in [b3-decisions.md](../milestones/b3-decisions.md). Checkpoints and the lifecycle around saves come in B4, and their section is the constraints going in. The code has the exact signatures.
 
 ## The VFS
 
@@ -34,7 +34,7 @@
 - **On web,** `/data/` is fetched from `data/` beside the page, or under a remote base (`DirBaseWeb`), with each component URL-encoded; `/save/` is OPFS, in the cart's own directory. `scripts/web/serve.sh` links the cart's `data/` beside the page, and `scripts/package.sh` copies it into both builds.
 - **Captures** go through the files too, outside the VFS: natively into the capture directory, numbered on the I/O thread; on web as a download ([loop.md](loop.md), "Frame capture").
 
-## Load jobs *(not built)*
+## Load jobs
 
 - **Loading is async Rust, and only jobs await.** The cart's callbacks stay synchronous, so the async surface stays small.
 - **A job returns whatever the cart wants,** from one image to a whole level. Dependencies, such as a glTF's buffers, are just more awaits, concurrent ones through `join_all`, and loaders produce CPU data only. Carts upload it in any callback.
@@ -47,12 +47,12 @@
 - **A job's own channels aren't delayed:** a cart that wants push sends from its jobs into its own channel and gets results as they come.
 - **Loaders return clean errors** on truncated or corrupt files, never a panic, a hang, or an allocation sized from a garbage header. They aren't hardened against malicious files, since GEEB doesn't download content.
 
-## The executor *(not built)*
+## The executor
 
-- **No async runtime.** `async-executor`, on `async-task`, under both drivers, with `futures-lite` for combinators; their `unsafe` stays out of GEEB's crates ([async-task.md](../apis/async-task.md)).
+- **No async runtime.** `async-executor` natively and `async-task` directly on web, with `futures-lite` for combinators; their `unsafe` stays out of GEEB's crates ([async-task.md](../apis/async-task.md)).
 - **Two drivers behind one API:**
   - **Natively,** worker threads at cores minus one each run the executor, apart from the I/O thread. They aren't joined at exit, so a job that never yields can't hold up closing.
-  - **On web,** jobs run on the main thread as they're woken, drained from a `MessageChannel` message within a time budget counted per frame, so a chain of awaits doesn't wait a frame for each. In a hidden tab, where frames stop, the drain paces itself by the wall clock, so loading goes on.
+  - **On web,** jobs run on the main thread in the browser's idle time (`requestIdleCallback`), and a job woken during a drain runs in the same one, so a chain of awaits doesn't wait a frame for each. When there's no idle time, a `MessageChannel` message still gives them a minimum each frame. In a hidden tab, where frames stop, the drain paces itself by the wall clock, so loading goes on.
 - **A job's panic is fatal everywhere.** Web aborts. Natively, the panic is caught in the job and raised again on the main thread at the next callback boundary, leaving the way a panic in `tick` does; the panic hook has already logged where it happened.
 - **No loop phase for jobs:** since results never show in the tick they were spawned in, nothing collects them between `tick` and `draw`.
 - **Long jobs yield:** the budget can only be checked between polls, so loaders await `yield_if_due` between steps, such as a PNG's row chunks; it gives way once the poll's 2 ms slice is up.

@@ -24,6 +24,7 @@ Besides games, it suits graphics demos in the demoscene spirit: a cart that exis
 ## Standing decisions
 
 - **Graphics:** wgpu, re-exported as `geeb::wgpu`, so carts use the matching version; wgpu majors are GEEB breaking changes. Carts get the device, queue and encoders directly, with no GEEB abstraction over wgpu. The WebGPU default limits, everywhere. Fifo, and never assume a refresh rate.
+- **No native-only GPU features:** a wgpu feature, format or limit that doesn't work on web is left out, not kept as an optional native extra. That means WebGPU has it and wgpu's web backend maps it. So 16-bit normalised formats and ASTC HDR are out. HDR output (B5, B6) is the planned exception.
 - **Vulkan is the only native backend,** Android included: no DX12, and no DXC to ship. Machines without a working Vulkan driver get a startup error.
 - **Windowing:** winit, pinned to an exact 0.31 beta.
 - **Math:** glam, on the version Kira depends on, so there's one copy.
@@ -31,7 +32,7 @@ Besides games, it suits graphics demos in the demoscene spirit: a cart that exis
 - **Audio:** Kira, behind a thin GEEB API that never re-exports Kira's types, designed around what games need, so the backend could be swapped. Ogg Vorbis only (Symphonia has no Opus decoder).
 - **Input:** one fixed controller, fed equally by pads, keyboard and mouse; carts read the controller and never define actions. Designed at B1 ([input.md](input.md)).
 - **Assets:** async load jobs producing CPU data; carts upload in any callback ([files.md](files.md)).
-- **Images:** PNG first. KTX2 with Basis Universal later, as an add-on, with its loading path fuzzed.
+- **Images:** an add-on, `geeb-textures`, with each format behind its own feature and only PNG on by default ([textures.md](textures.md)). KTX2's loading path is fuzzed.
 - **Threading:** carts are single-threaded from their own point of view, but may thread their own work.
 - **Packaging:** a single executable, with assets in adjacent folders.
 - **Out of scope:** hot reloading (it creates state that can't be reasoned about), and an editor or fantasy-console layer (a separate future project).

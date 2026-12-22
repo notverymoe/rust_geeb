@@ -77,8 +77,8 @@ Also behind `diagnostics`, for any run.
 ## The cart context
 
 - One `CartCtx<'a>` serves every callback. Fields are borrowed and getters return `&'a`, so a cart can hold the device and framebuffer while the encoder is borrowed.
-- **Now:** the device, the queue, an encoder per callback (submitted by GEEB), the framebuffer, control requests (exit, framebuffer sizing, the right analog's mode, captures), the frame statistics, the cart's files ([files.md](files.md)), and input: each player's controller and the game's focus ([input.md](input.md)). Behind `diagnostics`: per-frame timing (under `dt` above) and raw input ("Debug aids").
-- **Joining later:** load jobs (B3), saves (B4), audio (B9).
+- **Now:** the device, the queue, an encoder per callback (submitted by GEEB), the framebuffer, control requests (exit, framebuffer sizing, the right analog's mode, captures), the frame statistics, the cart's files and load jobs ([files.md](files.md)), the current `Tick`, and input: each player's controller and the game's focus ([input.md](input.md)). Behind `diagnostics`: per-frame timing (under `dt` above) and raw input ("Debug aids").
+- **Joining later:** saves (B4), audio (B9).
 - A method whose meaning depends on the callback says so in a "Meaningful in:" doc line, not in its types.
 
 ## Events

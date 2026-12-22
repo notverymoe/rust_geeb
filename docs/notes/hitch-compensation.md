@@ -1,6 +1,6 @@
 # Hitch compensation (deferred)
 
-**Checked:** 2026-12-03. **For:** the shmup's S3, only if its scroll shows catch-up bursts. Every measurement so far is an artificial stall on an idle GPU. The timing cart's logs (`target/timing/`) are the replay input.
+**Checked:** 2026-12-03. **For:** the shmup's S3, only if its scroll shows catch-up bursts. Every measurement so far is an artificial stall on an idle GPU. The replay input is the timing cart's logs, written to `target/timing/`; the ones behind these measurements weren't kept, so record new ones when this is next profiled.
 
 ## The problem
 

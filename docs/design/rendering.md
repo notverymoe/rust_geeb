@@ -7,7 +7,7 @@
 - **GEEB owns two things:** the virtual framebuffer and the present. Everything else belongs to the cart: passes, order, depth targets, MSAA targets and any compositing. There are no framebuffer layers.
 - **Utilities are add-ons** that record into passes the cart owns ([crates.md](../crates.md)).
 - **Shaders:** write `@interpolate(flat)` on integer varyings, which naga no longer adds as of wgpu 30.
-- **Limits:** the WebGPU defaults, and no optional features. Carts can't request more: the defaults are what every target can be relied on to give.
+- **Limits:** the WebGPU defaults, which every target can be relied on to give. The only optional features are texture compression, every kind the adapter offers *(not built; with B3's KTX2, [textures.md](textures.md))*. Carts can't request more.
 - **The native window** is borderless fullscreen by default, and 1280×720 logical when windowed.
 
 ## The framebuffer
