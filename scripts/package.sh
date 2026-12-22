@@ -24,7 +24,8 @@
 
 set -eu
 cart="${1:-diagnostics}"
-out="target/package/$cart"
+target="${CARGO_TARGET_DIR:-target}"
+out="$target/package/$cart"
 
 # Build for native, then for web without serving it.
 cargo build -p "$cart"
@@ -35,11 +36,11 @@ SERVE=0 scripts/web/serve.sh "$cart"
 # copies what it points to.
 rm -rf "$out"
 mkdir -p "$out/web"
-cp "target/debug/$cart" "$out/"
+cp "$target/debug/$cart" "$out/"
 if [ -d "carts/$cart/data" ]; then
     cp -r "carts/$cart/data" "$out/"
 fi
-cp -rL target/web/. "$out/web/"
+cp -rL "$target/web/." "$out/web/"
 
 cat > "$out/run-native.sh" <<EOF
 #!/usr/bin/env sh
@@ -58,5 +59,5 @@ python3 -m http.server --bind 127.0.0.1 --directory web 8000
 EOF
 
 chmod +x "$out/run-native.sh" "$out/serve-web.sh"
-tar -czf "target/package/$cart.tar.gz" -C target/package "$cart"
-echo "Packed target/package/$cart.tar.gz"
+tar -czf "$target/package/$cart.tar.gz" -C "$target/package" "$cart"
+echo "Packed $target/package/$cart.tar.gz"
