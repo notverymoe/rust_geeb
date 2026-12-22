@@ -30,6 +30,7 @@ GEEB is a code-only game framework in Rust, in the spirit of Love2D. It's being 
   - [rendering.md](design/rendering.md): the framebuffer, the present, HDR, tonemapping.
   - [input.md](design/input.md): the controller and its modes, the event layers, the keyboard and mouse, edges, configuration.
   - [files.md](design/files.md): load jobs, the executor, the VFS and saves.
+  - [textures.md](design/textures.md): the decode pipeline, format choice and channel packing.
   - Still to come: `audio.md` (B9).
 - **`milestones/`:** [overview.md](milestones/overview.md) has the order, what's done, what's later, and the files each milestone keeps.
 - **`features/`:** feature requests for after the MVP, one per feature set, each written to be filed as a GitHub issue: [local multiplayer](features/local-multiplayer.md), [input shaping](features/input-shaping.md), [layout overrides](features/layout-overrides.md), [the gamepad tester](features/gamepad-tester.md), [player preferences](features/player-preferences.md), [`--help`](features/help.md), [save export and import](features/save-transfer.md).

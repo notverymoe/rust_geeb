@@ -31,6 +31,7 @@
 ## Known problems
 
 - **Drop surface textures before reconfiguring or dropping the surface** (#9277).
+- **No 16-bit normalised formats on web** (checked 31.0.1). WebGPU's `texture-formats-tier1` feature offers `r16unorm`, `rg16unorm` and `rgba16unorm`, but wgpu's web backend doesn't map it: the feature name parses to no `Features` flag, so it's dropped, and `TEXTURE_FORMAT_16BIT_NORM` is native-only. Creating an `R16Unorm`, `Rg16Unorm` or `Rgba16Unorm` texture there hits `unimplemented!` in the format mapping.
 - **On web, WebGPU errors of an unknown type panic.** Validation, internal and out-of-memory errors convert; the panic hook is the net for the rest.
 - **Stencil reference on Vulkan:** every pipeline declares it as dynamic state, but wgpu only sets it for pipelines whose stencil state reads it (a compare other than `Always`/`Never`, or a `Replace` op). Draws with a stencil test that ignores it get validation errors; a `Replace` on an op that never runs avoids them. Still so in 31.0.1.
 - **Acquire pacing moves between versions:** a CPU fence fixed Windows Fifo stutter (#8420), then worsened AMD Immediate latency (#9559).
