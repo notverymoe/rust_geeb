@@ -19,58 +19,60 @@ pub enum AlphaMode {
     Premultiplied,
 }
 
-/// Returns the alpha mode of the texture `mapping` makes from images with these headers.
-///
-/// Only images whose colour is read count, so a mask read through its alpha can be either kind. Where the texture
-/// is opaque the two modes are the same, and it's reported as whichever was `required`.
-///
-/// # Errors
-///
-/// Returns [`InvalidRequestReason::MixedAlpha`] if premultiplied colour is combined with anything it wasn't
-/// multiplied for, and otherwise [`UnsupportedReason::AlphaMode`] if the texture isn't as `required`.
-pub(crate) fn resolve(
-    required: Option<AlphaMode>,
-    mapping: TexMapRgba,
-    headers: &[ImageHeaderInfo],
-    sources: &ImageSources<'_>,
-) -> Result<AlphaMode, TextureLoadError> {
-    let colour_images = || {
-        [mapping.r, mapping.g, mapping.b, mapping.a].into_iter().filter_map(|channel| match channel {
-            TexMap::R(image) | TexMap::G(image) | TexMap::B(image) => Some(usize::from(image)),
-            TexMap::A(_) | TexMap::One | TexMap::Zero => None,
-        })
-    };
-    let premultiplied = colour_images().find(|&image| headers[image].is_premultiplied);
-
-    let (found, image) = if let Some(image) = premultiplied {
-        let belongs = |other: usize| match mapping.a {
-            // The alpha has to be the one all the colour was multiplied by.
-            TexMap::A(alpha) => usize::from(alpha) == other,
-            TexMap::R(_) | TexMap::G(_) | TexMap::B(_) => false,
-            // The alpha is dropped, so all that's left to match is how the colour was stored.
-            TexMap::One | TexMap::Zero => headers[other].is_premultiplied || !headers[other].channels.alpha(),
+impl AlphaMode {
+    /// Returns the alpha mode of the texture `mapping` makes from images with these headers.
+    ///
+    /// Only images whose colour is read count, so a mask read through its alpha can be either kind. Where the texture
+    /// is opaque the two modes are the same, and it's reported as whichever was `required`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidRequestReason::MixedAlpha`] if premultiplied colour is combined with anything it wasn't
+    /// multiplied for, and otherwise [`UnsupportedReason::AlphaMode`] if the texture isn't as `required`.
+    pub(crate) fn resolve(
+        required: Option<AlphaMode>,
+        mapping: TexMapRgba,
+        headers: &[ImageHeaderInfo],
+        sources: &ImageSources<'_>,
+    ) -> Result<AlphaMode, TextureLoadError> {
+        let colour_images = || {
+            [mapping.r, mapping.g, mapping.b, mapping.a].into_iter().filter_map(|channel| match channel {
+                TexMap::R(image) | TexMap::G(image) | TexMap::B(image) => Some(usize::from(image)),
+                TexMap::A(_) | TexMap::One | TexMap::Zero => None,
+            })
         };
-        if !colour_images().all(belongs) {
-            return Err(TextureLoadError::InvalidRequest(InvalidRequestReason::MixedAlpha(sources.id(image))));
+        let premultiplied = colour_images().find(|&image| headers[image].is_premultiplied);
+
+        let (found, image) = if let Some(image) = premultiplied {
+            let belongs = |other: usize| match mapping.a {
+                // The alpha has to be the one all the colour was multiplied by.
+                TexMap::A(alpha) => usize::from(alpha) == other,
+                TexMap::R(_) | TexMap::G(_) | TexMap::B(_) => false,
+                // The alpha is dropped, so all that's left to match is how the colour was stored.
+                TexMap::One | TexMap::Zero => headers[other].is_premultiplied || !headers[other].channels.alpha(),
+            };
+            if !colour_images().all(belongs) {
+                return Err(TextureLoadError::InvalidRequest(InvalidRequestReason::MixedAlpha(sources.id(image))));
+            }
+            (AlphaMode::Premultiplied, image)
+        } else {
+            let is_opaque = match mapping.a {
+                TexMap::One => true,
+                TexMap::A(alpha) => !headers[usize::from(alpha)].channels.alpha(),
+                TexMap::R(_) | TexMap::G(_) | TexMap::B(_) | TexMap::Zero => false,
+            };
+            // With no colour at all, there's nothing that could be multiplied.
+            let Some(image) = colour_images().next().filter(|_| !is_opaque) else {
+                return Ok(required.unwrap_or(AlphaMode::Straight));
+            };
+            (AlphaMode::Straight, image)
+        };
+
+        if required.is_some_and(|required| required != found) {
+            return Err(ImageError::Unsupported(UnsupportedReason::AlphaMode(found)).at(sources.id(image)));
         }
-        (AlphaMode::Premultiplied, image)
-    } else {
-        let is_opaque = match mapping.a {
-            TexMap::One => true,
-            TexMap::A(alpha) => !headers[usize::from(alpha)].channels.alpha(),
-            TexMap::R(_) | TexMap::G(_) | TexMap::B(_) | TexMap::Zero => false,
-        };
-        // With no colour at all, there's nothing that could be multiplied.
-        let Some(image) = colour_images().next().filter(|_| !is_opaque) else {
-            return Ok(required.unwrap_or(AlphaMode::Straight));
-        };
-        (AlphaMode::Straight, image)
-    };
-
-    if required.is_some_and(|required| required != found) {
-        return Err(ImageError::Unsupported(UnsupportedReason::AlphaMode(found)).at(sources.id(image)));
+        Ok(found)
     }
-    Ok(found)
 }
 
 #[cfg(test)]
@@ -80,27 +82,11 @@ mod tests {
     use super::*;
     use crate::{
         load::ImageSource,
-        probe::{ChannelOrder, Channels, Encoding, ImageKind, Orientation, SampleType},
+        probe::{Channels, testing::IMAGE},
     };
 
     /// An image with no alpha.
-    const OPAQUE: ImageHeaderInfo = ImageHeaderInfo {
-        kind: ImageKind::Png,
-        width: 4,
-        height: 4,
-        orientation: Orientation::Upright,
-        channels: Channels::Rgb,
-        encoding: Encoding::Pixels {
-            bits_per_channel: 8,
-            sample_type: SampleType::Uint,
-            channel_order: ChannelOrder::Rgb,
-        },
-        is_premultiplied: false,
-        is_animated: false,
-        is_cubemap: None,
-        mip_levels: 1,
-        supercompression: None,
-    };
+    const OPAQUE: ImageHeaderInfo = ImageHeaderInfo { channels: Channels::Rgb, ..IMAGE };
 
     /// An image with straight alpha.
     const STRAIGHT: ImageHeaderInfo = ImageHeaderInfo { channels: Channels::Rgba, ..OPAQUE };
@@ -121,7 +107,7 @@ mod tests {
         headers: &[ImageHeaderInfo],
     ) -> Result<AlphaMode, TextureLoadError> {
         let sources = vec![ImageSource::Bytes(&[]); headers.len()];
-        super::resolve(required, mapping, headers, &ImageSources::try_new(&sources))
+        AlphaMode::resolve(required, mapping, headers, &ImageSources::try_new(&sources))
     }
 
     /// Returns whether `result` is the error for the image at `index` having the `found` mode.

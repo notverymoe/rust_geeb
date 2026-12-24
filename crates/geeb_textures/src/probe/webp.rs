@@ -17,6 +17,8 @@ use std::io::Cursor;
 
 use image_webp::{DecodingError, WebPDecoder};
 
+use crate::probe::header::PixelEncoding;
+
 use super::{ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, SampleType, exif};
 
 pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
@@ -32,17 +34,18 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
         kind: ImageKind::WebP,
         width,
         height,
+        depth: 1,
         orientation: exif.as_deref().map_or(Orientation::Upright, exif::orientation),
         channels: Channels::new(false, decoder.has_alpha()),
-        encoding: Encoding::Pixels {
+        encoding: Encoding::Pixels(PixelEncoding {
             bits_per_channel: 8,
             sample_type: SampleType::Uint,
             channel_order: ChannelOrder::Rgb,
-        },
+        }),
         is_premultiplied: false,
         is_animated: decoder.is_animated(),
-        is_cubemap: None,
         mip_levels: 1,
+        mips_halve_depth: false,
         supercompression: None,
     })
 }

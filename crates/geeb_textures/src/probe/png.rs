@@ -20,12 +20,21 @@ use std::io::Cursor;
 
 use png::{BitDepth, ColorType, Decoder};
 
+use crate::probe::header::PixelEncoding;
+
 use super::{ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, SampleType, exif};
 
 pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
-    let reader =
-        Decoder::new(Cursor::new(data)).read_info().map_err(|error| ImageError::malformed(error.to_string()))?;
+    let mut decoder = Decoder::new(Cursor::new(data));
+    // Neither is used, and a small file can hold a profile that takes tens of milliseconds to unpack.
+    decoder.set_ignore_iccp_chunk(true);
+    decoder.set_ignore_text_chunk(true);
+    let reader = decoder.read_info().map_err(|error| ImageError::malformed(error.to_string()))?;
     let info = reader.info();
+    if reader.info().palette.as_ref().is_some_and(|palette| palette.len() % 3 != 0) {
+        // TODO png 0.18.1 will panic on an invalid PLTE length
+        return Err(ImageError::malformed("invalid palette length"));
+    }
 
     let has_trns = info.trns.is_some();
     let channels = match info.color_type {
@@ -41,17 +50,18 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
         kind: ImageKind::Png,
         width: info.width,
         height: info.height,
+        depth: 1,
         orientation: info.exif_metadata.as_deref().map_or(Orientation::Upright, exif::orientation),
         channels,
-        encoding: Encoding::Pixels {
+        encoding: Encoding::Pixels(PixelEncoding {
             bits_per_channel: depth as u8,
             sample_type: SampleType::Uint,
             channel_order: ChannelOrder::Rgb,
-        },
+        }),
         is_premultiplied: false,
         is_animated: info.is_animated(),
-        is_cubemap: None,
         mip_levels: 1,
+        mips_halve_depth: false,
         supercompression: None,
     })
 }
@@ -89,7 +99,9 @@ mod tests {
 
     /// Returns the bits per channel.
     fn bits(header: &ImageHeaderInfo) -> u8 {
-        let Encoding::Pixels { bits_per_channel, .. } = header.encoding else { panic!("a PNG holds pixels") };
+        let Encoding::Pixels(PixelEncoding { bits_per_channel, .. }) = header.encoding else {
+            panic!("a PNG holds pixels")
+        };
         bits_per_channel
     }
 

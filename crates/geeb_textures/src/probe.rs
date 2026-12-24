@@ -20,12 +20,14 @@
 mod header;
 
 pub use header::{BasisKind, ImageKind};
-pub(crate) use header::{ChannelOrder, Channels, Encoding, ImageHeaderInfo, Orientation, SampleType, Supercompression};
+pub(crate) use header::{
+    ChannelOrder, Channels, Encoding, ImageHeaderInfo, Orientation, PixelEncoding, SampleType, Supercompression,
+};
 
 use super::error::{ImageError, UnsupportedReason};
 
 impl ImageHeaderInfo {
-    pub(crate) fn try_from(data: &[u8]) -> Result<Self, ImageError> {
+    pub(crate) fn probe(data: &[u8]) -> Result<Self, ImageError> {
         // Matches based on the expected start of each file, so-called
         // "magic" numbers. Ordered from highest complexity/length to
         // lowest. Currently doesn't matter, but if we end up with formats
@@ -110,6 +112,9 @@ pub(crate) mod radiance;
 unsupported_impl!(radiance, Radiance, "radiance");
 
 #[cfg(test)]
+pub(crate) mod testing;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -127,7 +132,7 @@ mod tests {
             (b"#?RADIANCE", ImageKind::Radiance, "radiance", cfg!(feature = "radiance")),
             (b"#?RGBE", ImageKind::Radiance, "radiance", cfg!(feature = "radiance")),
         ] {
-            match ImageHeaderInfo::try_from(signature) {
+            match ImageHeaderInfo::probe(signature) {
                 Err(ImageError::Malformed(_)) => assert!(is_on, "{format}"),
                 Err(ImageError::Unsupported(UnsupportedReason::FeatureDisabled { kind, feature })) => {
                     assert!(!is_on, "{format}");
@@ -140,7 +145,7 @@ mod tests {
 
     #[test]
     fn unknown_data_is_unrecognized_and_its_start_kept() {
-        let start = |data: &[u8]| match ImageHeaderInfo::try_from(data) {
+        let start = |data: &[u8]| match ImageHeaderInfo::probe(data) {
             Err(ImageError::Unsupported(UnsupportedReason::Unrecognized(start))) => start,
             other => panic!("{other:?}"),
         };

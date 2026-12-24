@@ -5,3 +5,10 @@ use super::error::ImageError;
 
 #[cfg(feature = "radiance")]
 pub(crate) mod radiance;
+
+#[cfg(feature = "png")]
+pub(crate) mod png;
+
+pub(crate) mod placement;
+
+mod util;

@@ -5,7 +5,7 @@ use std::{borrow::Cow, fmt};
 use geeb_core_files::{FilesError, path::PathBuf};
 
 use super::{
-    load::AlphaMode,
+    load::{AlphaMode, Target},
     probe::{BasisKind, ImageKind},
 };
 
@@ -66,6 +66,10 @@ pub enum InvalidRequestReason {
     /// multiplied by its own alpha, so the result would be neither straight nor premultiplied.
     #[error("{0} is premultiplied by its own alpha, so its colour can't be combined with any other colour or alpha")]
     MixedAlpha(ImageId),
+
+    /// The resulting image is too large to store
+    #[error("Image requires more bytes than can fit in the address space, requires: {0}")]
+    TooLarge(u64),
 }
 
 /// What about an image isn't supported.
@@ -91,6 +95,77 @@ pub enum UnsupportedReason {
     #[error("it's Basis Universal ({0}), which can't be loaded as pixels")]
     Basis(BasisKind),
 
+    /// Its shape can't make the texture the load asked for.
+    #[error("it's {}, but {problem}", dimensions(size))]
+    WrongShape {
+        /// The image's width and height, once it's upright, and how many of that size the file holds.
+        size: [u32; 3],
+
+        /// What's wrong with it.
+        problem: ShapeProblem,
+    },
+
+    /// It would make a texture over the load's limits.
+    #[error(
+        "it makes {target} of {}×{}×{}, and the limit is {}×{}×{}{}",
+        size[0], size[1], size[2], limit[0], limit[1], limit[2],
+        if matches!(target, Target::D2Array(_) | Target::D3(_)) { "; try splitting its layers across several images" } else { "" }
+    )]
+    TooLarge {
+        /// The kind of texture.
+        target: Target,
+
+        /// The texture's width, height, and depth or layers.
+        size: [u64; 3],
+
+        /// The largest it can have.
+        limit: [u32; 3],
+    },
+
+    /// Its channels have more bits than the load's 8-bit format can hold.
+    #[error("it has {bits_per_channel} bits per channel, and the load's format has 8")]
+    TooPrecise {
+        /// How many bits each channel has.
+        bits_per_channel: u8,
+    },
+
+    /// It isn't the size of the first image, so they can't be packed together.
+    #[error(
+        "it's {}, and image 0 is {}, but packed images have to be the same size",
+        dimensions(size),
+        dimensions(first)
+    )]
+    DifferentSize {
+        /// This image's width and height, once it's upright, and how many of that size the file holds.
+        size: [u32; 3],
+
+        /// The first image's.
+        first: [u32; 3],
+    },
+
+    /// It gives another number of mip levels than the first image, so they can't be packed together.
+    #[error("it gives {levels} mip level{}, and image 0 gives {first}", if *levels == 1 { "" } else { "s" })]
+    DifferentMips {
+        /// How many this image gives.
+        levels: u32,
+
+        /// How many the first image gives.
+        first: u32,
+    },
+
+    /// The texture would take more memory than the load allows, all its mip levels included.
+    #[error(
+        "it makes a texture of {bytes} bytes, and the limit is {limit}; \
+         `Limits::with_max_image_decode_bytes` changes it"
+    )]
+    TooManyBytes {
+        /// How many it would take.
+        bytes: u64,
+
+        /// The most the load allows.
+        limit: u64,
+    },
+
     /// Its colour has this alpha mode, and the load asked for the other.
     #[error("{}", match .0 {
         AlphaMode::Straight => "its colour is straight, and the load only takes premultiplied",
@@ -104,6 +179,81 @@ pub enum UnsupportedReason {
     /// Its format is supported, but not something this file uses.
     #[error("{0}")]
     Contents(Cow<'static, str>),
+}
+
+/// Returns an image's size as text, with how many of that size the file holds if it's more than one.
+fn dimensions([width, height, depth]: &[u32; 3]) -> String {
+    if *depth > 1 { format!("{width}×{height}×{depth}") } else { format!("{width}×{height}") }
+}
+
+/// Why an image's shape can't make the texture a load asked for.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ShapeProblem {
+    /// The file holds several images, and a 2D texture is one.
+    #[error("a 2D texture takes a single image")]
+    SeveralImages,
+
+    /// It isn't six square faces.
+    #[error("a cubemap takes six square images, or one shaped 6:1, 1:6, 3:2 or 2:3")]
+    NotCubemap,
+
+    /// The file already holds its layers one by one, and the load asked for one image to be cut into them.
+    #[error("it already holds separate layers, so it can't be cut into tiles")]
+    AlreadyLayers,
+
+    /// No grid of this many tiles, in this shape, fills it.
+    #[error(
+        "no grid of {count} tiles of {}:{} fills it{}",
+        aspect[0], aspect[1], if *is_relaxed { ", with less than a row of blanks" } else { " exactly" }
+    )]
+    NoGrid {
+        /// How many tiles the load asked for.
+        count: u32,
+
+        /// The ratio of a tile's width to its height.
+        aspect: [u32; 2],
+
+        /// Whether blanks after the last tile were allowed.
+        is_relaxed: bool,
+    },
+
+    /// It can't be cut into this many rows of whole tiles.
+    #[error("it doesn't divide evenly into {rows} rows of {}:{} tiles", aspect[0], aspect[1])]
+    UnevenRows {
+        /// How many rows the load asked for.
+        rows: u32,
+
+        /// The ratio of a tile's width to its height.
+        aspect: [u32; 2],
+    },
+
+    /// It can't be cut into this many columns of whole tiles.
+    #[error("it doesn't divide evenly into {columns} columns of {}:{} tiles", aspect[0], aspect[1])]
+    UnevenColumns {
+        /// How many columns the load asked for.
+        columns: u32,
+
+        /// The ratio of a tile's width to its height.
+        aspect: [u32; 2],
+    },
+
+    /// Tiles of this size don't fill it exactly.
+    #[error("tiles of {}×{} don't fit it exactly", tile[0], tile[1])]
+    UnevenTiles {
+        /// The tiles' width and height.
+        tile: [u32; 2],
+    },
+
+    /// It doesn't have as many layers as the load needs.
+    #[error("it has {found} layer{}, and the load needs {needed}", if *found == 1 { "" } else { "s" })]
+    TooFewLayers {
+        /// How many it has.
+        found: u64,
+
+        /// How many are needed.
+        needed: u32,
+    },
 }
 
 /// Which of a load's images an error is about.
@@ -184,6 +334,40 @@ impl ImageError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::load::Tiling;
+
+    #[test]
+    fn size_and_shape_errors_say_what_is_wrong() {
+        let shape = |size, problem| UnsupportedReason::WrongShape { size, problem }.to_string();
+        assert_eq!(
+            shape([8, 8, 3], ShapeProblem::NotCubemap),
+            "it's 8×8×3, but a cubemap takes six square images, or one shaped 6:1, 1:6, 3:2 or 2:3"
+        );
+        assert_eq!(
+            shape([320, 320, 1], ShapeProblem::NoGrid { count: 24, aspect: [1, 1], is_relaxed: false }),
+            "it's 320×320, but no grid of 24 tiles of 1:1 fills it exactly"
+        );
+
+        assert_eq!(
+            shape([64, 64, 1], ShapeProblem::TooFewLayers { found: 1, needed: 16 }),
+            "it's 64×64, but it has 1 layer, and the load needs 16"
+        );
+
+        let target = Target::D2Array(Tiling::tiles_of_size(8, 8));
+        let error = UnsupportedReason::TooLarge { target, size: [8, 8, 300], limit: [8192, 8192, 256] };
+        let expected = "it makes a 2D array of 8×8×300, and the limit is 8192×8192×256; \
+                        try splitting its layers across several images";
+        assert_eq!(error.to_string(), expected);
+    }
+
+    #[test]
+    fn errors_between_images_compare_them_with_the_first() {
+        let error = UnsupportedReason::DifferentSize { size: [64, 64, 1], first: [128, 128, 1] };
+        let expected = "it's 64×64, and image 0 is 128×128, but packed images have to be the same size";
+        assert_eq!(error.to_string(), expected);
+        let error = UnsupportedReason::DifferentMips { levels: 1, first: 7 };
+        assert_eq!(error.to_string(), "it gives 1 mip level, and image 0 gives 7");
+    }
 
     #[test]
     fn an_images_error_names_it_by_its_place_and_path() {

@@ -1,6 +1,6 @@
 //! The load of images into a texture of pixels: what it's asked for, what it gives, and the steps between.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, io::Cursor};
 
 use geeb_core_files::Files;
 
@@ -8,20 +8,29 @@ mod alpha;
 mod descriptor;
 mod format;
 mod mapping;
+mod shape;
 mod source;
+mod target;
 mod texture;
+mod tiling;
 
 pub use alpha::AlphaMode;
 pub use descriptor::TextureLoadDescriptor;
 pub use format::Format;
+use geeb_core_jobs::yield_if_due;
 pub use mapping::{TexMap, TexMapR, TexMapRg, TexMapRgba};
 pub use source::ImageSource;
+pub use target::Target;
 pub use texture::{TextureData, TextureLoad};
+pub use tiling::Tiling;
 
+use shape::TextureShape;
 use source::ImageSources;
 
+use crate::{ImageKind, decode::placement::Placement};
+
 use super::{
-    error::{ImageError, InvalidRequestReason, TextureLoadError, UnsupportedReason},
+    error::{ImageError, InvalidRequestReason, ShapeProblem, TextureLoadError, UnsupportedReason},
     probe::{Encoding, ImageHeaderInfo},
 };
 
@@ -29,7 +38,7 @@ pub async fn load(
     files: Option<Files>,
     descriptor: TextureLoadDescriptor<'_>,
 ) -> Result<TextureLoad, TextureLoadError> {
-    let TextureLoadDescriptor { limits, format, alpha_mode, sources } = descriptor.validate(files.is_some())?;
+    let TextureLoadDescriptor { limits, target, format, alpha_mode, sources } = descriptor.validate(files.is_some())?;
 
     let images = load_image_bytes_and_probe(files, &sources).await?;
 
@@ -41,13 +50,52 @@ pub async fn load(
     }
 
     let headers: Vec<_> = images.iter().map(|(_, header)| *header).collect();
-    let alpha_mode = alpha::resolve(alpha_mode, format.mapping(), &headers, &sources)?;
+    let shape = TextureShape::resolve(&limits, target, format, &headers, &sources)?;
+    let alpha_mode = AlphaMode::resolve(alpha_mode, format.mapping(), &headers, &sources)?;
 
-    todo!()
-}
+    let dst_len = shape.bytes(format);
+    let dst_len =
+        dst_len.try_into().map_err(|_| TextureLoadError::InvalidRequest(InvalidRequestReason::TooLarge(dst_len)))?;
+    let mut dst = vec![0_u8; dst_len];
 
-async fn load_image_from_bytes(data: &[u8]) -> Result<TextureData, TextureLoadError> {
-    todo!()
+    for (i, (src, header)) in images.iter().enumerate() {
+        let placement = Placement::new(
+            header.orientation,
+            [header.width, header.height],
+            shape.tile,
+            shape.size[2],
+            format.pixel_bytes(),
+        );
+
+        match header.kind {
+            #[cfg(feature = "png")]
+            ImageKind::Png => {
+                crate::decode::png::decode(&mut dst, Cursor::new(src), format, placement, i as u8)
+                    .await
+                    .map_err(|e| e.at(sources.id(i)))?;
+            }
+
+            #[cfg(not(feature = "png"))]
+            ImageKind::Png => unreachable!("the probe rejects formats that are turned off"),
+
+            ImageKind::Jpeg => todo!(),
+            ImageKind::WebP => todo!(),
+            ImageKind::JpegXl => todo!(),
+            ImageKind::OpenExr => todo!(),
+            ImageKind::Ktx2 => todo!(),
+            ImageKind::Radiance => todo!(),
+        };
+    }
+
+    Ok(TextureLoad {
+        format: format.wgpu_format(),
+        target,
+        size: shape.size,
+        mip_levels: shape.mip_levels,
+        alpha_mode,
+        grid: shape.grid,
+        data: TextureData::Bytes(dst.into_boxed_slice()),
+    })
 }
 
 async fn load_image_bytes_and_probe<'a>(
@@ -78,7 +126,8 @@ async fn load_image_bytes_and_probe<'a>(
     // Probe for the image kind while we wait for reads
     for (i, (data, header)) in &mut entries.iter_mut().enumerate() {
         if header.is_none() && !read.iter().any(|(j, _)| i == *j) {
-            *header = Some(ImageHeaderInfo::try_from(data).map_err(|error| error.at(sources.id(i)))?);
+            *header = Some(ImageHeaderInfo::probe(data).map_err(|error| error.at(sources.id(i)))?);
+            yield_if_due().await;
         }
     }
 
@@ -86,7 +135,8 @@ async fn load_image_bytes_and_probe<'a>(
     for (i, read) in read {
         let (data, header) = &mut entries[i];
         *data = Cow::Owned(read.await?);
-        *header = Some(ImageHeaderInfo::try_from(data).map_err(|error| error.at(sources.id(i)))?);
+        *header = Some(ImageHeaderInfo::probe(data).map_err(|error| error.at(sources.id(i)))?);
+        yield_if_due().await;
     }
 
     Ok(entries.into_iter().map(|(data, header)| (data, header.unwrap())).collect::<Vec<_>>())
@@ -104,8 +154,13 @@ mod tests {
         limits::{CompressionSupport, Limits},
     };
 
-    /// Returns the error of a load that fails before it decodes anything.
-    fn error(files: Option<Files>, mapping: TexMapRgba, sources: &[ImageSource<'_>]) -> TextureLoadError {
+    /// Runs a load to its end.
+    fn run(
+        files: Option<Files>,
+        target: Target,
+        mapping: TexMapRgba,
+        sources: &[ImageSource<'_>],
+    ) -> Result<TextureLoad, TextureLoadError> {
         let limits = Limits {
             max_image_decode_bytes: Limits::DEFAULT_MAX_IMAGE_DECODE_BYTES,
             max_texture_array_layers: None,
@@ -114,15 +169,101 @@ mod tests {
             max_texture_dimension_3d: None,
             compressed_formats: CompressionSupport::empty(),
         };
-        let descriptor = TextureLoadDescriptor::try_new(limits, Format::Rgba8Unorm(mapping), sources);
-        let mut load = pin!(load(files, descriptor));
+        let descriptor = TextureLoadDescriptor::try_new(limits, target, Format::Rgba8Unorm(mapping), sources);
+        finish(load(files, descriptor))
+    }
+
+    /// Polls a load until it's done, which takes a while where it reads files.
+    fn finish<T>(load: impl Future<Output = T>) -> T {
+        let mut load = pin!(load);
         for _ in 0..5000 {
             if let Some(result) = poll_once(load.as_mut()) {
-                return result.err().expect("the load fails");
+                return result;
             }
             std::thread::sleep(Duration::from_millis(1));
         }
         panic!("the load never finished");
+    }
+
+    /// Returns the error of a load that fails before it decodes anything.
+    fn error(files: Option<Files>, mapping: TexMapRgba, sources: &[ImageSource<'_>]) -> TextureLoadError {
+        run(files, Target::D2, mapping, sources).err().expect("the load fails")
+    }
+
+    /// Returns an 8-bit PNG whose pixels `pixel` gives by column and row, with `exif` as its metadata if it has any.
+    #[cfg(feature = "png")]
+    fn png<const N: usize>(
+        [width, height]: [u32; 2],
+        color: png::ColorType,
+        exif: Option<&[u8]>,
+        pixel: impl Fn(u32, u32) -> [u8; N],
+    ) -> Vec<u8> {
+        let mut file = Vec::new();
+        let mut encoder = png::Encoder::new(&mut file, width, height);
+        encoder.set_color(color);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().expect("the settings are valid");
+        if let Some(exif) = exif {
+            writer.write_chunk(png::chunk::eXIf, exif).expect("the chunk is written");
+        }
+        let pixels: Vec<u8> = (0..width * height).flat_map(|index| pixel(index % width, index / width)).collect();
+        writer.write_image_data(&pixels).expect("the pixels fit");
+        writer.finish().expect("the file is written");
+        file
+    }
+
+    #[cfg(feature = "png")]
+    #[test]
+    fn packed_pngs_load_into_every_target() {
+        // A 3 by 2 sheet of 4 by 4 tiles, as colour and as grey.
+        let grey_at = |x: u32, y: u32| (x * 10 + y) as u8;
+        let colour = png([12, 8], png::ColorType::Rgb, None, |x, y| [x as u8, y as u8, 99]);
+        let grey = png([12, 8], png::ColorType::Grayscale, None, |x, y| [grey_at(x, y)]);
+        let sources = [ImageSource::Bytes(&colour), ImageSource::Bytes(&grey)];
+        let mapping = TexMapRgba { r: TexMap::R(0), g: TexMap::G(0), b: TexMap::R(1), a: TexMap::One };
+
+        let tiles = Tiling::tiles_of_size(4, 4);
+        for (target, size, grid) in [
+            (Target::D1, [96, 1, 1], [1, 1]),
+            (Target::D2, [12, 8, 1], [1, 1]),
+            (Target::D2Sheet(tiles), [12, 8, 1], [3, 2]),
+            (Target::D2Array(tiles), [4, 4, 6], [3, 2]),
+            (Target::Cubemap, [4, 4, 6], [3, 2]),
+            (Target::D3(tiles), [4, 4, 6], [3, 2]),
+        ] {
+            let texture = run(None, target, mapping, &sources).unwrap_or_else(|error| panic!("{target:?}: {error}"));
+            assert_eq!((texture.size, texture.grid, texture.mip_levels), (size, grid, 1), "{target:?}");
+            assert_eq!(texture.format, wgpu::TextureFormat::Rgba8Unorm);
+
+            let is_cut = size[2] > 1;
+            let expected: Vec<u8> = (0..96)
+                .flat_map(|index| {
+                    let (layer, tile_x, tile_y) = (index / 16, index % 4, index / 4 % 4);
+                    let (x, y) = if is_cut {
+                        (layer % 3 * 4 + tile_x, layer / 3 * 4 + tile_y)
+                    } else {
+                        (index % 12, index / 12)
+                    };
+                    [x as u8, y as u8, grey_at(x, y), 255]
+                })
+                .collect();
+            let TextureData::Bytes(bytes) = texture.data;
+            assert_eq!(bytes[..], expected[..], "{target:?}");
+        }
+    }
+
+    #[cfg(feature = "png")]
+    #[test]
+    fn a_turned_png_loads_upright() {
+        // Big-endian Exif with one entry: the orientation, a quarter turn clockwise.
+        let exif = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+        let file = png([3, 2], png::ColorType::Grayscale, Some(exif), |x, y| [(y * 3 + x) as u8]);
+        let texture = run(None, Target::D2, TexMapRgba::RGBA, &[ImageSource::Bytes(&file)]);
+        let texture = texture.unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(texture.size, [2, 3, 1]);
+        let TextureData::Bytes(bytes) = texture.data;
+        // Stored as 0 1 2 over 3 4 5, whose first row becomes the last column.
+        assert_eq!(bytes.iter().copied().step_by(4).collect::<Vec<_>>(), [3, 0, 4, 1, 5, 2]);
     }
 
     /// Returns the cart's files, with `/data/` at `dir`.

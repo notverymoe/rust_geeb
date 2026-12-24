@@ -1,6 +1,7 @@
 //! Builds KTX2 files from their header fields, since there's no encoder to make them with.
 
 /// A KTX2 file's header fields and descriptor.
+#[derive(Clone, Copy)]
 pub(crate) struct File<'a> {
     pub format: u32,
     pub size: [u32; 3],
@@ -12,6 +13,10 @@ pub(crate) struct File<'a> {
     pub is_premultiplied: bool,
     pub labels: &'a [u8],
     pub key_values: &'a [(&'a str, &'a str)],
+    /// How many bytes a pixel is, which the format has to agree with. Basis files ignore it.
+    pub pixel_bytes: u32,
+    /// A mip level to give a byte too few.
+    pub short_level: Option<u32>,
 }
 
 /// An 8×4 RGBA8 image with one level.
@@ -26,13 +31,27 @@ pub(crate) const RGBA8: File<'_> = File {
     is_premultiplied: false,
     labels: &[0, 1, 2, 15],
     key_values: &[],
+    pixel_bytes: 4,
+    short_level: None,
 };
 
 /// An ETC1S image with no alpha.
 pub(crate) const ETC1S: File<'_> = File { format: 0, scheme: 1, color_model: 163, labels: &[0], ..RGBA8 };
 
 impl File<'_> {
-    /// Returns the file's bytes, with 16 bytes of data that every level shares.
+    /// Returns how many bytes a level has once it's unpacked. ETC1S files say 0.
+    fn level_bytes(&self, level: u32) -> u64 {
+        let [width, height, depth] = self.size.map(|side| u64::from((side >> level).max(1)));
+        let images = depth * u64::from(self.layers.max(1)) * u64::from(self.faces);
+        let bytes = match self.color_model {
+            163 => return 0,
+            166 | 167 => width.div_ceil(4) * height.div_ceil(4) * 16 * images,
+            _ => width * height * u64::from(self.pixel_bytes) * images,
+        };
+        bytes - u64::from(self.short_level == Some(level))
+    }
+
+    /// Returns the file's bytes. The levels share their data, which is all zeros.
     pub(crate) fn bytes(&self) -> Vec<u8> {
         let samples: Vec<u8> =
             self.labels.iter().flat_map(|&label| [[0, 0, 7, label].as_slice(), &[0; 12]].concat()).collect();
@@ -71,11 +90,14 @@ impl File<'_> {
         }
         // No supercompression global data.
         file.extend([0; 16]);
-        for _ in 0..levels {
-            for field in [u64::from(data_start), 16, 16] {
+        // Packed levels can be any size, and the sizes that make no sense don't need their data.
+        let stored = |level| if self.scheme == 0 { self.level_bytes(level).min(1 << 16) } else { 16 };
+        for level in 0..levels {
+            for field in [u64::from(data_start), stored(level), self.level_bytes(level)] {
                 file.extend(field.to_le_bytes());
             }
         }
-        [file, descriptor, key_values, vec![0; 16]].concat()
+        let data = vec![0; usize::try_from(stored(0)).expect("it's capped") + 1];
+        [file, descriptor, key_values, data].concat()
     }
 }

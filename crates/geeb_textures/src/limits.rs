@@ -9,7 +9,7 @@ bitflags::bitflags! {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
-    pub max_image_decode_bytes: u32,
+    pub max_image_decode_bytes: u64,
     pub max_texture_array_layers: Option<u32>,
     pub max_texture_dimension_1d: Option<u32>,
     pub max_texture_dimension_2d: Option<u32>,
@@ -18,7 +18,7 @@ pub struct Limits {
 }
 
 impl Limits {
-    pub const DEFAULT_MAX_IMAGE_DECODE_BYTES: u32 = 1_073_741_824; // 1 GiB
+    pub const DEFAULT_MAX_IMAGE_DECODE_BYTES: u64 = 1_073_741_824; // 1 GiB
 
     #[must_use]
     pub const fn with_unlimited_dimensions(self) -> Self {
@@ -32,7 +32,7 @@ impl Limits {
     }
 
     #[must_use]
-    pub const fn with_max_image_decode_bytes(self, max_image_decode_bytes: u32) -> Self {
+    pub const fn with_max_image_decode_bytes(self, max_image_decode_bytes: u64) -> Self {
         Self { max_image_decode_bytes, ..self }
     }
 }

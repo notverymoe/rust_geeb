@@ -55,6 +55,8 @@ futures-lite = { version = "2.7.0", default-features = false, features = ["std"]
 rayon = { version = "1.12.0", default-features = false }
 
 # Asset decoding.
+# 16-bit floats. `std` lets it find the CPU's conversion instructions.
+half = { version = "2.7.1", default-features = false, features = ["std"] }
 png = { version = "0.18.1", default-features = false }
 basisu = { version = "=0.1.0", default-features = false, features = ["std", "zstd"] }
 gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }

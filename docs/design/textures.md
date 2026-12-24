@@ -5,7 +5,7 @@
 ## The pipeline
 
 - **One pipeline for every decoded format,** so a decoder only parses. The stages are probe, plan, source, convert and write, with one async driver. A new format adds a source and nothing else. Compressed KTX2 is the exception: its levels are already in a GPU format, so it takes its own short path ([KTX2](#ktx2)).
-- **Probe:** the source reads its header into the source info. That's the size, the channels (grey, grey and alpha, RG, RGB or RGBA), the mip levels, and either the pixels' layout or the kind of Basis. The layout is the bits and type of a sample, and the channels' order (BGR in some KTX2 files). A single colour channel always counts as grey, whatever the file calls it. OpenEXR's channels go by name: R, G, B, A and Y, with the rest skipped. It also says whether colour is premultiplied by alpha: OpenEXR's always is by convention, and JPEG XL and KTX2 files can be. The orientation comes from Exif in JPEG, PNG and WebP and from KTX2's `KTXorientation`; JPEG XL's decoder applies its own. The size is the stored one, before it's applied. No pixels are decoded yet.
+- **Probe:** the source reads its header into the source info. That's the size, the channels (grey, grey and alpha, RG, RGB or RGBA), the mip levels, and either the pixels' layout or the kind of Basis. The layout is the bits and type of a sample, and the channels' order (BGR in some KTX2 files). A single colour channel always counts as grey, whatever the file calls it. OpenEXR's channels go by name: R, G, B, A and Y, with the rest skipped. It also says whether colour is premultiplied by alpha: OpenEXR's always is by convention, and JPEG XL and KTX2 files can be. The orientation comes from Exif in JPEG, PNG and WebP and from KTX2's `KTXorientation`; JPEG XL's decoder applies its own. The size is the stored one, before it's applied. No pixels are decoded yet, so it takes microseconds whatever the image's size, and up to about 2 ms on web for files with megabytes of metadata: short enough not to yield inside it.
 - **Plan:** a pure function of every source's info (one for a plain load), the requested format with its channel mapping, and the platform. It gives each source's path, browser or Rust, its conversion, and any turn its orientation needs. Upright images, nearly all of them, never reach the code that turns. The path depends on the source alone: an opaque source of 8 bits per channel or fewer goes to the browser where it can decode it, whatever the target. It needs no files, so it's tested without them.
 - **Source:** a synchronous pull. Each call gives the next chunk, in the layout the source announced. Sources that pick their library's output after the header, such as jxl-rs and zune-jpeg, are told the target first and announce what they'll emit. A chunk is one of:
   - rows of a level;
@@ -28,7 +28,7 @@
 - **No change of encoding.** Samples are stored as the file has them, so an sRGB image loaded into a float format keeps its sRGB values, and JPEG XL and OpenEXR floats are already linear. A colour-space transform can be added to the request later.
 - **Alpha is never converted,** since dividing by a low alpha loses colour. The cart asks for straight alpha (the default), premultiplied, or either, any other is an error, and the texture data reports which it is. An opaque texture is both. An OpenEXR file with an alpha channel has to be asked for even when it's opaque, since its header can't tell.
 - **Premultiplied colour only goes with its own image's alpha.** Combining it with another image's colour or alpha is an error, whatever the cart asked for. Images read only for their alpha don't count, and straight colour can take its alpha from anywhere. The browser isn't affected, since it only gets opaque images.
-- **PNG does its share of the work.** The transformations are chosen from the `IHDR` before `read_info`: `EXPAND` always, and `ALPHA` for RGB and palette sources ([png.md](../apis/png.md)). Every 8-bit colour PNG then arrives already in its target layout.
+- **PNG only expands:** `EXPAND` turns palettes and samples under 8 bits into 8-bit ones ([png.md](../apis/png.md)). The writer fills in a missing alpha, as it does for every format.
 
 ## Errors
 
@@ -41,40 +41,58 @@
 
 - **The device capabilities:** a small `Copy` value built once from the device and passed to every load. It holds the texture-compression features (BC, ETC2, ASTC) and the size limits (`max_texture_dimension_1d`, `max_texture_dimension_2d`, `max_texture_dimension_3d`, `max_texture_array_layers`), so a load never gets one without the other. ASTC HDR isn't among them, since WebGPU doesn't have it. It's plain data because `wgpu::Device` isn't `Send` on web (the workspace doesn't enable wgpu's `fragile-send-sync-non-atomic-wasm`), and jobs stay `Send`. Tests build it by hand.
 - **Checked after probe,** before any decoding or allocation, against every source of a pack. A huge or hostile header fails without costing anything.
-- **A guard against malicious or nonsensical sizes, not a layout check.** A tile size or count would break on upscaled textures and other layouts, so the load checks capacity and upload checks the real texture.
+- **The texture is checked, not the image.** A sheet can be far larger than any texture as long as its layers aren't, and the layers are known before anything is decoded.
 - **Too large is an error** whose message suggests splitting the layers across several images, loaded separately and uploaded in stages. GEEB doesn't do that itself: textures that size are rare enough for the cart to design around.
-- **Maximum dimensions, by target** (WebGPU's defaults in brackets). The load doesn't know a layered image's layout, so for those it checks capacity, and upload checks each layer:
-  - 1D: the pixel count against `max_texture_dimension_1d` (8192), since any image's tightly packed rows read as one line;
+- **Maximum dimensions, by target** (WebGPU's defaults in brackets):
+  - 1D: every pixel in one row, against `max_texture_dimension_1d` (8192);
   - 2D: both sides against `max_texture_dimension_2d` (8192);
-  - 2D array: the pixel count against `max_texture_dimension_2d`² × `max_texture_array_layers` (256);
+  - 2D array: a layer's sides against `max_texture_dimension_2d`, and the layers against `max_texture_array_layers` (256);
   - cube: the face's side against `max_texture_dimension_2d`;
-  - 3D: the pixel count against `max_texture_dimension_3d`³ (2048).
+  - 3D: a slice's sides and the slices, all against `max_texture_dimension_3d` (2048).
+- **Shape is checked apart from size,** so it still applies with the dimension checks off: a 2D texture takes one image, a cubemap six square faces, and layers have to divide their image as the cart said.
 - **A cart can turn the dimension checks off** for images that stay on the CPU, such as heightmaps read for collision.
-- **A byte cap of about 1 GiB** always applies, since wasm32 has 4 GiB of address space.
+- **A byte cap** always applies, on every level of the texture in the format it's loaded as, 1 GiB by default since wasm32 has 4 GiB of address space. A native cart can raise it past 4 GiB, such as for a voxel atlas of 8192² layers with its tiles packed inside them. The load leaves those tiles alone: to it, they're just large layers.
 
 ## Targets and layers
 
-- **The load names its target and nothing more:** 1D, 2D, 2D array, cube or 3D. The texture data reports it.
-- **Layers stay in one flat image,** and the load doesn't know their layout; nothing is rearranged in memory.
-- **Upload addresses the layers.** Each layer or slice is one `write_texture`, with its origin's z at the layer, the offset at the layer's corner, `bytes_per_row` the flat image's row and `rows_per_image` the layer's height. `write_texture` needs no 256-byte row alignment, so any layer width works. A vertical strip goes in one call, since its layers already sit one image apart; other layouts take a call per layer.
-- **Checked after probe:** a KTX2 file says whether it's a cube, and holds each face separately. Any other format can't, so a cube target goes by the image's shape: a strip of six square faces (6:1 or 1:6), or a 3:2 or 2:3 grid of them read row by row, in WebGPU's face order (+X, −X, +Y, −Y, +Z, −Z). The shape alone never makes an image a cube, since 3:2 is a common photo shape. A 1D target takes an image of any shape, read row after row.
-- **No gutters:** layers don't bleed into each other. **Cross-shaped cubemaps** (4×3 with empty tiles) are to consider later.
+- **The load names its target:** 1D, 2D, 2D sheet, 2D array, cube or 3D. For a sheet, an array or a 3D texture it also says where the tiles or layers are in the file. The texture data reports the target.
+- **A sheet is an array of tiles,** so the cart describes the tiles and the grid follows. Nothing is scaled, and a sheet that doesn't divide exactly is an error. There are five ways, and all but the last two work at any resolution:
+  - a count of tiles and their aspect ratio, in any grid. The two leave only one grid that fits: splitting every tile of the smallest grid into 2 by 2, 3 by 3 and so on gives 4, 9 and so on times the tiles, so no two grids have the same count;
+  - a number of rows and the ratio, for sheets where a row means something, such as an animation, and can be any length;
+  - a number of columns and the ratio, one being a vertical strip;
+  - a tile size in pixels, in any grid;
+  - no tiles, for KTX2, which holds its layers one by one.
+- **A count is exact unless it's relaxed,** which allows blanks after the last tile, up to a row less one. There's still only one grid that fits, since the next size up always adds more than a row. More sheets with the wrong number of tiles fit by accident, though, which is why it isn't the default.
+- **What a count can't catch** is a sheet with 4, 9 or 16 times the tiles in the same shape: 6×16 tiles are the same image as 3×8 at twice the resolution.
+- **The texture data reports the grid,** as columns and rows, whatever the cart asked for, and 1 by 1 for an image that wasn't cut up. A cart needs the columns to find a tile by its row and column. Rows with fewer tiles end in blank layers, and the cart knows how long each is.
+- **A 2D sheet stays whole:** its tiles are checked and their grid reported, but it loads as one 2D texture. It can hold far more tiles than an array has layers. Nothing keeps them apart, though: filtering reads across a tile's edge, and smaller mip levels blend them, whether from the file or generated at upload. The cart samples with that in mind, or uses an array.
+- **The first so many layers can be taken** from any of them, ignoring the rest, and having fewer is an error. For a 2D sheet that only checks there are enough.
+- **Tiles are read left to right, then top to bottom,** of the image once it's upright.
+- **The texture comes out one layer after another,** whatever the file looked like, as wgpu wants it, so the cart gets a legal size and uploads in one call. The writer does it as it goes, putting each tile's piece of a row into that tile's layer, so it costs shorter copies rather than another pass. A cube's grid is the same thing with six tiles.
+- **Uploading tiles from a flat sheet was measured and turned down.** No single wgpu call describes a grid, since layers are always whole blocks of rows apart, and one `write_texture` per tile is slow on web: 226 ms of blocked page in Chromium for a 4096² sheet of 256 tiles, against 5 ms for split layers in one call. Copying each tile out of one GPU buffer is as fast, but needs rows padded to 256 bytes and a sheet within the buffer size limit. It's the fallback if splitting causes trouble.
+- **KTX2 can hold several images,** an array's layers, a cube's faces or a 3D texture's slices. They're stored the same way, one after another in each level, so probe reports only how many there are, and the target decides what they become: six square ones load as a cube, an array or a 3D texture. Mips are the exception ([Mips](#mips)).
+- **Every other format holds one image,** so a cube target goes by its shape: a strip of six square faces (6:1 or 1:6), or a 3:2 or 2:3 grid of them read row by row, in WebGPU's face order (+X, −X, +Y, −Y, +Z, −Z). The shape alone never makes an image a cube, since 3:2 is a common photo shape. A 1D target takes an image of any shape, read row after row.
+- **No gutters or spacing between tiles,** to add if a sheet needs them. **Cross-shaped cubemaps** (4×3 with empty tiles) are to consider later.
 - **1D textures** have a single mip level in WebGPU, so upload never generates mips for them.
-- **Packing works unchanged,** since its sources are the same size.
+- **Packed images have to be the same size** once upright, and give the same number of mip levels. The same target then cuts them all into the same grid.
 
 ## Mips
 
 - **Mips come from the file or from the GPU at upload,** which arrives with B8. The pipeline never generates them.
 - **One buffer holds every level,** tightly packed, largest first, a cube's faces together within each level. That's wgpu's `MipMajor` order. The byte cap covers the whole chain.
-- **Of the decoded formats, only OpenEXR, in tiled files, and KTX2 of plain pixels can hold mips.** A 2D load takes them all, each block placed by its level. Where the file's levels don't match a wgpu mip chain (sizes rounded up, or separate levels for each axis, a ripmap), and for any other target, whose flat image's smaller levels would blend its layers, the load takes the full-size level alone, with a warning in the first case. Packed sources must have the same levels.
+- **Of the decoded formats, only OpenEXR, in tiled files, and KTX2 of plain pixels can hold mips.** A 2D load takes them all, each block placed by its level. Where the file's levels don't match a wgpu mip chain (sizes rounded up, or separate levels for each axis, a ripmap), and for any other target, since a sheet's smaller levels blend its layers, the load takes the full-size level alone, with a warning. Packed sources must have the same levels.
+- **A target takes a file's mips only if it has the same structure,** and otherwise the full-size level alone, with a warning. A 3D texture's depth halves with each level and layers stay the same, so neither can use the other's. Tiles cut from a sheet can't use the sheet's, which blend them together, but tiles that stay inside a stored layer, as in a voxel atlas, keep theirs. A 1D texture only has one level.
 - **Mips in separate files** are the cart's to load, writing each level into wgpu itself. A cart that wants mips built on the CPU reads the texture and builds them itself.
+- **KTX2's level sizes are checked at probe.** The file states each level's size in bytes, unpacked if it's packed, and it has to be what the format and dimensions come to. ETC1S has no fixed size, so transcoding finds out.
 - **KTX2 brings its levels.** Each level is its own step, transcoded to the same target, smallest first on web, with a yield between levels. A level's size is rounded up to whole blocks, so a 2×2 level of a 4×4-block format is one block.
 - **A `levelCount` of 0 loads as one level.** In KTX2 it asks for a generated chain, but whether to generate mips is the cart's decision, so the request is ignored.
 
 ## KTX2
 
 - **Its own request and path, with nothing composed.** They're for compressed textures in general, so other containers, such as DDS or raw Basis files, can join later. Probe, the limits and the texture data are shared with the pipeline: probe reports either pixels or a kind of Basis, and each load rejects the other's files before decoding. Then the target is picked, and each level is transcoded into its place in the buffer. basisu writes a 2D level there directly; a cube's face comes back in its own allocation and is copied in. There's no convert step, so these files can't be sources of a pack.
-- **Only Basis-encoded KTX2.** A file of plain pixels, as toktx writes without `--encode`, loads through the pipeline instead, like any other image. There it must be a single 2D or 1D image, mips included, with its levels plain or packed with Zstandard or zlib. A block-compressed file without Basis is an error on either path.
+- **It's the format to ship,** where the pipeline is for working files: an artist keeps separate images, packed at load, and a build turns them into KTX2 with their mips. Packed data maps want UASTC, since ETC1S stores one brightness for a pixel's three channels.
+- **Later: a list of requests, tried in order,** so a cart can describe a texture once and load whichever files are there, the compressed ones or the working ones. It moves on only when a file is missing, never when one is damaged or unsupported, which would hide a broken build. The order matters: a stale compressed file hides newer working ones, and on web each missing file costs a request.
+- **Only Basis-encoded KTX2.** A file of plain pixels, as toktx writes without `--encode`, loads through the pipeline instead, like any other image. There its levels can be plain or packed with Zstandard or zlib. A block-compressed file without Basis is an error on either path.
 - **The cart asks for channels, not formats:** `R`, `Rg`, `Rgb`, `RgbSrgb`, `Rgba` or `RgbaSrgb`, named like wgpu's formats without the bit depth and sample type. The device's texture-compression features decide which formats exist (GEEB requests every one the adapter offers), so one request works on desktop, Android and web. The texture data reports the format picked. Files' transfer functions are ignored.
 - **Alpha comes from the file.** BC1 and ETC2 RGB8 take only opaque output, since Basis writes no alpha into them. An opaque file can still use them under `Rgba`, since its alpha is 1; `Rgb` drops a file's alpha.
 - **The order,** first available wins, with the sRGB variants for the `Srgb` requests:

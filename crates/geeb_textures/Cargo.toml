@@ -24,6 +24,7 @@ geeb-core-files = { workspace = true }
 geeb-core-jobs = { workspace = true }
 
 bitflags = { workspace = true }
+half = { workspace = true }
 log = { workspace = true }
 thiserror = { workspace = true }
 wgpu = { workspace = true }

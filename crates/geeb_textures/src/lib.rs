@@ -11,10 +11,10 @@ mod limits;
 mod load;
 mod probe;
 
-pub use error::{ImageId, InvalidRequestReason, TextureLoadError, UnsupportedReason};
+pub use error::{ImageId, InvalidRequestReason, ShapeProblem, TextureLoadError, UnsupportedReason};
 pub use limits::{CompressionSupport, Limits};
 pub use load::{
-    AlphaMode, Format, ImageSource, TexMap, TexMapR, TexMapRg, TexMapRgba, TextureData, TextureLoad,
-    TextureLoadDescriptor, load,
+    AlphaMode, Format, ImageSource, Target, TexMap, TexMapR, TexMapRg, TexMapRgba, TextureData, TextureLoad,
+    TextureLoadDescriptor, Tiling, load,
 };
 pub use probe::{BasisKind, ImageKind};

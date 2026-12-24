@@ -571,6 +571,7 @@ dependencies = [
  "exr",
  "geeb-core-files",
  "geeb-core-jobs",
+ "half",
  "image-webp",
  "jxl",
  "ktx2",

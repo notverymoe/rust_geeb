@@ -29,6 +29,8 @@ use exr::{
     },
 };
 
+use crate::probe::header::PixelEncoding;
+
 use super::{ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, SampleType};
 
 pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
@@ -45,18 +47,18 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
         kind: ImageKind::OpenExr,
         width: header.layer_size.width() as u32,
         height: header.layer_size.height() as u32,
+        depth: 1,
         orientation: Orientation::Upright,
         channels,
-        encoding: Encoding::Pixels {
+        encoding: Encoding::Pixels(PixelEncoding {
             bits_per_channel,
             sample_type: SampleType::Float,
             channel_order: ChannelOrder::Rgb,
-        },
+        }),
         is_premultiplied: channels.alpha(),
         is_animated: false,
-        // It can say, in an attribute, but its size is then the whole strip's rather than a face's.
-        is_cubemap: None,
         mip_levels: mip_levels(header),
+        mips_halve_depth: false,
         supercompression: None,
     })
 }
@@ -224,7 +226,7 @@ mod tests {
     #[test]
     fn only_colour_channels_count_towards_the_depth() {
         let bits = |channels| match with_channels(channels).expect("the file is valid").encoding {
-            Encoding::Pixels { bits_per_channel, .. } => bits_per_channel,
+            Encoding::Pixels(PixelEncoding { bits_per_channel, .. }) => bits_per_channel,
             Encoding::Basis(_) => panic!("an OpenEXR file holds pixels"),
         };
         let float = || FlatSamples::F32(vec![1.0; 6]);

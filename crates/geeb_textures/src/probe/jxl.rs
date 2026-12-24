@@ -16,6 +16,8 @@
 
 use jxl::api::{Event, ExtraChannel, JxlBitDepth, JxlDecoder, JxlDecoderOptions};
 
+use crate::probe::header::PixelEncoding;
+
 use super::{ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, SampleType};
 
 pub(crate) fn probe(mut data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
@@ -45,17 +47,18 @@ pub(crate) fn probe(mut data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
         kind: ImageKind::JpegXl,
         width: width as u32,
         height: height as u32,
+        depth: 1,
         orientation: Orientation::Upright,
         channels: Channels::new(profile.channels() == 1, alpha.is_some()),
-        encoding: Encoding::Pixels {
+        encoding: Encoding::Pixels(PixelEncoding {
             bits_per_channel: bits_per_channel as u8,
             sample_type,
             channel_order: ChannelOrder::Rgb,
-        },
+        }),
         is_premultiplied: alpha.is_some_and(|channel| channel.alpha_associated),
         is_animated: info.animation.is_some(),
-        is_cubemap: None,
         mip_levels: 1,
+        mips_halve_depth: false,
         supercompression: None,
     })
 }
@@ -85,7 +88,10 @@ mod tests {
         assert_eq!((header.kind, header.width, header.height), (ImageKind::JpegXl, 8, 8));
         assert_eq!(header.channels, Channels::Rgb);
         assert!(!header.is_premultiplied);
-        assert!(matches!(header.encoding, Encoding::Pixels { bits_per_channel: 8, sample_type: SampleType::Uint, .. }));
+        assert!(matches!(
+            header.encoding,
+            Encoding::Pixels(PixelEncoding { bits_per_channel: 8, sample_type: SampleType::Uint, .. })
+        ));
 
         let header = probe(RGBA).expect("the file is valid");
         assert_eq!((header.width, header.height, header.channels), (64, 48, Channels::Rgba));

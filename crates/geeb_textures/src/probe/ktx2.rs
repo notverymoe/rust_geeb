@@ -31,6 +31,8 @@ use ktx2::{
     dfd::{Basic, Block, DataFormatFlags},
 };
 
+use crate::probe::header::PixelEncoding;
+
 use super::{
     BasisKind, ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, SampleType,
     Supercompression,
@@ -56,7 +58,8 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
             })
         })?;
     // Two channels are taken as data unless the file says otherwise.
-    if channels == Channels::Rg && matches!(encoding, Encoding::Pixels { .. }) && is_grey_alpha(&reader) {
+    if channels == Channels::Rg && matches!(encoding, Encoding::Pixels(PixelEncoding { .. })) && is_grey_alpha(&reader)
+    {
         channels = Channels::GreyAlpha;
     }
 
@@ -69,47 +72,83 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
         Some(scheme) => return Err(ImageError::unsupported(format!("its levels are packed with {scheme:?}"))),
     };
 
-    if header.layer_count > 1 {
-        return Err(ImageError::unsupported(format!("it's an array of {} layers", header.layer_count)));
-    }
-    if header.pixel_depth > 0 {
-        return Err(ImageError::unsupported("it's a 3D texture"));
-    }
-
     let width = header.pixel_width;
     // A 1D texture's height is 0.
     let height = header.pixel_height.max(1);
 
-    let is_cubemap = match header.face_count {
-        1 => false,
-        6 if width == height => true,
+    match header.face_count {
+        1 => {}
+        6 if width == height => {}
         6 => return Err(ImageError::malformed(format!("it's a cubemap, but its faces are {width}×{height}"))),
         faces => return Err(ImageError::malformed(format!("it has {faces} faces, rather than 1 or 6"))),
+    }
+
+    // The depth is 0 for anything but a 3D texture, which can't have layers or faces.
+    let is_3d = header.pixel_depth > 0;
+    if is_3d && (header.layer_count > 0 || header.face_count > 1) {
+        return Err(ImageError::unsupported("it's an array or cubemap of 3D textures"));
+    }
+    let depth = if is_3d {
+        header.pixel_depth
+    } else {
+        // An array of cubemaps has every face of a layer before the next layer.
+        let layers = header.layer_count.max(1);
+        layers.checked_mul(header.face_count).ok_or_else(|| ImageError::malformed(format!("it has {layers} layers")))?
     };
 
     // 0 asks for mips to be generated, which is the cart's decision. The file holds one level then.
     let mip_levels = header.level_count.max(1);
-    let most_levels = width.max(height).ilog2() + 1;
+    // Halving stops once every side that halves is 1.
+    let most_levels = width.max(height).max(header.pixel_depth).ilog2() + 1;
     if mip_levels > most_levels {
         return Err(ImageError::malformed(format!(
-            "it has {mip_levels} mip levels, but {width}×{height} has at most {most_levels}"
+            "it has {mip_levels} mip levels, but one its size has at most {most_levels}"
         )));
+    }
+
+    for (index, level) in (0..).zip(reader.levels()) {
+        let halve = |side: u32| (side >> index).max(1);
+        let depth = if is_3d { halve(depth) } else { depth };
+        let Some(expected) = level_bytes([halve(width), halve(height), depth], encoding, channels) else { break };
+        let found = if supercompression.is_some() { level.uncompressed_byte_length } else { level.data.len() as u64 };
+        if found != expected {
+            return Err(ImageError::malformed(format!(
+                "its mip level {index} is {found} bytes, rather than {expected}"
+            )));
+        }
     }
 
     Ok(ImageHeaderInfo {
         kind: ImageKind::Ktx2,
         width,
         height,
+        depth,
         orientation: orientation(&reader),
         channels,
         encoding,
         is_premultiplied: channels.alpha()
             && descriptor.is_some_and(|descriptor| descriptor.flags.contains(DataFormatFlags::ALPHA_PREMULTIPLIED)),
         is_animated: false,
-        is_cubemap: Some(is_cubemap),
         mip_levels,
+        mips_halve_depth: is_3d,
         supercompression,
     })
+}
+
+/// Returns how many bytes a level of this width, height and depth has once it's unpacked, or `None` for ETC1S,
+/// which has no fixed size.
+fn level_bytes(size: [u32; 3], encoding: Encoding, channels: Channels) -> Option<u64> {
+    let [width, height, depth] = size.map(u64::from);
+    let (unit_bytes, units) = match encoding {
+        // Rows and images have no padding between them.
+        Encoding::Pixels(PixelEncoding { bits_per_channel, .. }) => {
+            (channels.count() * u32::from(bits_per_channel / 8), width * height)
+        }
+        // Every block of 4×4 pixels is 16 bytes.
+        Encoding::Basis(BasisKind::Uastc | BasisKind::UastcHdr) => (16, width.div_ceil(4) * height.div_ceil(4)),
+        Encoding::Basis(BasisKind::Etc1s) => return None,
+    };
+    Some(units.saturating_mul(depth).saturating_mul(unit_bytes.into()))
 }
 
 /// Returns the orientation the file gives, or upright if it gives none.
@@ -165,7 +204,7 @@ fn probe_pixels(format: KtxFormat) -> Option<(Encoding, Channels)> {
         _ => ChannelOrder::Rgb,
     };
 
-    Some((Encoding::Pixels { bits_per_channel, sample_type, channel_order }, channels))
+    Some((Encoding::Pixels(PixelEncoding { bits_per_channel, sample_type, channel_order }), channels))
 }
 
 /// Returns which kind of Basis file this is and its channels, or `None` if it isn't one.
@@ -254,8 +293,9 @@ mod tests {
             (97, 16, SampleType::Float, ChannelOrder::Rgb, Channels::Rgba),
             (106, 32, SampleType::Float, ChannelOrder::Rgb, Channels::Rgb),
         ] {
-            let header = File { format, ..RGBA8 }.header();
-            let encoding = Encoding::Pixels { bits_per_channel, sample_type, channel_order };
+            let pixel_bytes = channels.count() * u32::from(bits_per_channel / 8);
+            let header = File { format, pixel_bytes, ..RGBA8 }.header();
+            let encoding = Encoding::Pixels(PixelEncoding { bits_per_channel, sample_type, channel_order });
             assert_eq!((header.encoding, header.channels), (encoding, channels), "format {format}");
         }
     }
@@ -306,22 +346,35 @@ mod tests {
     }
 
     #[test]
-    fn a_cubemap_has_six_square_faces() {
-        assert_eq!(RGBA8.header().is_cubemap, Some(false));
-        let cube = File { size: [8, 8, 0], faces: 6, ..RGBA8 };
-        let header = cube.header();
-        assert_eq!((header.is_cubemap, header.width, header.height), (Some(true), 8, 8));
-        assert_eq!(File { size: [8, 8, 0], faces: 6, ..ETC1S }.header().is_cubemap, Some(true));
+    fn layers_faces_and_slices_are_all_depth() {
+        /// Returns the header's size, depth, and whether its mips halve the depth.
+        fn stack(file: &File<'_>) -> (u32, u32, u32, bool) {
+            let header = file.header();
+            (header.width, header.height, header.depth, header.mips_halve_depth)
+        }
+        let square = File { size: [8, 8, 0], ..RGBA8 };
 
-        assert!(File { faces: 6, ..RGBA8 }.is_malformed());
-        assert!(File { faces: 3, ..cube }.is_malformed());
+        assert_eq!(stack(&RGBA8), (8, 4, 1, false));
+        // A 1D texture, an array of one layer, and one of six, which a cubemap is the same as.
+        assert_eq!(stack(&File { size: [8, 0, 0], ..RGBA8 }), (8, 1, 1, false));
+        assert_eq!(stack(&File { layers: 1, ..RGBA8 }), (8, 4, 1, false));
+        assert_eq!(stack(&File { layers: 6, ..square }), (8, 8, 6, false));
+        assert_eq!(stack(&File { faces: 6, ..square }), (8, 8, 6, false));
+        assert_eq!(stack(&File { layers: 2, faces: 6, ..square }), (8, 8, 12, false));
+        // Only a 3D texture's depth halves.
+        assert_eq!(stack(&File { size: [8, 8, 6], ..RGBA8 }), (8, 8, 6, true));
+        // Basis files stack the same way.
+        assert_eq!(stack(&File { size: [8, 8, 0], faces: 6, ..ETC1S }), (8, 8, 6, false));
     }
 
     #[test]
-    fn arrays_and_3d_textures_are_unsupported_and_1d_ones_have_one_row() {
-        assert!(File { layers: 3, ..RGBA8 }.is_unsupported());
-        assert!(File { size: [8, 4, 2], ..RGBA8 }.is_unsupported());
-        assert_eq!(File { size: [8, 0, 0], ..RGBA8 }.header().height, 1);
+    fn stacks_that_make_no_sense_are_rejected() {
+        let square = File { size: [8, 8, 0], ..RGBA8 };
+        assert!(File { faces: 6, ..RGBA8 }.is_malformed());
+        assert!(File { faces: 3, ..square }.is_malformed());
+        assert!(File { faces: 6, layers: u32::MAX, ..square }.is_malformed());
+        assert!(File { size: [8, 8, 2], layers: 2, ..RGBA8 }.is_unsupported());
+        assert!(File { size: [8, 8, 2], faces: 6, ..RGBA8 }.is_unsupported());
     }
 
     #[test]
@@ -330,19 +383,48 @@ mod tests {
             assert_eq!(File { levels, ..RGBA8 }.header().mip_levels, expected);
         }
         assert!(File { levels: 5, ..RGBA8 }.is_malformed());
+        // A 3D texture's depth can be its longest side.
+        assert_eq!(File { size: [8, 4, 16], levels: 5, ..RGBA8 }.header().mip_levels, 5);
+    }
+
+    #[test]
+    fn every_levels_size_has_to_match_its_format_and_dimensions() {
+        let square = File { size: [8, 8, 0], levels: 4, ..RGBA8 };
+        for file in [
+            File { levels: 4, ..RGBA8 },
+            // Three bytes a pixel, with odd sides that round down and no padding.
+            File { format: 23, pixel_bytes: 3, size: [7, 5, 0], levels: 3, ..RGBA8 },
+            File { layers: 3, ..square },
+            File { faces: 6, ..square },
+            // Halves its depth as well.
+            File { size: [8, 8, 5], levels: 4, ..RGBA8 },
+            // Only the size once unpacked is known.
+            File { scheme: 2, ..square },
+            // Blocks round up.
+            File { format: 0, color_model: 166, labels: &[0], levels: 3, ..RGBA8 },
+        ] {
+            let levels = file.levels;
+            assert_eq!(file.header().mip_levels, levels);
+            for level in 0..levels {
+                assert!(File { short_level: Some(level), ..file }.is_malformed(), "level {level} of {levels}");
+            }
+        }
+        // ETC1S doesn't say how large its levels are.
+        assert_eq!(File { levels: 4, short_level: Some(0), ..ETC1S }.header().mip_levels, 4);
     }
 
     #[test]
     fn premultiplied_alpha_is_reported_only_with_alpha() {
         assert!(!RGBA8.header().is_premultiplied);
         assert!(File { is_premultiplied: true, ..RGBA8 }.header().is_premultiplied);
-        assert!(!File { is_premultiplied: true, format: 23, ..RGBA8 }.header().is_premultiplied);
+        assert!(!File { is_premultiplied: true, format: 23, pixel_bytes: 3, ..RGBA8 }.header().is_premultiplied);
     }
 
     #[test]
     fn a_swizzle_marks_two_channels_as_grey_and_alpha() {
-        let two_channels =
-            |swizzle| File { format: 16, key_values: &[("KTXswizzle", swizzle)], ..RGBA8 }.header().channels;
+        let two_channels = |swizzle| {
+            File { format: 16, pixel_bytes: 2, key_values: &[("KTXswizzle", swizzle)], ..RGBA8 }.header().channels
+        };
         assert_eq!(two_channels("rrrg"), Channels::GreyAlpha);
         assert_eq!(two_channels("rg01"), Channels::Rg);
     }

@@ -12,6 +12,8 @@
 //!
 //! `EXPOSURE` in the header is ignored, as most readers do, so pixels are as stored.
 
+use crate::probe::header::PixelEncoding;
+
 use super::{ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, SampleType};
 
 pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
@@ -21,18 +23,19 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
         kind: ImageKind::Radiance,
         width: header.width,
         height: header.height,
+        depth: 1,
         orientation: header.orientation,
         channels: Channels::Rgb,
-        encoding: Encoding::Pixels {
+        encoding: Encoding::Pixels(PixelEncoding {
             // Stored in 8 with a shared exponent, whose range needs 32-bit floats.
             bits_per_channel: 32,
             sample_type: SampleType::Float,
             channel_order: ChannelOrder::Rgb,
-        },
+        }),
         is_premultiplied: false,
         is_animated: false,
-        is_cubemap: None,
         mip_levels: 1,
+        mips_halve_depth: false,
         supercompression: None,
     })
 }
@@ -116,7 +119,7 @@ mod tests {
         assert_eq!((header.orientation, header.channels), (Orientation::Rotate90, Channels::Rgb));
         assert!(matches!(
             header.encoding,
-            Encoding::Pixels { bits_per_channel: 32, sample_type: SampleType::Float, .. }
+            Encoding::Pixels(PixelEncoding { bits_per_channel: 32, sample_type: SampleType::Float, .. })
         ));
     }
 
@@ -124,7 +127,7 @@ mod tests {
     fn both_signatures_are_recognised() {
         for signature in ["#?RADIANCE", "#?RGBE"] {
             let data = format!("{signature}\n\n-Y 3 +X 5\n");
-            let header = ImageHeaderInfo::try_from(data.as_bytes()).expect("the header is valid");
+            let header = ImageHeaderInfo::probe(data.as_bytes()).expect("the header is valid");
             assert_eq!(header.kind, ImageKind::Radiance, "{signature}");
         }
     }

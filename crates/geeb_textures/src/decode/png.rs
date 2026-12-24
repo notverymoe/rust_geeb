@@ -1,0 +1,231 @@
+use std::{
+    borrow::Cow,
+    io::{BufRead, Seek},
+};
+
+use geeb_core_jobs::yield_if_due;
+
+use crate::{
+    Format,
+    decode::{
+        placement::{Line, Placement},
+        util::{PixelWriter, RowConverter, Samples},
+    },
+    error::ImageError,
+    probe::{ChannelOrder, Channels},
+};
+
+const PATTERN: [((usize, usize), (usize, usize)); 7] = [
+    ((0, 0), (8, 8)),
+    ((4, 0), (8, 8)),
+    ((0, 4), (4, 8)),
+    ((2, 0), (4, 4)),
+    ((0, 2), (2, 4)),
+    ((1, 0), (2, 2)),
+    ((0, 1), (1, 2)),
+];
+
+pub(crate) async fn decode<R: BufRead + Seek>(
+    dst: &mut [u8],
+    src: R,
+    format: Format,
+    placement: Placement,
+    index: u8,
+) -> Result<(), ImageError> {
+    // TODO proper error type
+
+    let (mut reader, mut converter, writer) = prepare_pipeline(src, format, index)?;
+
+    let width = reader.info().width as usize;
+    let height = reader.info().height as usize;
+    let pixel_bytes = format.pixel_bytes() as usize;
+
+    let pattern = if reader.info().interlaced { PATTERN.as_slice() } else { [((0, 0), (1, 1))].as_slice() };
+
+    for (offset, spacing) in pattern {
+        let count =
+            (width.saturating_sub(offset.0).div_ceil(spacing.0), height.saturating_sub(offset.1).div_ceil(spacing.1));
+
+        if count.0 == 0 {
+            continue;
+        }
+
+        for row in 0..count.1 {
+            let pixels = reader
+                .next_row()
+                .map_err(|e| ImageError::malformed(e.to_string()))?
+                .ok_or_else(|| ImageError::malformed("expected more row data"))?;
+            let pixels = converter.convert(pixels.data());
+
+            let line = Line { row: offset.1 + row * spacing.1, first_column: offset.0, spacing: spacing.0 };
+
+            writer.write_line(dst, &placement, line, pixels);
+            yield_if_due().await;
+        }
+    }
+
+    Ok(())
+}
+
+fn prepare_pipeline<R: BufRead + Seek>(
+    src: R,
+    format: Format,
+    index: u8,
+) -> Result<(png::Reader<R>, RowConverter, PixelWriter), ImageError> {
+    let mut decoder_opts = png::DecodeOptions::default();
+    decoder_opts.set_ignore_iccp_chunk(true);
+    decoder_opts.set_ignore_text_chunk(true);
+    let mut decoder = png::Decoder::new_with_options(src, decoder_opts);
+    decoder.set_transformations(png::Transformations::EXPAND);
+
+    let reader = decoder.read_info().map_err(|e| ImageError::malformed(e.to_string()))?;
+    let (decoder_color_type, decoder_bit_depth) = reader.output_color_type();
+
+    let converter = RowConverter::new(
+        match decoder_bit_depth {
+            png::BitDepth::One => unreachable!(),
+            png::BitDepth::Two => unreachable!(),
+            png::BitDepth::Four => unreachable!(),
+            png::BitDepth::Eight => Samples::U8,
+            png::BitDepth::Sixteen => Samples::U16Be,
+        },
+        format,
+    );
+
+    let writer = PixelWriter::new(
+        format,
+        index,
+        match decoder_color_type {
+            png::ColorType::Indexed => unreachable!(),
+            png::ColorType::Grayscale => Channels::Grey,
+            png::ColorType::GrayscaleAlpha => Channels::GreyAlpha,
+            png::ColorType::Rgb => Channels::Rgb,
+            png::ColorType::Rgba => Channels::Rgba,
+        },
+        ChannelOrder::Rgb,
+    );
+
+    Ok((reader, converter, writer))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{io::Cursor, pin::pin};
+
+    use geeb_core_files::poll_once;
+    use half::f16;
+
+    use super::*;
+    use crate::{TexMapR, TexMapRgba, probe::Orientation};
+
+    const R8: Format = Format::R8Unorm(TexMapR::R);
+
+    /// Decodes a flat, upright file of this size.
+    fn decoded(file: &[u8], format: Format, size: [u32; 2]) -> Result<Vec<u8>, ImageError> {
+        let mut texture = vec![0; (size[0] * size[1] * format.pixel_bytes()) as usize];
+        let placement = Placement::new(Orientation::Upright, size, size, 1, format.pixel_bytes());
+        {
+            let mut decode = pin!(decode(&mut texture, Cursor::new(file), format, placement, 0));
+            // It yields whenever its time is up.
+            loop {
+                if let Some(result) = poll_once(decode.as_mut()) {
+                    break result?;
+                }
+            }
+        }
+        Ok(texture)
+    }
+
+    /// Returns a file with these rows of packed pixels.
+    fn file(size: [u32; 2], color: png::ColorType, depth: png::BitDepth, rows: &[u8]) -> Vec<u8> {
+        let mut file = Vec::new();
+        let mut encoder = png::Encoder::new(&mut file, size[0], size[1]);
+        encoder.set_color(color);
+        encoder.set_depth(depth);
+        if color == png::ColorType::Indexed {
+            encoder.set_palette(vec![10, 20, 30, 40, 50, 60]);
+        }
+        let mut writer = encoder.write_header().expect("the settings are valid");
+        writer.write_image_data(rows).expect("the pixels fit");
+        writer.finish().expect("the file is written");
+        file
+    }
+
+    /// Returns an interlaced 8-bit grey file, which `png` can't write. Each pixel is 16 times its row plus its column.
+    fn interlaced([width, height]: [u32; 2]) -> Vec<u8> {
+        // The rows of each pass, with the byte before each that says it isn't filtered.
+        let mut rows = Vec::new();
+        for (first_column, column_step, first_row, row_step) in
+            [(0, 8, 0, 8), (4, 8, 0, 8), (0, 4, 4, 8), (2, 4, 0, 4), (0, 2, 2, 4), (1, 2, 0, 2), (0, 1, 1, 2)]
+        {
+            for row in (first_row..height).step_by(row_step).filter(|_| first_column < width) {
+                rows.push(0);
+                rows.extend((first_column..width).step_by(column_step).map(|column| (row * 16 + column) as u8));
+            }
+        }
+
+        // One uncompressed block. Its checksum is left as 0, since `png` skips it by default.
+        let length = rows.len() as u16;
+        let mut pixels = vec![0x78, 0x01, 0x01];
+        pixels.extend(length.to_le_bytes().into_iter().chain((!length).to_le_bytes()).chain(rows).chain([0; 4]));
+
+        let mut header = [width.to_be_bytes(), height.to_be_bytes()].concat();
+        header.extend([8, 0, 0, 0, 1]);
+
+        let mut file = b"\x89PNG\r\n\x1a\n".to_vec();
+        for (kind, data) in [(b"IHDR", header), (b"IDAT", pixels), (b"IEND", Vec::new())] {
+            let chunk = [kind.as_slice(), &data].concat();
+            file.extend((data.len() as u32).to_be_bytes());
+            file.extend(&chunk);
+            file.extend(crc32(&chunk).to_be_bytes());
+        }
+        file
+    }
+
+    /// Returns the checksum a PNG chunk ends with.
+    fn crc32(bytes: &[u8]) -> u32 {
+        !bytes.iter().fold(u32::MAX, |crc, byte| {
+            (0..8).fold(crc ^ u32::from(*byte), |crc, _| (crc >> 1) ^ (0xEDB8_8320 * (crc & 1)))
+        })
+    }
+
+    #[test]
+    fn interlaced_images_of_any_size_come_out_whole() {
+        // Up to 9, so that every pass is empty in some of them.
+        for width in 1..=9 {
+            for height in 1..=9 {
+                let size = [width, height];
+                let expected: Vec<u8> =
+                    (0..height).flat_map(|row| (0..width).map(move |column| (row * 16 + column) as u8)).collect();
+                assert_eq!(decoded(&interlaced(size), R8, size).expect("the file is valid"), expected, "{size:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn fewer_than_8_bits_and_palettes_are_expanded() {
+        // The pixels 1, 0, 1 in the top bits of a byte.
+        let bits = file([3, 1], png::ColorType::Grayscale, png::BitDepth::One, &[0b1010_0000]);
+        assert_eq!(decoded(&bits, R8, [3, 1]).expect("the file is valid"), [255, 0, 255]);
+
+        let palette = file([3, 1], png::ColorType::Indexed, png::BitDepth::One, &[0b1010_0000]);
+        let rgba = decoded(&palette, Format::Rgba8Unorm(TexMapRgba::RGBA), [3, 1]).expect("the file is valid");
+        assert_eq!(rgba, [40, 50, 60, 255, 10, 20, 30, 255, 40, 50, 60, 255]);
+    }
+
+    #[test]
+    fn sixteen_bits_become_floats() {
+        let deep = file([2, 1], png::ColorType::Grayscale, png::BitDepth::Sixteen, &[0x80, 0, 0xFF, 0xFF]);
+        let halves = decoded(&deep, Format::R16Float(TexMapR::R), [2, 1]).expect("the file is valid");
+        let expected = [f16::from_f32(32768.0 / 65535.0), f16::ONE].map(f16::to_le_bytes).concat();
+        assert_eq!(halves, expected);
+    }
+
+    #[test]
+    fn a_file_that_ends_early_is_an_error() {
+        let pixels: Vec<u8> = (0..64 * 64_u32).map(|index| (index * index / 7) as u8).collect();
+        let mut file = file([64, 64], png::ColorType::Grayscale, png::BitDepth::Eight, &pixels);
+        file.truncate(file.len() / 2);
+        assert!(matches!(decoded(&file, R8, [64, 64]), Err(ImageError::Malformed(_))));
+    }
+}

@@ -22,6 +22,8 @@ use zune_jpeg::{
     zune_core::{bytestream::ZCursor, options::DecoderOptions},
 };
 
+use crate::probe::header::PixelEncoding;
+
 use super::{ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, SampleType, exif};
 
 pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
@@ -42,18 +44,19 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
         kind: ImageKind::Jpeg,
         width: info.width.into(),
         height: info.height.into(),
+        depth: 1,
         orientation: info.exif_data.as_deref().map_or(Orientation::Upright, exif::orientation),
         channels: Channels::new(info.components == 1, false),
-        encoding: Encoding::Pixels {
+        encoding: Encoding::Pixels(PixelEncoding {
             // Named for density, but it's the bits per sample.
             bits_per_channel: info.pixel_density,
             sample_type: SampleType::Uint,
             channel_order: ChannelOrder::Rgb,
-        },
+        }),
         is_premultiplied: false,
         is_animated: false,
-        is_cubemap: None,
         mip_levels: 1,
+        mips_halve_depth: false,
         supercompression: None,
     })
 }
@@ -91,7 +94,7 @@ mod tests {
         let header = probe(&file(5, 3, 3, None)).expect("the file is valid");
         assert_eq!((header.kind, header.width, header.height), (ImageKind::Jpeg, 5, 3));
         assert_eq!(header.channels, Channels::Rgb);
-        assert!(matches!(header.encoding, Encoding::Pixels { bits_per_channel: 8, .. }));
+        assert!(matches!(header.encoding, Encoding::Pixels(PixelEncoding { bits_per_channel: 8, .. })));
 
         assert_eq!(probe(&file(5, 3, 1, None)).expect("the file is valid").channels, Channels::Grey);
     }
