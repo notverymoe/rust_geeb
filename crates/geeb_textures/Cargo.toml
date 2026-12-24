@@ -1,0 +1,39 @@
+[package]
+name = "geeb-textures"
+description = "Loads images into textures, from any of several formats, one image or several packed by channel."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["png", "webp", "ktx2", "jxl", "exr", "jpeg", "radiance"]
+
+web-formats = ["png", "jpeg", "webp", "jxl"]
+
+png = ["dep:png"]
+webp = ["dep:image-webp"]
+ktx2 = ["dep:ktx2"]
+jxl = ["dep:jxl"]
+exr = ["dep:exr"]
+jpeg = ["dep:zune-jpeg"]
+radiance = []
+
+[dependencies]
+geeb-core-files = { workspace = true }
+geeb-core-jobs = { workspace = true }
+
+bitflags = { workspace = true }
+log = { workspace = true }
+thiserror = { workspace = true }
+wgpu = { workspace = true }
+
+png = { workspace = true, optional = true }
+image-webp = { workspace = true, optional = true }
+ktx2 = { workspace = true, optional = true }
+jxl = { workspace = true, optional = true }
+exr = { workspace = true, optional = true }
+zune-jpeg = { workspace = true, optional = true }
+
+[lints]
+workspace = true

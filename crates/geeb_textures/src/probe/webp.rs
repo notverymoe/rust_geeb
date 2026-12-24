@@ -1,0 +1,114 @@
+//! Probes WebP files.
+//!
+//! A WebP is a RIFF file: `RIFF`, the size, `WEBP`, then chunks, each a four-letter type, a little-endian size
+//! and the data. The first chunk says which of three layouts it is:
+//!
+//! - `VP8 ` is a lossy image and nothing else: the first frame of a VP8 video, with no alpha.
+//! - `VP8L` is a lossless image and nothing else. Its header has the size and whether alpha is used.
+//! - `VP8X` is the extended layout. It holds flags for alpha, animation and metadata, and the canvas size, and
+//!   the chunks after it hold the image. Lossy images with alpha use this one, with the alpha in its own
+//!   `ALPH` chunk, and so do animations, with an `ANMF` chunk for each frame.
+//!
+//! Exif metadata, such as the orientation, has a chunk of its own at the end of an extended file.
+//!
+//! The samples are 8-bit in all three. Lossy colour is stored as YUV, and decodes to RGB.
+
+use std::io::Cursor;
+
+use image_webp::{DecodingError, WebPDecoder};
+
+use super::{ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, SampleType, exif};
+
+pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
+    let mut decoder = WebPDecoder::new(Cursor::new(data)).map_err(|error| match error {
+        DecodingError::UnsupportedFeature(feature) => ImageError::unsupported(feature),
+        error => ImageError::malformed(error.to_string()),
+    })?;
+    let (width, height) = decoder.dimensions();
+    // Metadata that can't be read doesn't make the image any worse.
+    let exif = decoder.exif_metadata().ok().flatten();
+
+    Ok(ImageHeaderInfo {
+        kind: ImageKind::WebP,
+        width,
+        height,
+        orientation: exif.as_deref().map_or(Orientation::Upright, exif::orientation),
+        channels: Channels::new(false, decoder.has_alpha()),
+        encoding: Encoding::Pixels {
+            bits_per_channel: 8,
+            sample_type: SampleType::Uint,
+            channel_order: ChannelOrder::Rgb,
+        },
+        is_premultiplied: false,
+        is_animated: decoder.is_animated(),
+        is_cubemap: None,
+        mip_levels: 1,
+        supercompression: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use image_webp::{ColorType, WebPEncoder};
+
+    use super::*;
+
+    /// Returns a 4×2 lossless WebP, with Exif metadata if it's given any.
+    fn file(color: ColorType, exif: Option<Vec<u8>>) -> Vec<u8> {
+        let samples = if matches!(color, ColorType::Rgba8) { 4 } else { 3 };
+        let mut file = Vec::new();
+        let mut encoder = WebPEncoder::new(&mut file);
+        if let Some(exif) = exif {
+            encoder.set_exif_metadata(exif);
+        }
+        encoder.encode(&vec![0; 4 * 2 * samples], 4, 2, color).expect("the image is valid");
+        file
+    }
+
+    /// Returns a chunk, padded to an even length.
+    fn chunk(name: &str, data: &[u8]) -> Vec<u8> {
+        let size = u32::try_from(data.len()).expect("the chunk is small");
+        let mut chunk = [name.as_bytes(), &size.to_le_bytes(), data].concat();
+        chunk.resize(chunk.len().next_multiple_of(2), 0);
+        chunk
+    }
+
+    #[test]
+    fn a_lossless_image_gives_its_size_and_channels() {
+        let header = probe(&file(ColorType::Rgb8, None)).expect("the file is valid");
+        assert_eq!((header.kind, header.width, header.height), (ImageKind::WebP, 4, 2));
+        assert_eq!(header.channels, Channels::Rgb);
+        assert!(!header.is_animated);
+
+        let header = probe(&file(ColorType::Rgba8, None)).expect("the file is valid");
+        assert_eq!(header.channels, Channels::Rgba);
+    }
+
+    #[test]
+    fn the_orientation_comes_from_exif() {
+        let header = probe(&file(ColorType::Rgb8, Some(exif::with_orientation(8)))).expect("the file is valid");
+        assert_eq!(header.orientation, Orientation::Rotate270);
+        assert_eq!((header.width, header.height), (4, 2));
+    }
+
+    #[test]
+    fn an_animation_is_reported() {
+        // A still file's image chunk, which starts after `RIFF`, the size and `WEBP`, makes the only frame.
+        let still = file(ColorType::Rgb8, None);
+        // The animation flag, then the canvas size, less one, in 24 bits each.
+        let extended = [0x02, 0, 0, 0, 3, 0, 0, 1, 0, 0];
+        // The frame's position, its size, less one, how long it shows and its flags.
+        let frame = [[0, 0, 0, 0, 0, 0, 3, 0, 0, 1, 0, 0, 100, 0, 0, 0].as_slice(), &still[12..]].concat();
+        let chunks = [chunk("VP8X", &extended), chunk("ANIM", &[0; 6]), chunk("ANMF", &frame)].concat();
+        let data = chunk("RIFF", &[b"WEBP".as_slice(), &chunks].concat());
+
+        let header = probe(&data).expect("the file is valid");
+        assert!(header.is_animated);
+        assert_eq!((header.width, header.height), (4, 2));
+    }
+
+    #[test]
+    fn a_file_cut_short_in_its_header_is_malformed() {
+        assert!(matches!(probe(&file(ColorType::Rgb8, None)[..14]), Err(ImageError::Malformed(_))));
+    }
+}

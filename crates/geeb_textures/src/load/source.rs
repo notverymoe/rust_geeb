@@ -1,0 +1,74 @@
+use geeb_core_files::path::Path;
+
+use crate::error::ImageId;
+
+#[derive(Debug, Clone, Copy)]
+pub enum ImageSource<'a> {
+    Bytes(&'a [u8]),
+    Path(&'a Path),
+}
+
+pub(crate) struct ImageSources<'a> {
+    data: [ImageSource<'a>; 4],
+    len: usize,
+}
+
+impl<'a> ImageSources<'a> {
+    pub(crate) const fn new<const N: usize>(data_in: [ImageSource<'a>; N]) -> Self {
+        const { assert!(N >= 1 && N <= 4, "ImageSource takes 1 to 4 sources") };
+        Self::try_new(&data_in)
+    }
+
+    pub(crate) const fn try_new(data_in: &[ImageSource<'a>]) -> Self {
+        let len = data_in.len();
+        assert!(len >= 1 && len <= 4, "ImageSource takes 1 to 4 sources");
+        let mut data: [ImageSource<'a>; 4] = [const { ImageSource::Bytes(&[]) }; 4];
+        let mut i = 0;
+        while i < len {
+            data[i] = data_in[i];
+            i += 1;
+        }
+        Self { data, len }
+    }
+
+    /// Returns the initialised images as a slice.
+    pub(crate) fn as_slice(&self) -> &[ImageSource<'a>] {
+        &self.data[..self.len]
+    }
+
+    /// Returns the `index`th image's name, for an error.
+    pub(crate) fn id(&self, index: usize) -> ImageId {
+        let path = match self.as_slice()[index] {
+            ImageSource::Path(path) => Some(path.to_relative_path_buf()),
+            ImageSource::Bytes(_) => None,
+        };
+        ImageId { index, path }
+    }
+
+    /// Returns an iterator over the initialised images.
+    pub(crate) fn iter(&self) -> std::slice::Iter<'_, ImageSource<'a>> {
+        self.as_slice().iter()
+    }
+}
+
+impl<'s, 'a> IntoIterator for &'s ImageSources<'a> {
+    type Item = &'s ImageSource<'a>;
+    type IntoIter = std::slice::Iter<'s, ImageSource<'a>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_image_is_named_by_its_place_and_its_path_if_it_has_one() {
+        let path = Path::new("/data/door.png");
+        let sources = ImageSources::new([ImageSource::Bytes(b""), ImageSource::Path(path)]);
+        assert_eq!(sources.id(0), ImageId { index: 0, path: None });
+        assert_eq!(sources.id(1), ImageId { index: 1, path: Some(path.to_relative_path_buf()) });
+    }
+}

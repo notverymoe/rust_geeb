@@ -18,6 +18,8 @@ geeb-core-input = { version = "0.1.0", path = "crates/geeb_core_input" }
 geeb-core-files = { version = "0.1.0", path = "crates/geeb_core_files" }
 geeb-core-jobs = { version = "0.1.0", path = "crates/geeb_core_jobs" }
 
+bitflags = { version = "2.13.2", default-features = false }
+
 # Logging and errors. GEEB logs through `log`. The `tracing` entry exists
 # only so `geeb` can turn on tracing's log bridge for winit's events.
 log = { version = "0.4.35", default-features = false }
@@ -56,6 +58,11 @@ rayon = { version = "1.12.0", default-features = false }
 png = { version = "0.18.1", default-features = false }
 basisu = { version = "=0.1.0", default-features = false, features = ["std", "zstd"] }
 gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
+image-webp = { version = "0.2.5", default-features = false }
+jxl = { version = "0.8.0", default-features = false }
+exr = { version = "1.74.3", default-features = false }
+zune-jpeg = { version = "0.5.17", default-features = false }
+ktx2 = { version = "0.5.0", default-features = false }
 
 # Diagnostics only: the input script's format, RON read through serde.
 serde = { version = "1.0.230", default-features = false, features = ["std", "derive"] }

@@ -1,0 +1,122 @@
+//! Probes JPEG files.
+//!
+//! A JPEG is a list of segments, each a marker (`FF` and a second byte) and, for most, a big-endian length and
+//! the data:
+//!
+//! - `SOI` (`FF D8`) starts the file.
+//! - `APP0` to `APP15` hold metadata, such as JFIF, Exif and the Adobe segment that marks CMYK files.
+//! - `DQT` and `DHT` are the tables for decoding.
+//! - `SOF` is the frame header: the bits per sample, the height and width (16 bits each) and the number of
+//!   components. Which `SOF` marker it is says how the image is coded, such as baseline or progressive.
+//! - `SOS` starts the pixels, and `EOI` (`FF D9`) ends the file.
+//!
+//! One component is grey, three are nearly always YCbCr, and four are CMYK; the decoder turns the last two into
+//! RGB. JPEG has no alpha.
+//!
+//! The probe reads up to the first `SOS`. A height of 0 there means a `DNL` segment gives it after the
+//! pixels, which only scanners tend to write, and isn't supported.
+
+use zune_jpeg::{
+    JpegDecoder,
+    errors::DecodeErrors,
+    zune_core::{bytestream::ZCursor, options::DecoderOptions},
+};
+
+use super::{ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, SampleType, exif};
+
+pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
+    // The most the format can hold, since the load has limits of its own. The decoder's default is 16384.
+    let options = DecoderOptions::default().set_max_width(u16::MAX.into()).set_max_height(u16::MAX.into());
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
+    decoder.decode_headers().map_err(|error| match error {
+        DecodeErrors::Unsupported(_) => ImageError::unsupported(error.to_string()),
+        error => ImageError::malformed(error.to_string()),
+    })?;
+
+    let info = decoder.info().ok_or_else(|| ImageError::malformed("it has no frame header"))?;
+    if info.height == 0 {
+        return Err(ImageError::unsupported("its height is only given after its pixels"));
+    }
+
+    Ok(ImageHeaderInfo {
+        kind: ImageKind::Jpeg,
+        width: info.width.into(),
+        height: info.height.into(),
+        orientation: info.exif_data.as_deref().map_or(Orientation::Upright, exif::orientation),
+        channels: Channels::new(info.components == 1, false),
+        encoding: Encoding::Pixels {
+            // Named for density, but it's the bits per sample.
+            bits_per_channel: info.pixel_density,
+            sample_type: SampleType::Uint,
+            channel_order: ChannelOrder::Rgb,
+        },
+        is_premultiplied: false,
+        is_animated: false,
+        is_cubemap: None,
+        mip_levels: 1,
+        supercompression: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Returns a segment: its marker, its length, which counts itself, and its data.
+    fn segment(marker: u8, data: &[u8]) -> Vec<u8> {
+        let length = u16::try_from(data.len() + 2).expect("the segment is small");
+        [[0xFF, marker].as_slice(), &length.to_be_bytes(), data].concat()
+    }
+
+    /// Returns a baseline JPEG up to the start of its pixels.
+    fn file(width: u16, height: u16, components: u8, exif: Option<Vec<u8>>) -> Vec<u8> {
+        let exif = exif.map_or_else(Vec::new, |exif| segment(0xE1, &[b"Exif\0\0".as_slice(), &exif].concat()));
+
+        let mut frame = vec![8];
+        frame.extend(height.to_be_bytes());
+        frame.extend(width.to_be_bytes());
+        frame.push(components);
+        let mut scan = vec![components];
+        for id in 1..=components {
+            frame.extend([id, 0x11, 0]);
+            scan.extend([id, 0]);
+        }
+        scan.extend([0, 63, 0]);
+
+        [vec![0xFF, 0xD8], exif, segment(0xC0, &frame), segment(0xDA, &scan)].concat()
+    }
+
+    #[test]
+    fn the_frame_header_gives_the_size_and_channels() {
+        let header = probe(&file(5, 3, 3, None)).expect("the file is valid");
+        assert_eq!((header.kind, header.width, header.height), (ImageKind::Jpeg, 5, 3));
+        assert_eq!(header.channels, Channels::Rgb);
+        assert!(matches!(header.encoding, Encoding::Pixels { bits_per_channel: 8, .. }));
+
+        assert_eq!(probe(&file(5, 3, 1, None)).expect("the file is valid").channels, Channels::Grey);
+    }
+
+    #[test]
+    fn the_formats_largest_size_is_accepted() {
+        let header = probe(&file(u16::MAX, u16::MAX, 3, None)).expect("the load's limits are checked later");
+        assert_eq!((header.width, header.height), (65535, 65535));
+    }
+
+    #[test]
+    fn a_height_given_after_the_pixels_is_unsupported() {
+        assert!(matches!(probe(&file(5, 0, 3, None)), Err(ImageError::Unsupported(_))));
+    }
+
+    #[test]
+    fn the_orientation_comes_from_exif() {
+        let header = probe(&file(5, 3, 3, Some(exif::with_orientation(6)))).expect("the file is valid");
+        assert_eq!(header.orientation, Orientation::Rotate90);
+        assert_eq!((header.width, header.height), (5, 3));
+        assert_eq!(probe(&file(5, 3, 3, None)).expect("the file is valid").orientation, Orientation::Upright);
+    }
+
+    #[test]
+    fn a_file_cut_short_in_its_header_is_malformed() {
+        assert!(matches!(probe(&file(5, 3, 3, None)[..8]), Err(ImageError::Malformed(_))));
+    }
+}
