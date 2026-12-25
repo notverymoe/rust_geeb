@@ -32,7 +32,7 @@ Besides games, it suits graphics demos in the demoscene spirit: a cart that exis
 - **Audio:** Kira, behind a thin GEEB API that never re-exports Kira's types, designed around what games need, so the backend could be swapped. Ogg Vorbis only (Symphonia has no Opus decoder).
 - **Input:** one fixed controller, fed equally by pads, keyboard and mouse; carts read the controller and never define actions. Designed at B1 ([input.md](input.md)).
 - **Assets:** async load jobs producing CPU data; carts upload in any callback ([files.md](files.md)).
-- **Images:** an add-on, `geeb-textures`, with each format behind its own feature and only PNG on by default ([textures.md](textures.md)). KTX2's loading path is fuzzed.
+- **Images:** an add-on, `geeb-textures`, with each format behind its own feature, and the ones browsers decode too on by default, with KTX2 to join them ([textures.md](textures.md)). KTX2's loading path is fuzzed.
 - **Threading:** carts are single-threaded from their own point of view, but may thread their own work.
 - **Packaging:** a single executable, with assets in adjacent folders.
 - **Out of scope:** hot reloading (it creates state that can't be reasoned about), and an editor or fantasy-console layer (a separate future project).

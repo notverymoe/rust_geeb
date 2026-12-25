@@ -1,8 +1,6 @@
 //! Headers for the tests of code that only needs those.
 
-use crate::probe::header::PixelEncoding;
-
-use super::{ChannelOrder, Channels, Encoding, ImageHeaderInfo, ImageKind, Orientation, SampleType};
+use super::{ChannelOrder, Channels, Encoding, ImageHeaderInfo, ImageKind, Orientation, PixelEncoding, SampleType};
 
 /// An 8-bit RGBA PNG of one pixel.
 pub(crate) const IMAGE: ImageHeaderInfo = ImageHeaderInfo {
@@ -17,6 +15,7 @@ pub(crate) const IMAGE: ImageHeaderInfo = ImageHeaderInfo {
         sample_type: SampleType::Uint,
         channel_order: ChannelOrder::Rgb,
     }),
+    transfer_function: None,
     is_premultiplied: false,
     is_animated: false,
     mip_levels: 1,

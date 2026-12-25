@@ -13,7 +13,7 @@ pub struct Tiling {
     first: Option<u32>,
 }
 
-/// How an image is cut into layers.
+/// How an image is cut into tiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Cut {
     /// It isn't.
@@ -32,13 +32,13 @@ enum Cut {
     Size { tile: [u32; 2] },
 }
 
-/// How an image divides into layers.
+/// What dividing an image gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Division {
-    /// A layer's width and height.
+pub(crate) struct Division {
+    /// A tile's width and height, or the image's if it isn't cut into any.
     pub size: [u32; 2],
 
-    /// How many layers to take.
+    /// How many tiles to take, or images if it isn't cut into any.
     pub layers: u64,
 
     /// The columns and rows of tiles, or `[1, 1]` if it isn't cut into any.
@@ -130,7 +130,7 @@ impl Tiling {
     }
 
     /// Returns how a file holding `depth` images of this size divides into layers.
-    pub(super) fn divide(self, image: [u32; 2], depth: u32) -> Result<Division, ShapeProblem> {
+    pub(crate) fn divide(self, image: [u32; 2], depth: u32) -> Result<Division, ShapeProblem> {
         if self.cut != Cut::None && depth > 1 {
             return Err(ShapeProblem::AlreadyLayers);
         }
@@ -208,9 +208,9 @@ fn other_side(side: u32, ratio: u32, other_ratio: u32) -> Option<u32> {
 /// Returns the size of the only tiles that `count` of fill an image, or `None` if no grid does.
 ///
 /// The largest tiles of this shape that fill the image give the smallest grid. Every other grid splits each of
-/// those into 2 by 2, 3 by 3 and so on, so their counts are it times 4, 9 and so on, and no two are the same. When
-/// it's relaxed, the grid can have up to a row less one of blanks, and still only one does: the next size up always
-/// adds more than a row.
+/// those into 2 by 2, 3 by 3 and so on, so it has 4, 9 and so on times as many tiles, and no two grids have the same
+/// count. When it's relaxed, the grid can have up to a row less one of blanks, and still only one fits: the next size
+/// up always adds more than a row.
 fn tile_for_count(image: [u32; 2], count: u32, aspect: [u32; 2], is_relaxed: bool) -> Option<[u32; 2]> {
     // In units of the ratio's smallest whole tile, every tile is square.
     let divisor = greatest_common_divisor(aspect[0], aspect[1]);
@@ -367,6 +367,7 @@ mod tests {
     #[test]
     fn a_first_few_ignores_the_rest_and_needs_enough() {
         assert_eq!(divide(Tiling::columns(1, SQUARE).first(4), [64, 64 * 9]), Some(([64, 64], 4, [1, 9])));
+        assert_eq!(divide(Tiling::columns(1, SQUARE).first(9), [64, 64 * 9]), Some(([64, 64], 9, [1, 9])));
         let too_few = ShapeProblem::TooFewLayers { found: 9, needed: 10 };
         assert_eq!(Tiling::columns(1, SQUARE).first(10).divide([64, 64 * 9], 1), Err(too_few));
         assert_eq!(Tiling::NONE.first(4).divide([8, 4], 6).map(|division| division.layers), Ok(4));

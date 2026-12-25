@@ -6,11 +6,11 @@ use geeb_core_files::{FilesError, path::PathBuf};
 
 use super::{
     load::{AlphaMode, Target},
-    probe::{BasisKind, ImageKind},
+    probe::{BasisKind, ImageKind, TransferFunction},
 };
 
 /// Why a texture couldn't be loaded, by what a cart would do about it: fix its request, treat the file as
-/// missing, or replace the image.
+/// missing, export the image another way, or replace it.
 ///
 /// The detail sits in the inner types, which can grow without breaking a cart's `match` on these four.
 #[derive(Debug, thiserror::Error)]
@@ -73,7 +73,7 @@ pub enum InvalidRequestReason {
 }
 
 /// What about an image isn't supported.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum UnsupportedReason {
     /// It isn't in any format GEEB knows. Holds its first few bytes, which often show what it is, such as a
@@ -94,6 +94,10 @@ pub enum UnsupportedReason {
     /// It's Basis Universal, which is transcoded for the GPU rather than decoded to pixels.
     #[error("it's Basis Universal ({0}), which can't be loaded as pixels")]
     Basis(BasisKind),
+
+    /// It's an animation, and a texture holds a single image.
+    #[error("it's animated, and a load takes still images only")]
+    Animated,
 
     /// Its shape can't make the texture the load asked for.
     #[error("it's {}, but {problem}", dimensions(size))]
@@ -175,6 +179,16 @@ pub enum UnsupportedReason {
         }
     })]
     AlphaMode(AlphaMode),
+
+    /// It says its colour has another transfer function than the load asked for.
+    #[error("its colour is {found}, and the load only takes {required}; `with_transfer_function(None)` takes any")]
+    TransferFunction {
+        /// What the file says.
+        found: TransferFunction,
+
+        /// What the load asked for.
+        required: TransferFunction,
+    },
 
     /// Its format is supported, but not something this file uses.
     #[error("{0}")]
@@ -381,5 +395,16 @@ mod tests {
             error.to_string(),
             r#"image 0 isn't supported: its format isn't one GEEB reads; it starts with "<html>\n""#
         );
+    }
+
+    #[test]
+    fn format_errors_name_the_format() {
+        let error = UnsupportedReason::FeatureDisabled { kind: ImageKind::JpegXl, feature: "jxl" };
+        assert_eq!(error.to_string(), "it's JPEG XL, and the `jxl` feature of `geeb-textures` is off");
+        let error = UnsupportedReason::Basis(BasisKind::UastcHdr);
+        assert_eq!(error.to_string(), "it's Basis Universal (UASTC HDR), which can't be loaded as pixels");
+        let (found, required) = (TransferFunction::Pq, TransferFunction::Srgb);
+        let expected = "its colour is PQ, and the load only takes sRGB; `with_transfer_function(None)` takes any";
+        assert_eq!(UnsupportedReason::TransferFunction { found, required }.to_string(), expected);
     }
 }

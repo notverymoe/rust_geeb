@@ -14,7 +14,7 @@ const SHORT: u16 = 3;
 
 /// Returns the orientation `exif` gives. It's upright if there is none, or the metadata is damaged, since the
 /// image itself is still good.
-pub(super) fn orientation(exif: &[u8]) -> Orientation {
+pub(crate) fn orientation(exif: &[u8]) -> Orientation {
     match find_orientation(exif) {
         Some(2) => Orientation::FlipX,
         Some(3) => Orientation::Rotate180,
@@ -57,7 +57,7 @@ fn find_orientation(exif: &[u8]) -> Option<u16> {
 
 /// Returns Exif metadata holding only an orientation, for the tests of the formats that carry it.
 #[cfg(test)]
-pub(super) fn with_orientation(orientation: u8) -> Vec<u8> {
+pub(crate) fn with_orientation(orientation: u8) -> Vec<u8> {
     let mut exif = b"MM\0\x2A\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0".to_vec();
     exif.extend([orientation, 0, 0, 0, 0, 0, 0]);
     exif

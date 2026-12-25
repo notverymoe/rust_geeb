@@ -5,7 +5,7 @@
 ## Crates
 
 - **`ktx2 = "=0.5.0"`:** a tiny `no_std` pure-Rust parser. It doesn't decompress. The level index is at the front of the file, so levels can be fetched smallest first.
-- **Zstd** through `ruzstd` (0.7, which `basisu` asks for, so there's one copy; the latest is 0.9.1). Never the `zstd` crate, which is C.
+- **Zstd** through `ruzstd` 0.9.1 or later, since earlier ones have a known vulnerability ([other-crates.md](other-crates.md)). Never the `zstd` crate, which is C. **`basisu` asks for 0.7,** so adding it fails `cargo deny`: leave its `zstd` feature off and unpack the levels first, or fork it.
 - **`basisu = "=0.1.0"`:** a pure-Rust port of Basis v2.1.0, young, with one maintainer. It claims byte-exact output, which a third party confirmed. It has no output selection and nothing incremental, and its `unsafe` use is unverified.
   - Keep it inside its add-on, behind a one-file boundary, and plan to fork it from the start: trimming the outputs took wasm from about 1.24 MB to 0.81 MB. Fuzz the loading path.
   - The fallback is `basisu_c_sys` (the C API, needing clang 21 and a vendored libc++).
@@ -32,6 +32,7 @@ Level 0 of three Khronos sample textures, with the decode bench ([web.md](../not
 
 ## Open
 
+- **Whether `basisu` can transcode levels that are already unpacked,** through its `Transcoder`, with its `zstd` feature off.
 - **Which version to pin:** the workspace has `=0.1.0`, but the transcode costs and the two-channel behaviour above were checked with 0.1.1. Settle it when the `ktx2` feature is built.
 - Transcode time without `+simd128`, and for UASTC HDR (BC6H, RGB9E5); whether the port's RGB9E5 output matches the C transcoder.
 - The wasm size with every output, against a trimmed fork.

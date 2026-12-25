@@ -1,13 +1,13 @@
 use std::fmt;
 
-use super::{ImageHeaderInfo, ShapeProblem, TextureShape, Tiling, UnsupportedReason};
-use crate::limits::Limits;
+use super::{ImageHeaderInfo, Limits, ShapeProblem, TextureShape, Tiling, UnsupportedReason};
 
 /// The kind of texture an image is loaded for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     /// Takes an image of any shape, read row after row.
     D1,
+    /// Takes a single image, as it is.
     D2,
     /// Takes a sheet of tiles and keeps it whole, only checking that the tiles fit and reporting their grid.
     ///
@@ -24,7 +24,7 @@ pub enum Target {
 
 impl Target {
     /// Returns the shape of the texture an image makes, or why it can't be this kind within `limits`.
-    pub(super) fn texture_shape(
+    pub(crate) fn texture_shape(
         self,
         limits: &Limits,
         info: &ImageHeaderInfo,

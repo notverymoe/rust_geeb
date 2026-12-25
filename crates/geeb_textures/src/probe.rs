@@ -18,11 +18,13 @@
 )]
 
 mod header;
+mod transfer;
 
 pub use header::{BasisKind, ImageKind};
 pub(crate) use header::{
     ChannelOrder, Channels, Encoding, ImageHeaderInfo, Orientation, PixelEncoding, SampleType, Supercompression,
 };
+pub use transfer::TransferFunction;
 
 use super::error::{ImageError, UnsupportedReason};
 
@@ -70,7 +72,7 @@ macro_rules! unsupported_impl {
 mod exif;
 
 #[cfg(feature = "webp")]
-mod webp;
+pub(crate) mod webp;
 
 #[cfg(not(feature = "webp"))]
 unsupported_impl!(webp, WebP, "webp");
@@ -82,7 +84,7 @@ mod png;
 unsupported_impl!(png, Png, "png");
 
 #[cfg(feature = "jxl")]
-mod jxl;
+pub(crate) mod jxl;
 
 #[cfg(not(feature = "jxl"))]
 unsupported_impl!(jxl, JpegXl, "jxl");
@@ -94,13 +96,13 @@ pub(crate) mod ktx2;
 unsupported_impl!(ktx2, Ktx2, "ktx2");
 
 #[cfg(feature = "exr")]
-mod exr;
+pub(crate) mod exr;
 
 #[cfg(not(feature = "exr"))]
 unsupported_impl!(exr, OpenExr, "exr");
 
 #[cfg(feature = "jpeg")]
-mod jpeg;
+pub(crate) mod jpeg;
 
 #[cfg(not(feature = "jpeg"))]
 unsupported_impl!(jpeg, Jpeg, "jpeg");

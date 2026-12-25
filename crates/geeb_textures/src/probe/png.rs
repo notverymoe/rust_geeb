@@ -9,6 +9,7 @@
 //! - `tRNS` gives alpha to an image whose pixels have none: one transparent colour, or an alpha for each
 //!   palette entry.
 //! - `acTL` marks an animated PNG.
+//! - `cICP`, `sRGB` and `gAMA` say what the colour values stand for, from the most exact to the least.
 //! - `eXIf` holds Exif metadata, such as the orientation.
 //! - `IDAT` chunks hold the pixels as one zlib stream, and `IEND` ends the file.
 //!
@@ -20,9 +21,10 @@ use std::io::Cursor;
 
 use png::{BitDepth, ColorType, Decoder};
 
-use crate::probe::header::PixelEncoding;
-
-use super::{ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, SampleType, exif};
+use super::{
+    ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, PixelEncoding, SampleType,
+    TransferFunction, exif,
+};
 
 pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
     let mut decoder = Decoder::new(Cursor::new(data));
@@ -58,12 +60,34 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
             sample_type: SampleType::Uint,
             channel_order: ChannelOrder::Rgb,
         }),
+        transfer_function: transfer_function(info),
         is_premultiplied: false,
         is_animated: info.is_animated(),
         mip_levels: 1,
         mips_halve_depth: false,
         supercompression: None,
     })
+}
+
+/// Returns the transfer function of the file's colour, from the most exact chunk that gives one.
+fn transfer_function(info: &png::Info<'_>) -> Option<TransferFunction> {
+    if let Some(code_points) = info.coding_independent_code_points {
+        // The numbers are ITU-T H.273's.
+        return match code_points.transfer_function {
+            1 | 6 | 14 | 15 => Some(TransferFunction::Bt709),
+            4 => Some(TransferFunction::Gamma(2.2)),
+            5 => Some(TransferFunction::Gamma(2.8)),
+            8 => Some(TransferFunction::Linear),
+            13 => Some(TransferFunction::Srgb),
+            16 => Some(TransferFunction::Pq),
+            18 => Some(TransferFunction::Hlg),
+            _ => None,
+        };
+    }
+    if info.srgb.is_some() {
+        return Some(TransferFunction::Srgb);
+    }
+    info.gama_chunk.and_then(|gamma| TransferFunction::from_encoding_gamma(gamma.into_value()))
 }
 
 #[cfg(test)]
@@ -164,5 +188,40 @@ mod tests {
     fn a_file_cut_short_in_its_header_is_malformed() {
         let data = file(ColorType::Rgb, BitDepth::Eight, |_| {}, |_| {});
         assert!(matches!(probe(&data[..20]), Err(ImageError::Malformed(_))));
+    }
+
+    #[test]
+    fn the_most_exact_colour_chunk_gives_the_transfer_function() {
+        let gamma = |scaled: u32| (png::chunk::gAMA, scaled.to_be_bytes().to_vec());
+        let srgb = || (png::chunk::sRGB, vec![0]);
+        // BT.2020 primaries, then the transfer function, no matrix, and the full range.
+        let code_points = |transfer| (png::chunk::cICP, vec![9, transfer, 0, 1]);
+        for (chunks, expected) in [
+            (vec![], None),
+            (vec![gamma(45455)], Some(TransferFunction::Gamma(2.2))),
+            (vec![gamma(100_000)], Some(TransferFunction::Linear)),
+            (vec![srgb(), gamma(45455)], Some(TransferFunction::Srgb)),
+            (vec![code_points(16), srgb(), gamma(45455)], Some(TransferFunction::Pq)),
+            (vec![code_points(1)], Some(TransferFunction::Bt709)),
+            (vec![code_points(4)], Some(TransferFunction::Gamma(2.2))),
+            (vec![code_points(5)], Some(TransferFunction::Gamma(2.8))),
+            (vec![code_points(8)], Some(TransferFunction::Linear)),
+            (vec![code_points(13)], Some(TransferFunction::Srgb)),
+            (vec![code_points(18)], Some(TransferFunction::Hlg)),
+            // Unspecified, which the other chunks can't override.
+            (vec![code_points(2), srgb()], None),
+        ] {
+            let data = file(
+                ColorType::Rgb,
+                BitDepth::Eight,
+                |_| {},
+                |writer| {
+                    for (kind, data) in &chunks {
+                        writer.write_chunk(*kind, data).expect("the chunk is written");
+                    }
+                },
+            );
+            assert_eq!(probe(&data).expect("the file is valid").transfer_function, expected, "{chunks:?}");
+        }
     }
 }

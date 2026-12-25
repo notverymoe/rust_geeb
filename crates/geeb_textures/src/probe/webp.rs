@@ -17,16 +17,21 @@ use std::io::Cursor;
 
 use image_webp::{DecodingError, WebPDecoder};
 
-use crate::probe::header::PixelEncoding;
+use super::{
+    ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, PixelEncoding, SampleType,
+    exif,
+};
 
-use super::{ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, SampleType, exif};
+/// The longest side of a single image.
+const MAX_STILL_SIDE: u32 = 16384;
 
 pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
-    let mut decoder = WebPDecoder::new(Cursor::new(data)).map_err(|error| match error {
-        DecodingError::UnsupportedFeature(feature) => ImageError::unsupported(feature),
-        error => ImageError::malformed(error.to_string()),
-    })?;
+    let mut decoder = WebPDecoder::new(Cursor::new(data)).map_err(image_error)?;
     let (width, height) = decoder.dimensions();
+    // An extended file can claim up to 16 million a side, but only an animation can fill that.
+    if !decoder.is_animated() && width.max(height) > MAX_STILL_SIDE {
+        return Err(ImageError::malformed(format!("it's {width}×{height}, which is more than its image can be")));
+    }
     // Metadata that can't be read doesn't make the image any worse.
     let exif = decoder.exif_metadata().ok().flatten();
 
@@ -42,12 +47,21 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
             sample_type: SampleType::Uint,
             channel_order: ChannelOrder::Rgb,
         }),
+        transfer_function: None,
         is_premultiplied: false,
         is_animated: decoder.is_animated(),
         mip_levels: 1,
         mips_halve_depth: false,
         supercompression: None,
     })
+}
+
+/// Returns the image's error for one of the decoder's.
+pub(crate) fn image_error(error: DecodingError) -> ImageError {
+    match error {
+        DecodingError::UnsupportedFeature(feature) => ImageError::unsupported(feature),
+        error => ImageError::malformed(error.to_string()),
+    }
 }
 
 #[cfg(test)]
@@ -108,6 +122,20 @@ mod tests {
         let header = probe(&data).expect("the file is valid");
         assert!(header.is_animated);
         assert_eq!((header.width, header.height), (4, 2));
+    }
+
+    #[test]
+    fn a_still_image_can_be_as_large_as_the_format_holds_but_no_larger() {
+        let still = file(ColorType::Rgb8, None);
+        // An extended file with no flags, and its width less one in 24 bits.
+        let is_valid = |width: u32| {
+            let less_one = (width - 1).to_le_bytes();
+            let extended = [&[0; 4], &less_one[..3], &[1, 0, 0]].concat();
+            let chunks = [b"WEBP".as_slice(), &chunk("VP8X", &extended), &still[12..]].concat();
+            probe(&chunk("RIFF", &chunks)).is_ok()
+        };
+        assert!(is_valid(16384));
+        assert!(!is_valid(16385));
     }
 
     #[test]

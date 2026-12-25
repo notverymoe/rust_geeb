@@ -12,11 +12,54 @@
 
 use std::sync::LazyLock;
 
-use super::ImageError;
+use geeb_core_jobs::yield_if_due;
+
+use crate::probe::radiance::{Header, read_header};
+
+use super::{
+    ChannelOrder, Channels, Format, ImageError,
+    placement::{Line, Placement},
+    util::{PixelWriter, RowConverter, Samples},
+};
+
+/// Decodes a file into the texture, as linear light.
+pub(crate) async fn decode(
+    dst: &mut [u8],
+    src: &[u8],
+    format: Format,
+    placement: Placement,
+    index: u8,
+) -> Result<(), ImageError> {
+    let (Header { width, height, .. }, mut data) = read_header(src)?;
+    let mut converter = RowConverter::new(Samples::F32Le, format);
+    let writer = PixelWriter::new(format, index, Channels::Rgb, ChannelOrder::Rgb);
+
+    let scales = &*SCALES;
+    let mut packed = vec![[0; 4]; width as usize];
+    let mut pixels = Vec::with_capacity(packed.len() * 3 * size_of::<f32>());
+    for row in 0..height as usize {
+        data = read_row(data, &mut packed)?;
+
+        pixels.clear();
+        pixels.extend(
+            packed
+                .iter()
+                .flat_map(|&[r, g, b, exponent]| {
+                    let scale = scales[usize::from(exponent)];
+                    [r, g, b].map(|value| (f32::from(value) * scale).to_le_bytes())
+                })
+                .flatten(),
+        );
+
+        let line = Line { row, first_column: 0, spacing: 1 };
+        writer.write_line(dst, &placement, line, converter.convert(&pixels));
+        yield_if_due().await;
+    }
+    Ok(())
+}
 
 /// Reads one row's pixels into `row`, which is the image's width, and returns the data after it.
-#[cfg_attr(not(test), expect(dead_code, reason = "nothing decodes yet"))]
-pub(crate) fn read_row<'a>(data: &'a [u8], row: &mut [[u8; 4]]) -> Result<&'a [u8], ImageError> {
+fn read_row<'a>(data: &'a [u8], row: &mut [[u8; 4]]) -> Result<&'a [u8], ImageError> {
     if let [2, 2, high @ 0..128, low, rest @ ..] = data
         && (8..32768).contains(&row.len())
     {
@@ -90,8 +133,7 @@ fn read_pixels<'a>(mut data: &'a [u8], row: &mut [[u8; 4]]) -> Result<&'a [u8], 
 ///
 /// It's filled on first use and shared by every decode. Take a reference once per image rather than per pixel,
 /// since each access checks that it's filled.
-#[cfg_attr(not(test), expect(dead_code, reason = "nothing decodes yet"))]
-pub(crate) static SCALES: LazyLock<[f32; 256]> = LazyLock::new(|| {
+static SCALES: LazyLock<[f32; 256]> = LazyLock::new(|| {
     // The exponent is stored 128 too high, and the 8 bits of each channel are a fraction of 256. The smallest
     // powers fit `f32`, but only `f64` can work them out.
     std::array::from_fn(|exponent| if exponent == 0 { 0.0 } else { 2.0_f64.powi(exponent as i32 - 128 - 8) as f32 })
@@ -183,5 +225,49 @@ mod tests {
         assert_eq!(scales[129 + 40], scales[129] * 2.0_f32.powi(40));
         assert_eq!(scales[129 - 40], scales[129] / 2.0_f32.powi(40));
         assert!(scales.iter().skip(1).all(|scale| *scale > 0.0 && scale.is_finite()));
+    }
+
+    #[test]
+    fn a_count_of_128_is_bytes_rather_than_a_repeat() {
+        let bytes: Vec<u8> = (0..128).collect();
+        let mut data = vec![2, 2, 0, 128];
+        for _ in 0..4 {
+            data.push(128);
+            data.extend(&bytes);
+        }
+        let (row, left) = row(&data, 128).expect("the row is valid");
+        assert!(row.iter().zip(bytes).all(|(pixel, value)| *pixel == [value; 4]));
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn a_file_decodes_to_linear_floats() {
+        use std::pin::pin;
+
+        use geeb_core_files::poll_once;
+
+        use crate::load::TexMapRgba;
+
+        // Two rows of two, bottom row first. 128 at an exponent of 129 is 1.
+        let rows = [[128, 64, 0, 129], [128, 128, 128, 130], [0, 0, 0, 0], [128, 0, 0, 128]].concat();
+        let file = [b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n+Y 2 +X 2\n".as_slice(), &rows].concat();
+        let decode_to = |texture: &mut [u8], file: &[u8]| {
+            let placement = Placement::new(crate::probe::Orientation::FlipY, [2, 2], [2, 2], 1, 16);
+            let mut decode = pin!(decode(texture, file, Format::Rgba32Float(TexMapRgba::RGBA), placement, 0));
+            // It yields whenever its time is up.
+            loop {
+                if let Some(result) = poll_once(decode.as_mut()) {
+                    return result;
+                }
+            }
+        };
+
+        let mut texture = vec![0; 4 * 16];
+        decode_to(&mut texture, &file).expect("the file is valid");
+        let floats: Vec<f32> = texture.as_chunks().0.iter().map(|bytes| f32::from_le_bytes(*bytes)).collect();
+        assert_eq!(floats[..8], [0.0, 0.0, 0.0, 1.0, 0.5, 0.0, 0.0, 1.0]);
+        assert_eq!(floats[8..], [1.0, 0.5, 0.0, 1.0, 2.0, 2.0, 2.0, 1.0]);
+
+        assert!(is_malformed(&decode_to(&mut texture, &file[..file.len() - 1])));
     }
 }

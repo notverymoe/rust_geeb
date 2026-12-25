@@ -1,20 +1,20 @@
-use std::{
-    borrow::Cow,
-    io::{BufRead, Seek},
-};
+//! Decodes PNG files a row at a time.
+//!
+//! An interlaced file is seven smaller images, or passes, each with some of the pixels spread evenly over the whole.
+//! Every pass's rows are placed as they come, so there's no full image to put together first.
+
+use std::io::{BufRead, Seek};
 
 use geeb_core_jobs::yield_if_due;
 
-use crate::{
-    Format,
-    decode::{
-        placement::{Line, Placement},
-        util::{PixelWriter, RowConverter, Samples},
-    },
-    error::ImageError,
-    probe::{ChannelOrder, Channels},
+use super::{
+    ChannelOrder, Channels, Format, ImageError,
+    placement::{Line, Placement},
+    util::{PixelWriter, RowConverter, Samples},
 };
 
+/// The passes of an interlaced file, in order. Each has the column and row it starts at, then the columns and rows
+/// between its pixels.
 const PATTERN: [((usize, usize), (usize, usize)); 7] = [
     ((0, 0), (8, 8)),
     ((4, 0), (8, 8)),
@@ -25,6 +25,7 @@ const PATTERN: [((usize, usize), (usize, usize)); 7] = [
     ((0, 1), (1, 2)),
 ];
 
+/// Decodes a file into the texture.
 pub(crate) async fn decode<R: BufRead + Seek>(
     dst: &mut [u8],
     src: R,
@@ -32,13 +33,10 @@ pub(crate) async fn decode<R: BufRead + Seek>(
     placement: Placement,
     index: u8,
 ) -> Result<(), ImageError> {
-    // TODO proper error type
-
     let (mut reader, mut converter, writer) = prepare_pipeline(src, format, index)?;
 
     let width = reader.info().width as usize;
     let height = reader.info().height as usize;
-    let pixel_bytes = format.pixel_bytes() as usize;
 
     let pattern = if reader.info().interlaced { PATTERN.as_slice() } else { [((0, 0), (1, 1))].as_slice() };
 
@@ -67,6 +65,7 @@ pub(crate) async fn decode<R: BufRead + Seek>(
     Ok(())
 }
 
+/// Reads up to the pixels, and returns the reader with the two steps its rows go through.
 fn prepare_pipeline<R: BufRead + Seek>(
     src: R,
     format: Format,
@@ -116,7 +115,10 @@ mod tests {
     use half::f16;
 
     use super::*;
-    use crate::{TexMapR, TexMapRgba, probe::Orientation};
+    use crate::{
+        load::{TexMapR, TexMapRgba},
+        probe::Orientation,
+    };
 
     const R8: Format = Format::R8Unorm(TexMapR::R);
 

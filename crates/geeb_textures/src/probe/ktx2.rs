@@ -27,15 +27,13 @@
 //! uses its own scheme, `BasisLZ`.
 
 use ktx2::{
-    ColorModel, Format as KtxFormat, Reader, SupercompressionScheme,
+    ColorModel, Format as KtxFormat, Reader, SupercompressionScheme, TransferFunction as KtxTransferFunction,
     dfd::{Basic, Block, DataFormatFlags},
 };
 
-use crate::probe::header::PixelEncoding;
-
 use super::{
-    BasisKind, ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, SampleType,
-    Supercompression,
+    BasisKind, ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, PixelEncoding,
+    SampleType, Supercompression, TransferFunction,
 };
 
 pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
@@ -126,6 +124,7 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
         orientation: orientation(&reader),
         channels,
         encoding,
+        transfer_function: reader.transfer_function().and_then(transfer_function),
         is_premultiplied: channels.alpha()
             && descriptor.is_some_and(|descriptor| descriptor.flags.contains(DataFormatFlags::ALPHA_PREMULTIPLIED)),
         is_animated: false,
@@ -251,6 +250,20 @@ fn probe_basis(format: Option<KtxFormat>, descriptor: &Basic) -> Option<(Encodin
     Some((Encoding::Basis(kind), channels))
 }
 
+/// Returns the transfer function for one of the Khronos Data Format specification's, or `None` for the rare ones.
+fn transfer_function(found: KtxTransferFunction) -> Option<TransferFunction> {
+    match found {
+        KtxTransferFunction::Linear => Some(TransferFunction::Linear),
+        KtxTransferFunction::SRGB => Some(TransferFunction::Srgb),
+        KtxTransferFunction::ITU => Some(TransferFunction::Bt709),
+        KtxTransferFunction::BT1886 => Some(TransferFunction::Gamma(2.4)),
+        KtxTransferFunction::DCIP3 => Some(TransferFunction::Gamma(2.6)),
+        KtxTransferFunction::PQEOTF => Some(TransferFunction::Pq),
+        KtxTransferFunction::HLGOETF => Some(TransferFunction::Hlg),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod testing;
 
@@ -289,9 +302,18 @@ mod tests {
             (30, 8, SampleType::Uint, ChannelOrder::Bgr, Channels::Rgb),
             (43, 8, SampleType::Uint, ChannelOrder::Rgb, Channels::Rgba),
             (50, 8, SampleType::Uint, ChannelOrder::Bgr, Channels::Rgba),
+            (70, 16, SampleType::Uint, ChannelOrder::Rgb, Channels::Grey),
+            (77, 16, SampleType::Uint, ChannelOrder::Rgb, Channels::Rg),
+            (84, 16, SampleType::Uint, ChannelOrder::Rgb, Channels::Rgb),
             (91, 16, SampleType::Uint, ChannelOrder::Rgb, Channels::Rgba),
+            (76, 16, SampleType::Float, ChannelOrder::Rgb, Channels::Grey),
+            (83, 16, SampleType::Float, ChannelOrder::Rgb, Channels::Rg),
+            (90, 16, SampleType::Float, ChannelOrder::Rgb, Channels::Rgb),
             (97, 16, SampleType::Float, ChannelOrder::Rgb, Channels::Rgba),
+            (100, 32, SampleType::Float, ChannelOrder::Rgb, Channels::Grey),
+            (103, 32, SampleType::Float, ChannelOrder::Rgb, Channels::Rg),
             (106, 32, SampleType::Float, ChannelOrder::Rgb, Channels::Rgb),
+            (109, 32, SampleType::Float, ChannelOrder::Rgb, Channels::Rgba),
         ] {
             let pixel_bytes = channels.count() * u32::from(bits_per_channel / 8);
             let header = File { format, pixel_bytes, ..RGBA8 }.header();
@@ -446,5 +468,30 @@ mod tests {
     #[test]
     fn a_file_cut_short_in_its_header_is_malformed() {
         assert!(matches!(probe(&RGBA8.bytes()[..90]), Err(ImageError::Malformed(_))));
+    }
+
+    #[test]
+    fn basis_blocks_are_counted_in_both_directions() {
+        let bytes = |size| level_bytes(size, Encoding::Basis(BasisKind::Uastc), Channels::Rgb);
+        assert_eq!(bytes([8, 12, 1]), Some(2 * 3 * 16));
+        // Rounded up to whole blocks, for each of the layers.
+        assert_eq!(bytes([9, 13, 5]), Some(3 * 4 * 5 * 16));
+    }
+
+    #[test]
+    fn the_transfer_function_comes_from_the_descriptor() {
+        for (transfer, expected) in [
+            (1, Some(TransferFunction::Linear)),
+            (2, Some(TransferFunction::Srgb)),
+            (3, Some(TransferFunction::Bt709)),
+            (7, Some(TransferFunction::Gamma(2.4))),
+            (8, Some(TransferFunction::Hlg)),
+            (10, Some(TransferFunction::Pq)),
+            (12, Some(TransferFunction::Gamma(2.6))),
+            (0, None),
+            (17, None),
+        ] {
+            assert_eq!(File { transfer, ..RGBA8 }.header().transfer_function, expected, "{transfer}");
+        }
     }
 }

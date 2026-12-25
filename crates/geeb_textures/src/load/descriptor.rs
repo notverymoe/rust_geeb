@@ -1,15 +1,23 @@
-use super::{AlphaMode, Format, ImageSource, ImageSources, InvalidRequestReason, Target, TextureLoadError};
-use crate::limits::Limits;
+use super::{
+    AlphaMode, Format, ImageSource, ImageSources, InvalidRequestReason, Limits, Target, TextureLoadError,
+    TransferFunction,
+};
 
+/// What a [`load`](crate::load) is asked for.
 pub struct TextureLoadDescriptor<'a> {
     pub(crate) limits: Limits,
     pub(crate) target: Target,
     pub(crate) format: Format,
     pub(crate) alpha_mode: Option<AlphaMode>,
+    pub(crate) transfer_function: Option<TransferFunction>,
     pub(crate) sources: ImageSources<'a>,
 }
 
 impl<'a> TextureLoadDescriptor<'a> {
+    /// Asks for a texture made from one to four images, which the format's channel mapping counts from 0. Any other
+    /// number doesn't compile.
+    ///
+    /// Images packed together have to be the same size once they're upright.
     #[must_use]
     pub const fn new<const N: usize>(
         limits: Limits,
@@ -17,12 +25,31 @@ impl<'a> TextureLoadDescriptor<'a> {
         format: Format,
         images: [ImageSource<'a>; N],
     ) -> Self {
-        Self { limits, target, format, alpha_mode: Some(AlphaMode::Straight), sources: ImageSources::new(images) }
+        Self {
+            limits,
+            target,
+            format,
+            alpha_mode: Some(AlphaMode::Straight),
+            transfer_function: None,
+            sources: ImageSources::new(images),
+        }
     }
 
+    /// The same as [`new`](Self::new), for a number of images that's only known at runtime.
+    ///
+    /// # Panics
+    ///
+    /// If there are none, or more than four.
     #[must_use]
     pub const fn try_new(limits: Limits, target: Target, format: Format, images: &[ImageSource<'a>]) -> Self {
-        Self { limits, target, format, alpha_mode: Some(AlphaMode::Straight), sources: ImageSources::try_new(images) }
+        Self {
+            limits,
+            target,
+            format,
+            alpha_mode: Some(AlphaMode::Straight),
+            transfer_function: None,
+            sources: ImageSources::try_new(images),
+        }
     }
 }
 
@@ -35,6 +62,16 @@ impl TextureLoadDescriptor<'_> {
     #[must_use]
     pub const fn with_alpha_mode(self, alpha_mode: Option<AlphaMode>) -> Self {
         Self { alpha_mode, ..self }
+    }
+
+    /// Sets the transfer function the images' colour has to have, or `None` to take any, which is the default.
+    ///
+    /// A load never converts, so this only rejects images that say they have another. One that doesn't say is taken at
+    /// the cart's word, which goes for every JPEG and WebP, and for any file that only has an ICC profile. The texture
+    /// data reports it either way, in [`TextureLoad::transfer_function`](crate::TextureLoad::transfer_function).
+    #[must_use]
+    pub const fn with_transfer_function(self, transfer_function: Option<TransferFunction>) -> Self {
+        Self { transfer_function, ..self }
     }
 }
 
@@ -53,5 +90,34 @@ impl TextureLoadDescriptor<'_> {
         }
 
         Ok(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{limits::CompressionSupport, load::TexMapRgba};
+
+    #[test]
+    fn a_load_takes_straight_alpha_and_any_transfer_function_unless_its_told() {
+        let limits = Limits {
+            max_image_decode_bytes: Limits::DEFAULT_MAX_IMAGE_DECODE_BYTES,
+            max_texture_array_layers: None,
+            max_texture_dimension_1d: None,
+            max_texture_dimension_2d: None,
+            max_texture_dimension_3d: None,
+            compressed_formats: CompressionSupport::empty(),
+        };
+        let descriptor = || {
+            let format = Format::Rgba8Unorm(TexMapRgba::RGBA);
+            TextureLoadDescriptor::new(limits, Target::D2, format, [ImageSource::Bytes(b"")])
+        };
+        assert_eq!(descriptor().alpha_mode, Some(AlphaMode::Straight));
+        for alpha_mode in [None, Some(AlphaMode::Premultiplied)] {
+            assert_eq!(descriptor().with_alpha_mode(alpha_mode).alpha_mode, alpha_mode);
+        }
+        assert_eq!(descriptor().transfer_function, None);
+        let srgb = Some(TransferFunction::Srgb);
+        assert_eq!(descriptor().with_transfer_function(srgb).transfer_function, srgb);
     }
 }

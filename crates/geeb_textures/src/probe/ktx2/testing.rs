@@ -10,6 +10,7 @@ pub(crate) struct File<'a> {
     pub levels: u32,
     pub scheme: u32,
     pub color_model: u8,
+    pub transfer: u8,
     pub is_premultiplied: bool,
     pub labels: &'a [u8],
     pub key_values: &'a [(&'a str, &'a str)],
@@ -28,6 +29,7 @@ pub(crate) const RGBA8: File<'_> = File {
     levels: 1,
     scheme: 0,
     color_model: 1,
+    transfer: 1,
     is_premultiplied: false,
     labels: &[0, 1, 2, 15],
     key_values: &[],
@@ -53,6 +55,23 @@ impl File<'_> {
 
     /// Returns the file's bytes. The levels share their data, which is all zeros.
     pub(crate) fn bytes(&self) -> Vec<u8> {
+        // Packed levels can be any size, and the sizes that make no sense don't need their data.
+        let stored = |level| if self.scheme == 0 { self.level_bytes(level).min(1 << 16) } else { 16 };
+        let data = vec![0; usize::try_from(stored(0)).expect("it's capped") + 1];
+        self.with_data(&data, |level| (0, stored(level)))
+    }
+
+    /// Returns the file's bytes with these levels, largest first, each packed as `scheme` says.
+    pub(crate) fn with_levels(&self, levels: &[Vec<u8>]) -> Vec<u8> {
+        let length = |level: &Vec<u8>| level.len() as u64;
+        self.with_data(&levels.concat(), |level| {
+            let level = level as usize;
+            (levels[..level].iter().map(length).sum(), length(&levels[level]))
+        })
+    }
+
+    /// Returns the file's bytes, ending in `data`, where `place` gives each level's offset and length.
+    fn with_data(&self, data: &[u8], place: impl Fn(u32) -> (u64, u64)) -> Vec<u8> {
         let samples: Vec<u8> =
             self.labels.iter().flat_map(|&label| [[0, 0, 7, label].as_slice(), &[0; 12]].concat()).collect();
         let block = u32::try_from(24 + samples.len()).expect("the descriptor is small");
@@ -60,7 +79,7 @@ impl File<'_> {
             (block + 4).to_le_bytes().as_slice(),
             &[0; 4],
             &(2 | block << 16).to_le_bytes(),
-            &[self.color_model, 1, 1, u8::from(self.is_premultiplied)],
+            &[self.color_model, 1, self.transfer, u8::from(self.is_premultiplied)],
             &[0; 12],
             &samples,
         ]
@@ -90,14 +109,12 @@ impl File<'_> {
         }
         // No supercompression global data.
         file.extend([0; 16]);
-        // Packed levels can be any size, and the sizes that make no sense don't need their data.
-        let stored = |level| if self.scheme == 0 { self.level_bytes(level).min(1 << 16) } else { 16 };
         for level in 0..levels {
-            for field in [u64::from(data_start), stored(level), self.level_bytes(level)] {
+            let (offset, length) = place(level);
+            for field in [u64::from(data_start) + offset, length, self.level_bytes(level)] {
                 file.extend(field.to_le_bytes());
             }
         }
-        let data = vec![0; usize::try_from(stored(0)).expect("it's capped") + 1];
-        [file, descriptor, key_values, data].concat()
+        [file, descriptor, key_values, data.to_vec()].concat()
     }
 }

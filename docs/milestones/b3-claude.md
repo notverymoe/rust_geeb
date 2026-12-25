@@ -36,6 +36,32 @@ Run 2026-12-20 with the decode bench (`geeb-decode-bench/web`, local and kept ou
 - **ETC1S to BC1 transcodes 5× faster than to BC7:** 8.5 ms (Chrome) and 9 ms (Firefox) against 43–44 ms, at 2048². UASTC goes the other way: BC1 is slower than BC7 (51 against 40 ms), since UASTC maps directly onto BC7.
 - **The png crate in wasm** stays within the budget in 64-row slices at every size (at most 3.4 ms in Chrome, 6 in Firefox at 4k), at 50–80 MP/s in total.
 
+## The decoders' yields, and the browser's side again
+
+Run 2026-12-25 through `geeb-textures`' own `load`, headless, in Chromium 159 and Firefox 162 on the same machine, at 2048² unless it says otherwise, with `+simd128` and the `wasm-release` settings. Each time is the page's thread. "Longest" is the longest stretch between two yields.
+
+- **Three formats had stretches that could be split:** a progressive JPEG, now fed a scan at a time (58 to 24 ms), an OpenEXR's rows, now yielding inside a block (DWAB, 91 to 47 ms), and the texture's zeros on web, now 4 MiB at a time (5 ms for 64 MB). A progressive JPEG takes about 14% longer in all for it, natively.
+- **What still can't be split:** a WebP (290 ms lossy, 210 ms lossless), a progressive JPEG's largest scan, a DWAB block, and JPEG XL's 10 ms floor.
+- **`opt-level = "z"` makes decoding 2 to 7 times slower than 3.** In Chromium, in total and after `wasm-opt`:
+
+  | | `"z"` | 3 for `geeb-textures` | 3 for the decoders too | the browser's calls |
+  |---|---|---|---|---|
+  | PNG | 162 ms | 53 | 44 | 6 |
+  | JPEG | 207 | 92 | 60 | 8 |
+  | JPEG, progressive | 286 | 164 | 130 | 8 |
+  | WebP, lossy | 415 | 301 | 155 | 8 |
+  | JPEG XL, lossy | 317 | 209 | 149 | 5 |
+  | BGRA pixels, no decoding | 125 | 13 | 13 | |
+  | Module, gzipped | 732 KB | 793 | 908 | |
+
+- **The writer's cost comes on top of the browser's calls,** since a frame is usually `BGRX` and has to be reordered: the BGRA row. At `"z"` that alone is most of what decoding a PNG in Rust costs, so the browser path is only worth having once `geeb-textures` is at 3.
+- **Firefox converts the whole frame on every `copyTo` that asks for RGBA,** so bands make it worse: 33 ms for a 4k frame in one call, 332 in bands of 256 rows, 1129 in bands of 64. That isn't what the run of 2026-12-20 found in Firefox 164 (40 ms in bands), and why is unknown. Read in the frame's own format, 4k takes 2–7 ms in any bands, in both browsers.
+- **Firefox's frames are all `BGRX`.** Chromium's are too, except lossy JPEG and WebP in colour, which are `I420`. Its RGBA conversion is properly banded, at 20 ms for 4k.
+- **A band with an odd number of rows gives wrong colours from an `I420` frame** in Chromium, by up to 33, without an error.
+- **`BGRX` is exact** for opaque PNG, lossless WebP and lossless JPEG XL in both, and its fourth byte is always 255.
+- **Firefox decodes files that are cut short,** down to a tenth of their length, for every format, and says they're `complete`. Chromium rejects them all.
+- **Chromium takes 16384 pixels a side and fails at 32768,** for PNG and JPEG. Firefox took a PNG of 65535.
+
 ## An `Rc` or a `RefCell` borrow held across an `.await`
 
 Checked 2026-12-19, against `CartCtx::spawn`, for the docs section [files.md](../design/files.md) calls for.

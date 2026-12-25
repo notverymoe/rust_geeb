@@ -14,7 +14,7 @@
 //! RGB. JPEG has no alpha.
 //!
 //! The probe reads up to the first `SOS`. A height of 0 there means a `DNL` segment gives it after the
-//! pixels, which only scanners tend to write, and isn't supported.
+//! pixels, which only scanners tend to write, and isn't supported. Neither are lossless and 12-bit files.
 
 use zune_jpeg::{
     JpegDecoder,
@@ -22,22 +22,25 @@ use zune_jpeg::{
     zune_core::{bytestream::ZCursor, options::DecoderOptions},
 };
 
-use crate::probe::header::PixelEncoding;
-
-use super::{ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, SampleType, exif};
+use super::{
+    ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, PixelEncoding, SampleType,
+    exif,
+};
 
 pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
-    // The most the format can hold, since the load has limits of its own. The decoder's default is 16384.
-    let options = DecoderOptions::default().set_max_width(u16::MAX.into()).set_max_height(u16::MAX.into());
-    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
-    decoder.decode_headers().map_err(|error| match error {
-        DecodeErrors::Unsupported(_) => ImageError::unsupported(error.to_string()),
-        error => ImageError::malformed(error.to_string()),
-    })?;
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options());
+    decoder.decode_headers().map_err(image_error)?;
 
     let info = decoder.info().ok_or_else(|| ImageError::malformed("it has no frame header"))?;
     if info.height == 0 {
         return Err(ImageError::unsupported("its height is only given after its pixels"));
+    }
+    // The decoder reads these headers, but not their pixels, or not by rows.
+    if info.sof.is_lossless() {
+        return Err(ImageError::unsupported("it's a lossless JPEG"));
+    }
+    if info.pixel_density != 8 {
+        return Err(ImageError::unsupported(format!("it's a {}-bit JPEG", info.pixel_density)));
     }
 
     Ok(ImageHeaderInfo {
@@ -48,17 +51,31 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
         orientation: info.exif_data.as_deref().map_or(Orientation::Upright, exif::orientation),
         channels: Channels::new(info.components == 1, false),
         encoding: Encoding::Pixels(PixelEncoding {
-            // Named for density, but it's the bits per sample.
-            bits_per_channel: info.pixel_density,
+            bits_per_channel: 8,
             sample_type: SampleType::Uint,
             channel_order: ChannelOrder::Rgb,
         }),
+        transfer_function: None,
         is_premultiplied: false,
         is_animated: false,
         mip_levels: 1,
         mips_halve_depth: false,
         supercompression: None,
     })
+}
+
+/// Returns the options both the probe and the decoder need.
+pub(crate) fn options() -> DecoderOptions {
+    // The most the format can hold, since the load has limits of its own. The decoder's default is 16384.
+    DecoderOptions::default().set_max_width(u16::MAX.into()).set_max_height(u16::MAX.into())
+}
+
+/// Returns the image's error for one of the decoder's.
+pub(crate) fn image_error(error: DecodeErrors) -> ImageError {
+    match error {
+        DecodeErrors::Unsupported(_) => ImageError::unsupported(error.to_string()),
+        error => ImageError::malformed(error.to_string()),
+    }
 }
 
 #[cfg(test)]
@@ -103,6 +120,24 @@ mod tests {
     fn the_formats_largest_size_is_accepted() {
         let header = probe(&file(u16::MAX, u16::MAX, 3, None)).expect("the load's limits are checked later");
         assert_eq!((header.width, header.height), (65535, 65535));
+    }
+
+    #[test]
+    fn lossless_and_12_bit_files_are_unsupported() {
+        let valid = file(5, 3, 1, None);
+        let frame = valid.windows(2).position(|marker| marker == [0xFF, 0xC0]).expect("it has a frame header");
+        // The marker's second byte is the kind of coding, and the precision follows the segment's length.
+        for (kind, bits) in [(0xC3, 8), (0xC1, 12)] {
+            let mut file = valid.clone();
+            if kind == 0xC3 {
+                // A lossless scan gives a way of predicting pixels where others give a range of frequencies.
+                let scan = file.len() - 3;
+                file[scan..].copy_from_slice(&[1, 0, 0]);
+            }
+            file[frame + 1] = kind;
+            file[frame + 4] = bits;
+            assert!(matches!(probe(&file), Err(ImageError::Unsupported(_))), "{kind:X} {bits}");
+        }
     }
 
     #[test]

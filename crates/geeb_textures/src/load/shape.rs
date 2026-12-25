@@ -1,12 +1,11 @@
-use super::{Format, ImageError, ImageHeaderInfo, ImageSources, Target, TextureLoadError, UnsupportedReason};
-use crate::{
-    limits::Limits,
-    probe::{Encoding, PixelEncoding},
+use super::{
+    Encoding, Format, ImageError, ImageHeaderInfo, ImageSources, Limits, PixelEncoding, Target, TextureLoadError,
+    UnsupportedReason,
 };
 
 /// The size of the texture a load makes, known before anything is decoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct TextureShape {
+pub(crate) struct TextureShape {
     /// The width, height, and depth or layers of the largest mip level.
     pub size: [u32; 3],
 
@@ -30,7 +29,7 @@ impl TextureShape {
     /// # Errors
     ///
     /// Returns the first image that doesn't fit the format, the target, the limits, or the images before it.
-    pub(super) fn resolve(
+    pub(crate) fn resolve(
         limits: &Limits,
         target: Target,
         format: Format,
@@ -94,12 +93,13 @@ impl TextureShape {
 
     /// Returns how many bytes every level takes together in `format`, or the most a `u64` holds if it's more.
     pub(crate) fn bytes(self, format: Format) -> u64 {
-        (0..self.mip_levels)
-            .map(|level| {
-                let pixels = self.level_size(level).into_iter().map(u64::from).fold(1, u64::saturating_mul);
-                pixels.saturating_mul(format.pixel_bytes().into())
-            })
-            .fold(0, u64::saturating_add)
+        (0..self.mip_levels).map(|level| self.level_bytes(level, format)).fold(0, u64::saturating_add)
+    }
+
+    /// Returns how many bytes a mip level takes in `format`, or the most a `u64` holds if it's more.
+    pub(crate) fn level_bytes(self, level: u32, format: Format) -> u64 {
+        let pixels = self.level_size(level).into_iter().map(u64::from).fold(1, u64::saturating_mul);
+        pixels.saturating_mul(format.pixel_bytes().into())
     }
 }
 

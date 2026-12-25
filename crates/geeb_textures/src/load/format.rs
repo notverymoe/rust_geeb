@@ -1,21 +1,33 @@
-use crate::probe::{ChannelOrder, Channels, Encoding, PixelEncoding, SampleType};
+use super::{Channels, TexMap, TexMapR, TexMapRg, TexMapRgba, TextureLoadError};
 
-use super::{TexMap, TexMapR, TexMapRg, TexMapRgba, TextureLoadError};
-
+/// The format of the texture to make, with the channel of an image that fills each of its channels.
+///
+/// Values are stored as the file has them, whatever it says about its colour. An image with more than 8 bits per
+/// channel needs one of the floats, which take any image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
+    /// One 8-bit channel, from 0 to 1.
     R8Unorm(TexMapR),
+    /// Two 8-bit channels, from 0 to 1.
     Rg8Unorm(TexMapRg),
+    /// Four 8-bit channels, from 0 to 1, for data such as normals and masks.
     Rgba8Unorm(TexMapRgba),
 
+    /// Four 8-bit channels, for colour stored as sRGB. Shaders read R, G and B as linear light, and A as it's stored.
     Rgba8UnormSrgb(TexMapRgba),
 
+    /// One 16-bit float.
     R16Float(TexMapR),
+    /// Two 16-bit floats.
     Rg16Float(TexMapRg),
+    /// Four 16-bit floats, the usual choice for HDR colour.
     Rgba16Float(TexMapRgba),
 
+    /// One 32-bit float.
     R32Float(TexMapR),
+    /// Two 32-bit floats.
     Rg32Float(TexMapRg),
+    /// Four 32-bit floats.
     Rgba32Float(TexMapRgba),
 }
 
@@ -92,20 +104,6 @@ impl Format {
             Format::Rg8Unorm(_) | Format::Rg16Float(_) | Format::Rg32Float(_) => Channels::Rg,
             Format::Rgba8Unorm(_) | Format::Rgba8UnormSrgb(_) | Format::Rgba16Float(_) | Format::Rgba32Float(_) => {
                 Channels::Rgba
-            }
-        }
-    }
-
-    pub(crate) fn encoding(self) -> PixelEncoding {
-        match self {
-            Format::R8Unorm(_) | Format::Rg8Unorm(_) | Format::Rgba8Unorm(_) | Format::Rgba8UnormSrgb(_) => {
-                PixelEncoding { bits_per_channel: 8, sample_type: SampleType::Uint, channel_order: ChannelOrder::Rgb }
-            }
-            Format::R16Float(_) | Format::Rg16Float(_) | Format::Rgba16Float(_) => {
-                PixelEncoding { bits_per_channel: 16, sample_type: SampleType::Float, channel_order: ChannelOrder::Rgb }
-            }
-            Format::R32Float(_) | Format::Rg32Float(_) | Format::Rgba32Float(_) => {
-                PixelEncoding { bits_per_channel: 32, sample_type: SampleType::Float, channel_order: ChannelOrder::Rgb }
             }
         }
     }

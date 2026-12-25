@@ -2,7 +2,9 @@
 
 use std::fmt;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use super::TransferFunction;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ImageHeaderInfo {
     pub kind: ImageKind,
     /// The width as stored, before `orientation` is applied. If `depth` is more than 1, it's one image's.
@@ -16,6 +18,8 @@ pub(crate) struct ImageHeaderInfo {
     pub orientation: Orientation,
     pub channels: Channels,
     pub encoding: Encoding,
+    /// What the values a decode gives stand for, or `None` if the file doesn't say. An ICC profile isn't read.
+    pub transfer_function: Option<TransferFunction>,
     /// Whether colour is already multiplied by alpha, which a load never undoes.
     pub is_premultiplied: bool,
     pub is_animated: bool,
@@ -28,15 +32,29 @@ pub(crate) struct ImageHeaderInfo {
     pub supercompression: Option<Supercompression>,
 }
 
+/// An image's file format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ImageKind {
+    /// PNG.
     Png,
+
+    /// JPEG.
     Jpeg,
+
+    /// WebP, lossy or lossless.
     WebP,
+
+    /// JPEG XL.
     JpegXl,
+
+    /// `OpenEXR`.
     OpenExr,
+
+    /// KTX2, whether it holds pixels or Basis Universal.
     Ktx2,
+
+    /// Radiance HDR, usually `.hdr`.
     Radiance,
 }
 
@@ -62,15 +80,6 @@ pub(crate) enum Encoding {
     Basis(BasisKind),
 }
 
-impl Encoding {
-    pub fn try_into_pixels(self) -> Option<PixelEncoding> {
-        let Encoding::Pixels(v) = self else {
-            return None;
-        };
-        Some(v)
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PixelEncoding {
     pub(crate) bits_per_channel: u8,
@@ -78,11 +87,17 @@ pub(crate) struct PixelEncoding {
     pub(crate) channel_order: ChannelOrder,
 }
 
+/// A kind of Basis Universal, which is transcoded to whichever compressed format the GPU has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BasisKind {
+    /// The smaller and lower quality of the two for ordinary colour.
     Etc1s,
+
+    /// The larger and higher quality of the two.
     Uastc,
+
+    /// UASTC for HDR colour, which has no alpha.
     UastcHdr,
 }
 
@@ -103,6 +118,18 @@ pub(crate) enum SampleType {
 }
 
 impl ImageHeaderInfo {
+    /// Returns how the pixels are stored.
+    ///
+    /// # Panics
+    ///
+    /// If it's Basis Universal, which a load of pixels rejects before it decodes anything.
+    pub(crate) fn pixels(&self) -> PixelEncoding {
+        match self.encoding {
+            Encoding::Pixels(pixels) => pixels,
+            Encoding::Basis(kind) => unreachable!("a load rejects {kind} files"),
+        }
+    }
+
     /// Returns the width and height once the orientation is applied.
     pub(crate) const fn upright_size(&self) -> [u32; 2] {
         match self.orientation {

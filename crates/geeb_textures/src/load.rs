@@ -3,21 +3,29 @@
 use std::{borrow::Cow, io::Cursor};
 
 use geeb_core_files::Files;
+use geeb_core_jobs::yield_if_due;
+
+use super::{
+    decode::placement::Placement,
+    error::{ImageError, ImageId, InvalidRequestReason, ShapeProblem, TextureLoadError, UnsupportedReason},
+    limits::Limits,
+    probe::{Channels, Encoding, ImageHeaderInfo, ImageKind, PixelEncoding, TransferFunction},
+};
 
 mod alpha;
 mod descriptor;
 mod format;
 mod mapping;
-mod shape;
+pub(crate) mod shape;
 mod source;
 mod target;
 mod texture;
 mod tiling;
+mod transfer;
 
 pub use alpha::AlphaMode;
 pub use descriptor::TextureLoadDescriptor;
 pub use format::Format;
-use geeb_core_jobs::yield_if_due;
 pub use mapping::{TexMap, TexMapR, TexMapRg, TexMapRgba};
 pub use source::ImageSource;
 pub use target::Target;
@@ -27,36 +35,45 @@ pub use tiling::Tiling;
 use shape::TextureShape;
 use source::ImageSources;
 
-use crate::{ImageKind, decode::placement::Placement};
-
-use super::{
-    error::{ImageError, InvalidRequestReason, ShapeProblem, TextureLoadError, UnsupportedReason},
-    probe::{Encoding, ImageHeaderInfo},
-};
-
+/// Loads images into a texture, all of them read and checked before any is decoded.
+///
+/// `files` is only needed for images given by path. It's let go before the first wait, so a load never holds up the
+/// cart's exit.
+///
+/// Await it in a job. It yields between steps, but a few can't be split: a whole WebP, a scan of a progressive JPEG,
+/// a block of an `OpenEXR`, and parts of a large JPEG XL. Dropping it stops it at its next yield.
+///
+/// # Errors
+///
+/// Returns the first problem found. See [`TextureLoadError`] for the four kinds.
 pub async fn load(
     files: Option<Files>,
     descriptor: TextureLoadDescriptor<'_>,
 ) -> Result<TextureLoad, TextureLoadError> {
-    let TextureLoadDescriptor { limits, target, format, alpha_mode, sources } = descriptor.validate(files.is_some())?;
+    let TextureLoadDescriptor { limits, target, format, alpha_mode, transfer_function, sources } =
+        descriptor.validate(files.is_some())?;
 
     let images = load_image_bytes_and_probe(files, &sources).await?;
 
-    // Basis blocks can't be converted or packed, so they need the compressed load.
     for (i, (_, header)) in images.iter().enumerate() {
+        // Basis blocks can't be converted or packed, so they need the compressed load.
         if let Encoding::Basis(kind) = header.encoding {
             return Err(ImageError::Unsupported(UnsupportedReason::Basis(kind)).at(sources.id(i)));
+        }
+        if header.is_animated {
+            return Err(ImageError::Unsupported(UnsupportedReason::Animated).at(sources.id(i)));
         }
     }
 
     let headers: Vec<_> = images.iter().map(|(_, header)| *header).collect();
     let shape = TextureShape::resolve(&limits, target, format, &headers, &sources)?;
     let alpha_mode = AlphaMode::resolve(alpha_mode, format.mapping(), &headers, &sources)?;
+    let transfer_function = TransferFunction::resolve(transfer_function, format.mapping(), &headers, &sources)?;
 
     let dst_len = shape.bytes(format);
     let dst_len =
         dst_len.try_into().map_err(|_| TextureLoadError::InvalidRequest(InvalidRequestReason::TooLarge(dst_len)))?;
-    let mut dst = vec![0_u8; dst_len];
+    let mut dst = zeroed(dst_len).await;
 
     for (i, (src, header)) in images.iter().enumerate() {
         let placement = Placement::new(
@@ -67,24 +84,38 @@ pub async fn load(
             format.pixel_bytes(),
         );
 
-        match header.kind {
+        let index = i as u8;
+        let decoded: Result<(), ImageError> = match header.kind {
             #[cfg(feature = "png")]
-            ImageKind::Png => {
-                crate::decode::png::decode(&mut dst, Cursor::new(src), format, placement, i as u8)
-                    .await
-                    .map_err(|e| e.at(sources.id(i)))?;
+            ImageKind::Png => super::decode::png::decode(&mut dst, Cursor::new(src), format, placement, index).await,
+            #[cfg(feature = "jpeg")]
+            ImageKind::Jpeg => {
+                super::decode::jpeg::decode(&mut dst, src, format, header.channels, placement, index).await
             }
+            #[cfg(feature = "webp")]
+            ImageKind::WebP => super::decode::webp::decode(&mut dst, src, format, placement, index).await,
+            #[cfg(feature = "radiance")]
+            ImageKind::Radiance => super::decode::radiance::decode(&mut dst, src, format, placement, index).await,
 
-            #[cfg(not(feature = "png"))]
-            ImageKind::Png => unreachable!("the probe rejects formats that are turned off"),
+            #[cfg(feature = "jxl")]
+            ImageKind::JpegXl => super::decode::jxl::decode(&mut dst, src, format, header, placement, index).await,
+            #[cfg(feature = "exr")]
+            ImageKind::OpenExr => super::decode::exr::decode(&mut dst, src, format, header, shape, index).await,
+            #[cfg(feature = "ktx2")]
+            ImageKind::Ktx2 => super::decode::ktx2::decode(&mut dst, src, format, header, shape, index).await,
 
-            ImageKind::Jpeg => todo!(),
-            ImageKind::WebP => todo!(),
-            ImageKind::JpegXl => todo!(),
-            ImageKind::OpenExr => todo!(),
-            ImageKind::Ktx2 => todo!(),
-            ImageKind::Radiance => todo!(),
+            #[cfg(not(all(
+                feature = "png",
+                feature = "webp",
+                feature = "ktx2",
+                feature = "jxl",
+                feature = "exr",
+                feature = "jpeg",
+                feature = "radiance"
+            )))]
+            _ => unreachable!("the probe rejects formats that are turned off"),
         };
+        decoded.map_err(|error| error.at(sources.id(i)))?;
     }
 
     Ok(TextureLoad {
@@ -93,9 +124,29 @@ pub async fn load(
         size: shape.size,
         mip_levels: shape.mip_levels,
         alpha_mode,
+        transfer_function,
         grid: shape.grid,
         data: TextureData::Bytes(dst.into_boxed_slice()),
     })
+}
+
+/// Returns `len` zeros.
+///
+/// Natively the system hands out zeroed memory, so they're free. On web they have to be written, which takes several
+/// milliseconds for a large texture, so it yields along the way.
+async fn zeroed(len: usize) -> Vec<u8> {
+    /// How many are written at a time.
+    const STEP: usize = 4 * 1024 * 1024;
+
+    if cfg!(not(target_family = "wasm")) {
+        return vec![0; len];
+    }
+    let mut zeros = Vec::with_capacity(len);
+    while zeros.len() < len {
+        zeros.resize(len.min(zeros.len() + STEP), 0);
+        yield_if_due().await;
+    }
+    zeros
 }
 
 async fn load_image_bytes_and_probe<'a>(
@@ -149,10 +200,7 @@ mod tests {
     use geeb_core_files::{DirBaseNative, FilesIdentity, FilesSettings, path::Path, poll_once};
 
     use super::*;
-    use crate::{
-        error::ImageId,
-        limits::{CompressionSupport, Limits},
-    };
+    use crate::limits::CompressionSupport;
 
     /// Runs a load to its end.
     fn run(
@@ -250,6 +298,21 @@ mod tests {
             let TextureData::Bytes(bytes) = texture.data;
             assert_eq!(bytes[..], expected[..], "{target:?}");
         }
+    }
+
+    #[cfg(feature = "png")]
+    #[test]
+    fn an_animation_is_unsupported() {
+        let mut file = Vec::new();
+        let mut encoder = png::Encoder::new(&mut file, 1, 1);
+        encoder.set_animated(1, 0).expect("one frame is enough");
+        let mut writer = encoder.write_header().expect("the settings are valid");
+        writer.write_image_data(&[0]).expect("the pixels fit");
+        writer.finish().expect("the file is written");
+
+        let error = error(None, TexMapRgba::RGBA, &[ImageSource::Bytes(&file)]);
+        let TextureLoadError::Unsupported { reason, .. } = error else { panic!("{error:?}") };
+        assert_eq!(reason, UnsupportedReason::Animated);
     }
 
     #[cfg(feature = "png")]

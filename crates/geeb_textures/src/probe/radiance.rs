@@ -12,9 +12,10 @@
 //!
 //! `EXPOSURE` in the header is ignored, as most readers do, so pixels are as stored.
 
-use crate::probe::header::PixelEncoding;
-
-use super::{ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, SampleType};
+use super::{
+    ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, PixelEncoding, SampleType,
+    TransferFunction,
+};
 
 pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
     let (header, _) = read_header(data)?;
@@ -32,6 +33,7 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
             sample_type: SampleType::Float,
             channel_order: ChannelOrder::Rgb,
         }),
+        transfer_function: Some(TransferFunction::Linear),
         is_premultiplied: false,
         is_animated: false,
         mip_levels: 1,
@@ -159,7 +161,9 @@ mod tests {
             // Rows are 5 long whichever axis they follow.
             assert_eq!(parse_size(size.as_bytes()), Some(Header { width: 5, height: 3, orientation }), "{size}");
         }
-        for size in ["", "-Y 3", "-Y 3 +Y 5", "-Y 0 +X 5", "-Y -3 +X 5", "-Y 3 +X 5 6", "-Y 99999999999 +X 5"] {
+        for size in
+            ["", "-Y 3", "-Y 3 +Y 5", "-Y 0 +X 5", "-Y 3 +X 0", "-Y -3 +X 5", "-Y 3 +X 5 6", "-Y 99999999999 +X 5"]
+        {
             assert_eq!(parse_size(size.as_bytes()), None, "{size}");
         }
     }

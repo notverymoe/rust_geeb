@@ -13,7 +13,7 @@ web-formats = ["png", "jpeg", "webp", "jxl"]
 
 png = ["dep:png"]
 webp = ["dep:image-webp"]
-ktx2 = ["dep:ktx2"]
+ktx2 = ["dep:ktx2", "dep:ruzstd", "dep:flate2"]
 jxl = ["dep:jxl"]
 exr = ["dep:exr"]
 jpeg = ["dep:zune-jpeg"]
@@ -32,6 +32,8 @@ wgpu = { workspace = true }
 png = { workspace = true, optional = true }
 image-webp = { workspace = true, optional = true }
 ktx2 = { workspace = true, optional = true }
+ruzstd = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
 jxl = { workspace = true, optional = true }
 exr = { workspace = true, optional = true }
 zune-jpeg = { workspace = true, optional = true }

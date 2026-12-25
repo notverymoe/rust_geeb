@@ -14,27 +14,34 @@
 //! The decoder is fed the whole file, and stops at the end of the header. It gives the size with the orientation
 //! already applied, as it does the pixels.
 
-use jxl::api::{Event, ExtraChannel, JxlBitDepth, JxlDecoder, JxlDecoderOptions};
+use jxl::api::{
+    Event, ExtraChannel, JxlBitDepth, JxlColorProfile, JxlDecoder, JxlDecoderOptions, JxlTransferFunction, ProfileLevel,
+};
 
-use crate::probe::header::PixelEncoding;
-
-use super::{ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, SampleType};
+use super::{
+    ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, PixelEncoding, SampleType,
+    TransferFunction,
+};
 
 pub(crate) fn probe(mut data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
     let cut_short = || ImageError::malformed("it ends before its header does");
 
-    let mut decoder = JxlDecoder::new(JxlDecoderOptions::default());
+    let mut decoder = JxlDecoder::new(options());
     loop {
         match decoder.process(&mut data, None, None) {
             Ok(Event::BasicInfo) => break,
             Ok(Event::NeedMoreInput { .. } | Event::Complete) => return Err(cut_short()),
             // A container's other boxes.
             Ok(_) => {}
-            Err(error) => return Err(ImageError::malformed(error.to_string())),
+            Err(error) => return Err(image_error(&error)),
         }
     }
     let info = decoder.basic_info().ok_or_else(cut_short)?;
     let profile = decoder.embedded_color_profile().ok_or_else(cut_short)?;
+
+    if profile.is_cmyk() {
+        return Err(ImageError::unsupported("its colour is CMYK"));
+    }
 
     let (sample_type, bits_per_channel) = match info.bit_depth {
         JxlBitDepth::Int { bits_per_sample } => (SampleType::Uint, bits_per_sample),
@@ -55,12 +62,52 @@ pub(crate) fn probe(mut data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
             sample_type,
             channel_order: ChannelOrder::Rgb,
         }),
+        transfer_function: transfer_function(info.uses_original_profile, sample_type, profile),
         is_premultiplied: alpha.is_some_and(|channel| channel.alpha_associated),
         is_animated: info.animation.is_some(),
         mip_levels: 1,
         mips_halve_depth: false,
         supercompression: None,
     })
+}
+
+/// Returns the options both the probe and the decoder need.
+pub(crate) fn options() -> JxlDecoderOptions {
+    let mut options = JxlDecoderOptions::default();
+    // A file can say it needs the format's higher limits, such as for more than four channels besides colour. By
+    // default, one that goes over the lower ones is refused even so.
+    options.max_profile_level = ProfileLevel::Main10;
+    options
+}
+
+/// Returns the image's error for one of the decoder's.
+pub(crate) fn image_error(error: &jxl::error::Error) -> ImageError {
+    ImageError::malformed(error.to_string())
+}
+
+/// Returns the transfer function of the colour the decoder gives.
+///
+/// A file that keeps its `original` values gives them as they are. A lossy one is converted to the profile it names,
+/// or if that's an ICC one, to sRGB, or to linear light for floats.
+fn transfer_function(
+    is_original: bool,
+    sample_type: SampleType,
+    profile: &JxlColorProfile,
+) -> Option<TransferFunction> {
+    match profile.transfer_function() {
+        Some(JxlTransferFunction::SRGB) => Some(TransferFunction::Srgb),
+        Some(JxlTransferFunction::Linear) => Some(TransferFunction::Linear),
+        Some(JxlTransferFunction::BT709) => Some(TransferFunction::Bt709),
+        Some(JxlTransferFunction::PQ) => Some(TransferFunction::Pq),
+        Some(JxlTransferFunction::HLG) => Some(TransferFunction::Hlg),
+        Some(JxlTransferFunction::DCI) => Some(TransferFunction::Gamma(2.6)),
+        Some(JxlTransferFunction::Gamma(power)) => TransferFunction::from_encoding_gamma(*power),
+        None if is_original => None,
+        None => Some(match sample_type {
+            SampleType::Uint => TransferFunction::Srgb,
+            SampleType::Float => TransferFunction::Linear,
+        }),
+    }
 }
 
 #[cfg(test)]
@@ -112,5 +159,18 @@ mod tests {
     #[test]
     fn a_file_cut_short_in_its_header_is_malformed() {
         assert!(matches!(probe(&RGB[..3]), Err(ImageError::Malformed(_))));
+    }
+
+    #[test]
+    fn the_transfer_function_is_the_one_the_decoder_gives() {
+        assert_eq!(probe(RGB).expect("the file is valid").transfer_function, Some(TransferFunction::Srgb));
+
+        let linear = JxlColorProfile::Simple(jxl::api::JxlColorEncoding::linear_srgb(false));
+        assert_eq!(transfer_function(true, SampleType::Uint, &linear), Some(TransferFunction::Linear));
+        // Only a file that was converted has a known function where its profile isn't one of the simple ones.
+        let icc = JxlColorProfile::Icc(Vec::new());
+        assert_eq!(transfer_function(true, SampleType::Uint, &icc), None);
+        assert_eq!(transfer_function(false, SampleType::Uint, &icc), Some(TransferFunction::Srgb));
+        assert_eq!(transfer_function(false, SampleType::Float, &icc), Some(TransferFunction::Linear));
     }
 }

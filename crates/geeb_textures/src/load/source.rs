@@ -1,10 +1,14 @@
 use geeb_core_files::path::Path;
 
-use crate::error::ImageId;
+use super::ImageId;
 
+/// Where an image's file comes from. Its format is recognised from its first bytes, whatever its name.
 #[derive(Debug, Clone, Copy)]
 pub enum ImageSource<'a> {
+    /// A whole file already in memory, such as one the cart made or built in.
     Bytes(&'a [u8]),
+
+    /// A file to read through the cart's files.
     Path(&'a Path),
 }
 

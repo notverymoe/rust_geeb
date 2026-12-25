@@ -12,7 +12,7 @@
 
 use std::{iter, ops::Range};
 
-use crate::probe::Orientation;
+use super::Orientation;
 
 /// Which of an image's pixels a decoded row starts at, and how far apart they are.
 #[derive(Debug, Clone, Copy)]
@@ -198,8 +198,8 @@ impl Walk {
 mod tests {
     use super::*;
     use crate::{
-        Format, TexMapRg,
         decode::util::PixelWriter,
+        load::{Format, TexMapRg},
         probe::{ChannelOrder, Channels},
     };
 
@@ -320,5 +320,9 @@ mod tests {
         let split =
             [Run { pixels: 0..4, start: (32 + 4) * 4, step: 4 }, Run { pixels: 4..8, start: (48 + 4) * 4, step: 4 }];
         assert_eq!(runs([4, 4], 4), split);
+
+        // A line that stops inside a tile.
+        let placement = Placement::new(Orientation::Upright, [8, 8], [4, 4], 4, 4);
+        assert_eq!(placement.runs(line, 6).map(|run| run.pixels).collect::<Vec<_>>(), [0..4, 4..6]);
     }
 }

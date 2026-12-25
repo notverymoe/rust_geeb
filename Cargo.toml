@@ -61,10 +61,15 @@ png = { version = "0.18.1", default-features = false }
 basisu = { version = "=0.1.0", default-features = false, features = ["std", "zstd"] }
 gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
 image-webp = { version = "0.2.5", default-features = false }
-jxl = { version = "0.8.0", default-features = false }
+# The SIMD features nearly halve decode times.
+jxl = { version = "0.8.0", default-features = false, features = ["all-simd"] }
 exr = { version = "1.74.3", default-features = false }
-zune-jpeg = { version = "0.5.17", default-features = false }
+zune-jpeg = { version = "0.5.17", default-features = false, features = ["std", "x86", "neon"] }
 ktx2 = { version = "0.5.0", default-features = false }
+# KTX2's two kinds of packing. ruzstd 0.9.1 is a floor: before it, a tiny
+# file could make it allocate gigabytes.
+ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 
 # Diagnostics only: the input script's format, RON read through serde.
 serde = { version = "1.0.230", default-features = false, features = ["std", "derive"] }

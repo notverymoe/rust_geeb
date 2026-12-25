@@ -15,8 +15,8 @@
 
 - **Pin in CI:** `wasm-bindgen-cli` exactly matching `=0.2.130`, and binaryen 133 (130's `-Oz` segfaulted).
 - **Rust 1.87+ enables** multivalue, mutable-globals, reference-types, sign-ext, nontrapping-fptoint and bulk-memory on wasm32. `wasm-opt` needs the matching `--enable-*` flag for each.
-- **The `wasm-release` profile** is in the root `Cargo.toml`. Still to measure: `opt-level` `"z"` against `"s"`.
-- **After the build:** `wasm-bindgen` for the web target, dropping the name and producers sections; then `wasm-opt -Oz` with `--converge`, stripping debug info and producers, with `--low-memory-unused` and the `--enable-*` flags above.
+- **The `wasm-release` profile** is in the root `Cargo.toml`. Its `opt-level = "z"` makes `geeb-textures` 2 to 7 times slower than 3, and a per-package override gets most of that back for 62 KB gzipped ([b3-claude.md](../milestones/b3-claude.md), 2026-12-25). Still to measure: `"s"`, and the rest of the engine.
+- **After the build:** `wasm-bindgen` for the web target, dropping the name and producers sections; then `wasm-opt -Oz` with `--converge`, stripping debug info and producers, with `--low-memory-unused` and the `--enable-*` flags above. Not `--all-features`: its output doesn't load in Chromium 159.
 - **Try:** `+simd128` (helps png and glam; every WebGPU browser has it) and `--gufa-optimizing` (slow).
 - **Nightly only, measure, don't adopt:** `-Zlocation-detail=none`, `-Zfmt-debug=none`, and `-Zbuild-std` with `panic = "immediate-abort"` (about 11% smaller in one report).
 - **Tools:** `twiggy`, `wasm-tools`, and `cargo-bloat` for native.

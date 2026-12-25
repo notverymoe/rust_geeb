@@ -2,7 +2,7 @@
 //!
 //! 1. [`RowConverter`] turns a row's samples into the texture's type. It leaves the channels alone.
 //! 2. [`PixelWriter`] puts the channels one image fills into the texture. It leaves the others alone, so several
-//!    images can fill the same texture.
+//!    images can fill the same texture. A [`Placement`] tells it where each pixel goes.
 //!
 //! Keeping them apart means each only has to know about one thing. The first cares about types and not channels,
 //! and the second about channels and not types, beyond how many bytes a sample is.
@@ -13,10 +13,9 @@ use std::sync::LazyLock;
 
 use half::{f16, slice::HalfFloatSliceExt};
 
-use super::placement::{Line, Placement};
-use crate::{
-    Format, TexMap, TexMapRgba,
-    probe::{ChannelOrder, Channels},
+use super::{
+    ChannelOrder, Channels, Format, TexMap, TexMapRgba,
+    placement::{Line, Placement},
 };
 
 /// The type of the samples a decoder gives.
@@ -24,7 +23,7 @@ use crate::{
 /// This is about what comes out of the decoder rather than what the file holds, which its header describes. PNG
 /// gives 8 bits for a 1-bit image, for example.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Samples {
+pub(crate) enum Samples {
     /// 0 to 255, standing for 0 to 1.
     U8,
     /// 0 to 65535, standing for 0 to 1.
@@ -36,7 +35,7 @@ pub(super) enum Samples {
 }
 
 /// Turns rows of samples into a texture's type.
-pub(super) struct RowConverter {
+pub(crate) struct RowConverter {
     from: Samples,
 
     /// How many bytes a sample of the texture is. 1 is an integer, and 2 and 4 are floats.
@@ -52,14 +51,14 @@ impl RowConverter {
     /// # Panics
     ///
     /// If the format is 8-bit and the samples aren't, which a load rejects from the header.
-    pub(super) fn new(from: Samples, format: Format) -> Self {
+    pub(crate) fn new(from: Samples, format: Format) -> Self {
         let to_bytes = format.sample_bytes();
         assert!(to_bytes > 1 || from == Samples::U8, "a load rejects {from:?} samples for an 8-bit format");
         Self { from, to_bytes, converted: Vec::new() }
     }
 
     /// Returns a row's samples in the texture's type. If they already are, it's the same row.
-    pub(super) fn convert<'a>(&'a mut self, row: &'a [u8]) -> &'a [u8] {
+    pub(crate) fn convert<'a>(&'a mut self, row: &'a [u8]) -> &'a [u8] {
         let out = &mut self.converted;
         out.clear();
 
@@ -133,7 +132,7 @@ static U8_TO_F16: LazyLock<[[u8; 2]; 256]> =
     LazyLock::new(|| std::array::from_fn(|value| f16::from_f32(unorm8(value as u8)).to_le_bytes()));
 
 /// Puts one image's channels into a texture's pixels.
-pub(super) struct PixelWriter {
+pub(crate) struct PixelWriter {
     /// What goes into each of the texture's channels, or `None` for one this image leaves alone.
     channels: [Option<ChannelValue>; 4],
 
@@ -165,7 +164,7 @@ impl PixelWriter {
     ///
     /// Channels that are always 0 aren't written, since the texture starts out as zeros. The first image writes the
     /// ones that are always 1.
-    pub(super) fn new(format: Format, image: u8, channels: Channels, order: ChannelOrder) -> Self {
+    pub(crate) fn new(format: Format, image: u8, channels: Channels, order: ChannelOrder) -> Self {
         let TexMapRgba { r, g, b, a } = format.mapping();
         let texture_channels = format.channels().count() as usize;
         let image_channels = channels.count() as usize;
@@ -191,7 +190,7 @@ impl PixelWriter {
     /// # Panics
     ///
     /// If any of them would be outside the texture.
-    pub(super) fn write_line(&self, texture: &mut [u8], placement: &Placement, line: Line, pixels: &[u8]) {
+    pub(crate) fn write_line(&self, texture: &mut [u8], placement: &Placement, line: Line, pixels: &[u8]) {
         for run in placement.runs(line, pixels.len() / self.image_pixel) {
             let pixels = &pixels[run.pixels.start * self.image_pixel..run.pixels.end * self.image_pixel];
             self.write(texture, run.start, run.step, pixels);
@@ -204,7 +203,7 @@ impl PixelWriter {
     /// # Panics
     ///
     /// If any of them would be outside the texture.
-    pub(super) fn write(&self, texture: &mut [u8], start: usize, step: isize, pixels: &[u8]) {
+    pub(crate) fn write(&self, texture: &mut [u8], start: usize, step: isize, pixels: &[u8]) {
         debug_assert!(pixels.len().is_multiple_of(self.image_pixel), "these are whole pixels");
         let is_side_by_side = step == self.texture_pixel as isize;
 
@@ -262,7 +261,6 @@ fn channel_value(source: TexMap, image: u8, channels: Channels, order: ChannelOr
         TexMap::R(_) | TexMap::G(_) | TexMap::B(_) if matches!(channels, Channels::Grey | Channels::GreyAlpha) => {
             Some(Sample(0))
         }
-        TexMap::R(_) if channels == Channels::Rg => Some(Sample(0)),
         TexMap::R(_) => Some(Sample(red)),
         TexMap::G(_) => Some(Sample(1)),
         // A colour the image doesn't have is 0.
@@ -281,7 +279,7 @@ fn channel_value(source: TexMap, image: u8, channels: Channels, order: ChannelOr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{TexMapR, TexMapRg};
+    use crate::load::{TexMapR, TexMapRg};
 
     const R8: Format = Format::R8Unorm(TexMapR::R);
     const R16F: Format = Format::R16Float(TexMapR::R);
@@ -345,6 +343,14 @@ mod tests {
         let mut converter = RowConverter::new(Samples::F32Le, R16F);
         let converted: Vec<f32> = halves(converter.convert(&row)).into_iter().map(f16::to_f32).collect();
         assert_eq!(converted, [0.0, 0.5, -2.0, largest, -largest, largest]);
+
+        // 16-bit integers, from either byte order.
+        for (from, row) in
+            [(Samples::U16Le, [0, 0, 0xFF, 0xFF, 0, 0x80]), (Samples::U16Be, [0, 0, 0xFF, 0xFF, 0x80, 0])]
+        {
+            let expected = [f16::ZERO, f16::ONE, f16::from_f32(32768.0 / 65535.0)];
+            assert_eq!(halves(RowConverter::new(from, R16F).convert(&row)), expected, "{from:?}");
+        }
 
         let row: Vec<u8> = [0.5, -2.0].into_iter().flat_map(|value| f16::from_f32(value).to_le_bytes()).collect();
         assert_eq!(floats(RowConverter::new(Samples::F16Le, R32F).convert(&row)), [0.5, -2.0]);
@@ -449,5 +455,15 @@ mod tests {
     #[should_panic(expected = "out of range")]
     fn a_pixel_before_the_texture_panics_rather_than_wrapping() {
         PixelWriter::new(R8, 0, Channels::Grey, ChannelOrder::Rgb).write(&mut [0; 4], 0, -1, &[1, 2]);
+    }
+
+    #[test]
+    fn channels_of_several_bytes_go_to_their_places() {
+        let pixels: Vec<u8> = (1..=6_u8).flat_map(|value| f32::from(value).to_le_bytes()).collect();
+        let format = Format::Rgba32Float(TexMapRgba::RGBA);
+        let rgb = written(format, 0, Channels::Rgb, ChannelOrder::Rgb, &pixels);
+        assert_eq!(floats(&rgb), [1., 2., 3., 1., 4., 5., 6., 1.]);
+        let bgr = written(format, 0, Channels::Rgb, ChannelOrder::Bgr, &pixels);
+        assert_eq!(floats(&bgr), [3., 2., 1., 1., 6., 5., 4., 1.]);
     }
 }

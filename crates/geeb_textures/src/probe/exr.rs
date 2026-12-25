@@ -23,22 +23,19 @@ use exr::{
     math::RoundingMode,
     meta::{
         BlockDescription, MetaData,
-        attribute::{LevelMode, SampleType as ExrSampleType},
+        attribute::{ChannelDescription, ChannelList, LevelMode, SampleType as ExrSampleType},
         compute_level_count,
         header::Header,
     },
 };
 
-use crate::probe::header::PixelEncoding;
-
-use super::{ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, SampleType};
+use super::{
+    ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, PixelEncoding, SampleType,
+    TransferFunction,
+};
 
 pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
-    let meta = MetaData::read_from_buffered(Cursor::new(data), false).map_err(|error| match error {
-        Error::NotSupported(feature) => ImageError::unsupported(feature),
-        Error::Invalid(reason) => ImageError::malformed(reason),
-        error => ImageError::malformed(error.to_string()),
-    })?;
+    let meta = MetaData::read_from_buffered(Cursor::new(data), false).map_err(image_error)?;
     let header = meta.headers.first().ok_or_else(|| ImageError::malformed("it has no header"))?;
 
     let (channels, bits_per_channel) = channels(header)?;
@@ -55,6 +52,7 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
             sample_type: SampleType::Float,
             channel_order: ChannelOrder::Rgb,
         }),
+        transfer_function: Some(TransferFunction::Linear),
         is_premultiplied: channels.alpha(),
         is_animated: false,
         mip_levels: mip_levels(header),
@@ -102,7 +100,7 @@ fn channels(header: &Header) -> Result<(Channels, u8), ImageError> {
             )));
         }
         (true, true, false) if !a => Channels::Rg,
-        // Any other mix is missing a colour channel, which its source fills in.
+        // All three, or a mix that's missing one, which is filled with 0 as it's decoded.
         _ => Channels::new(false, a),
     };
     Ok((channels, bits_per_channel))
@@ -131,6 +129,34 @@ fn mip_levels(header: &Header) -> u32 {
             log::warn!("Ignoring an OpenEXR image's extra levels: it's a ripmap, which scales each side separately");
             1
         }
+    }
+}
+
+/// Returns which of a pixel's samples a channel gives, in an image the probe found to have `channels`, or `None` for
+/// one that's skipped.
+pub(crate) fn sample_place(channel: &ChannelDescription, all: &ChannelList, channels: Channels) -> Option<usize> {
+    let is_float = |channel: &ChannelDescription| channel.sample_type != ExrSampleType::U32;
+    let is_grey = matches!(channels, Channels::Grey | Channels::GreyAlpha);
+    if !is_float(channel) {
+        return None;
+    }
+    match channel.name.as_slice() {
+        b"R" => Some(0),
+        // Red alone is taken for grey over luminance.
+        b"Y" if is_grey && !all.list.iter().any(|other| other.name.as_slice() == b"R" && is_float(other)) => Some(0),
+        b"G" => Some(1),
+        b"B" => Some(2),
+        b"A" => Some(channels.count() as usize - 1),
+        _ => None,
+    }
+}
+
+/// Returns the image's error for one of the decoder's.
+pub(crate) fn image_error(error: Error) -> ImageError {
+    match error {
+        Error::NotSupported(feature) => ImageError::unsupported(feature),
+        Error::Invalid(reason) => ImageError::malformed(reason),
+        error => ImageError::malformed(error.to_string()),
     }
 }
 
@@ -201,6 +227,8 @@ mod tests {
             (["R", "G", "B", "A"].as_slice(), Channels::Rgba),
             (&["R", "G", "B"], Channels::Rgb),
             (&["R", "G"], Channels::Rg),
+            // There's no RG with alpha, so it's RGB with no blue.
+            (&["R", "G", "A"], Channels::Rgba),
             (&["R"], Channels::Grey),
             (&["Y"], Channels::Grey),
             (&["Y", "A"], Channels::GreyAlpha),
