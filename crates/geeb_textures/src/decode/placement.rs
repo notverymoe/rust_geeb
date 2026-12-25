@@ -55,6 +55,9 @@ pub(crate) struct Placement {
 
     /// How many bytes a pixel of the texture is.
     pixel_bytes: usize,
+
+    /// How many of the stored rows have to be read to fill the texture.
+    rows: usize,
 }
 
 impl Placement {
@@ -73,14 +76,22 @@ impl Placement {
         let [tile_width, tile_height] = tile.map(|side| side as usize);
         let walk = Walk::new(orientation, stored_width, stored_height);
         let upright_width = if walk.next_column.x == 0 { stored_height } else { stored_width };
-        Self {
-            walk,
-            tile_width,
-            tile_height,
-            columns: upright_width / tile_width,
-            layers: layers as usize,
-            pixel_bytes: pixel_bytes as usize,
-        }
+        let columns = upright_width / tile_width;
+        let layers = layers as usize;
+
+        // Tiles are taken from the upright image's top left, so rows can only be left out at the end where they run away
+        // from there.
+        let rows = match walk.next_row {
+            Point { y: 1, .. } => layers.div_ceil(columns) * tile_height,
+            Point { x: 1, .. } => layers.min(columns) * tile_width,
+            Point { .. } => stored_height,
+        };
+        Self { walk, tile_width, tile_height, columns, layers, pixel_bytes: pixel_bytes as usize, rows }
+    }
+
+    /// Returns how many of the stored rows have to be read. Any after them only hold tiles that aren't taken.
+    pub(crate) const fn rows(&self) -> usize {
+        self.rows
     }
 
     /// Returns the runs of a line of `count` pixels, one for each tile it crosses, without those in skipped tiles.
@@ -246,15 +257,21 @@ mod tests {
         let [tile_width, tile_height] = tile.map(|side| side as usize);
         let mut texture = vec![0; layers as usize * tile_width * tile_height * 2];
         let mut pixels_written = 0;
+        let mut rows_used = 0;
         for (line, count) in lines(width, height, is_interlaced) {
             let columns = (0..count).map(|index| line.first_column + index * line.spacing);
             let pixels: Vec<u8> = columns.flat_map(|column| [column as u8, line.row as u8]).collect();
-            pixels_written += placement.runs(line, count).map(|run| run.pixels.len()).sum::<usize>();
+            let used = placement.runs(line, count).map(|run| run.pixels.len()).sum::<usize>();
+            pixels_written += used;
+            if used > 0 {
+                rows_used = rows_used.max(line.row + 1);
+            }
             writer.write_line(&mut texture, &placement, line, &pixels);
         }
 
         // As many pixels are written as there are, and all of them are right, so none was written twice.
         assert_eq!(pixels_written * 2, texture.len());
+        assert_eq!(placement.rows(), rows_used, "{orientation:?} {tile:?} {grid:?} {layers}");
         for row in 0..height {
             for column in 0..width {
                 let Point { x, y } = placement.walk.position(column, row);
@@ -274,7 +291,8 @@ mod tests {
             for (tile_width, tile_height) in (1..6).flat_map(|width| (1..6).map(move |height| (width, height))) {
                 for (columns, rows) in (1..4).flat_map(|columns| (1..4).map(move |rows| (columns, rows))) {
                     // With and without a tile at the end that isn't taken.
-                    for layers in [columns * rows, (columns * rows - 1).max(1)] {
+                    // And with only the first row of them, and only the first.
+                    for layers in [columns * rows, (columns * rows - 1).max(1), columns, 1] {
                         for is_interlaced in [false, true] {
                             check(orientation, [tile_width, tile_height], [columns, rows], layers, is_interlaced);
                         }

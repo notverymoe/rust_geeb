@@ -135,7 +135,8 @@ mod tests {
 
     /// WebGPU's default limits.
     const LIMITS: Limits = Limits {
-        max_image_decode_bytes: Limits::DEFAULT_MAX_IMAGE_DECODE_BYTES,
+        max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
+        max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
         max_texture_array_layers: Some(256),
         max_texture_dimension_1d: Some(8192),
         max_texture_dimension_2d: Some(8192),

@@ -58,7 +58,24 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
         mip_levels: mip_levels(header),
         mips_halve_depth: false,
         supercompression: None,
+        // Unpacking a block takes a few copies of it.
+        transient_bytes: block_bytes(header)
+            .saturating_mul(4)
+            .max(ImageHeaderInfo::row_bytes(header.layer_size.width() as u32, channels)),
     })
+}
+
+/// Returns how large a block is once it's unpacked, with every channel the file has.
+fn block_bytes(header: &Header) -> u64 {
+    let (width, height) = (header.layer_size.width(), header.layer_size.height());
+    let (block_width, block_height) = match header.blocks {
+        // Tiles at the edges are cut off there.
+        BlockDescription::Tiles(tiles) => (tiles.tile_size.width().min(width), tiles.tile_size.height().min(height)),
+        BlockDescription::ScanLines => (width, header.compression.scan_lines_per_block().min(height)),
+    };
+    [block_width, block_height, header.channels.bytes_per_pixel]
+        .into_iter()
+        .fold(1, |bytes, part| bytes.saturating_mul(part as u64))
 }
 
 /// Returns which colour channels there are, and the bits of the widest.
@@ -240,6 +257,13 @@ mod tests {
             assert_eq!(header.channels, channels, "{names:?}");
             assert_eq!(header.is_premultiplied, names.contains(&"A"), "{names:?}");
         }
+    }
+
+    #[test]
+    fn a_decode_takes_a_block_with_every_channel_in_it() {
+        // A tile that's cut off at the image's 3 by 2, with a channel that's skipped as well.
+        let header = with_channels(vec![("R", half(6)), ("Z", FlatSamples::F32(vec![1.0; 6]))]);
+        assert_eq!(header.expect("the file is valid").transient_bytes, 3 * 2 * (2 + 4) * 4);
     }
 
     #[test]

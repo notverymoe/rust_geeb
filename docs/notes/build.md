@@ -15,9 +15,11 @@
 
 - **Pin in CI:** `wasm-bindgen-cli` exactly matching `=0.2.130`, and binaryen 133 (130's `-Oz` segfaulted).
 - **Rust 1.87+ enables** multivalue, mutable-globals, reference-types, sign-ext, nontrapping-fptoint and bulk-memory on wasm32. `wasm-opt` needs the matching `--enable-*` flag for each.
-- **The `wasm-release` profile** is in the root `Cargo.toml`. Its `opt-level = "z"` makes `geeb-textures` 2 to 7 times slower than 3, and a per-package override gets most of that back for 62 KB gzipped ([b3-claude.md](../milestones/b3-claude.md), 2026-12-25). Still to measure: `"s"`, and the rest of the engine.
+- **The `wasm-release` profile** is in the root `Cargo.toml`, at `opt-level = 3` for everything: `"z"` makes texture decoding 2 to 7 times slower ([b3-claude.md](../milestones/b3-claude.md)). After `wasm-opt`, 3 adds 38 KiB gzipped to `diagnostics` (281 to 319) and 48 to `shadows` (1373 to 1421), measured 2026-12-25. `wasm-opt`'s `-Oz` takes none of the speed back, and `-O3` is no smaller or faster.
 - **After the build:** `wasm-bindgen` for the web target, dropping the name and producers sections; then `wasm-opt -Oz` with `--converge`, stripping debug info and producers, with `--low-memory-unused` and the `--enable-*` flags above. Not `--all-features`: its output doesn't load in Chromium 159.
-- **Try:** `+simd128` (helps png and glam; every WebGPU browser has it) and `--gufa-optimizing` (slow).
+- **`+simd128` is on** in `.cargo/config.toml`, since every WebGPU browser has it. JPEG decodes 1.8 times faster and JPEG XL 2.4, lossy WebP 8%, and PNG the same. It adds 28 KiB gzipped with every decoder in, and nothing measurable to the carts (2026-12-25). A `RUSTFLAGS` variable replaces it rather than adding to it. `wasm-opt` needs `--enable-simd`.
+- **Nightly SIMD features gain nothing:** `png`'s `unstable` and `zune-jpeg`'s `portable_simd` were within noise natively and in both browsers, at 2048² (nightly of 2026-12-21, checked 2026-12-25). Nor does `target-cpu` for decoding: `x86-64-v3` was about 11% faster for Radiance and progressive JPEG, and under 4% for the rest.
+- **Try:** `--gufa-optimizing` (slow).
 - **Nightly only, measure, don't adopt:** `-Zlocation-detail=none`, `-Zfmt-debug=none`, and `-Zbuild-std` with `panic = "immediate-abort"` (about 11% smaller in one report).
 - **Tools:** `twiggy`, `wasm-tools`, and `cargo-bloat` for native.
 

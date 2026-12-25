@@ -49,6 +49,16 @@ pub(crate) fn probe(mut data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
     };
     let alpha = info.extra_channels.iter().find(|channel| channel.ec_type == ExtraChannel::Alpha);
     let (width, height) = info.size;
+    let channels = Channels::new(profile.channels() == 1, alpha.is_some());
+    let pixels = (width as u64).saturating_mul(height as u64);
+    // A lossy image's coarse version and settings, which cover all of it. Measured, at about one and a half a pixel.
+    let lossy_bytes = if info.uses_original_profile { 0 } else { pixels.saturating_mul(3) / 2 };
+    // What `decode::jxl` asks for, all of it at once.
+    let sample_bytes = match (sample_type, bits_per_channel) {
+        (SampleType::Uint, ..=8) => 1,
+        (SampleType::Uint, ..=16) => 2,
+        _ => 4,
+    };
 
     Ok(ImageHeaderInfo {
         kind: ImageKind::JpegXl,
@@ -56,7 +66,7 @@ pub(crate) fn probe(mut data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
         height: height as u32,
         depth: 1,
         orientation: Orientation::Upright,
-        channels: Channels::new(profile.channels() == 1, alpha.is_some()),
+        channels,
         encoding: Encoding::Pixels(PixelEncoding {
             bits_per_channel: bits_per_channel as u8,
             sample_type,
@@ -68,6 +78,7 @@ pub(crate) fn probe(mut data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
         mip_levels: 1,
         mips_halve_depth: false,
         supercompression: None,
+        transient_bytes: pixels.saturating_mul(u64::from(channels.count()) * sample_bytes).saturating_add(lossy_bytes),
     })
 }
 

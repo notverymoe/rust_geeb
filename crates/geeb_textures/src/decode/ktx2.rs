@@ -5,14 +5,15 @@
 //! texture, unless the file's only image is a sheet that's cut into layers.
 //!
 //! A level can be packed on its own, with Zstandard or zlib. It's unpacked as its rows are read, so only what the
-//! packing refers back to is kept: 32 KiB for zlib, and up to 128 MiB for Zstandard, though usually 8 or less.
+//! packing refers back to is kept: 32 KiB for zlib, and for Zstandard as much as the file says, usually 8 MiB or less,
+//! which the probe counts.
 
 use std::io::Read;
 
 use flate2::read::ZlibDecoder;
 use geeb_core_jobs::yield_if_due;
 use ktx2::Reader;
-use ruzstd::decoding::StreamingDecoder;
+use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
 
 use crate::{
     load::shape::TextureShape,
@@ -49,7 +50,7 @@ pub(crate) async fn decode(
         let halve = |side: u32| (side >> level).max(1);
         let [width, height] = [header.width, header.height].map(halve);
         let row_data = &mut row_data[..width as usize * pixel_bytes];
-        let mut rows = unpack(file_level.data, header.supercompression)?;
+        let mut rows = LevelReader::new(file_level.data, header.supercompression)?;
 
         let (level_dst, rest) = dst.split_at_mut(shape.level_bytes(level, format) as usize);
         dst = rest;
@@ -58,7 +59,8 @@ pub(crate) async fn decode(
         let image_bytes = [tile[0], tile[1], layers, format.pixel_bytes()].map(|part| part as usize).iter().product();
         let mut images_left = if header.mips_halve_depth { halve(header.depth) } else { header.depth };
         for image_dst in level_dst.chunks_exact_mut(image_bytes) {
-            for row in 0..height as usize {
+            for row in 0..placement.rows() {
+                rows.fill().await.map_err(|error| unreadable(level, &error))?;
                 rows.read_exact(row_data).map_err(|error| unreadable(level, &error))?;
                 let line = Line { row, first_column: 0, spacing: 1 };
                 writer.write_line(image_dst, &placement, line, converter.convert(row_data));
@@ -67,12 +69,9 @@ pub(crate) async fn decode(
             images_left -= 1;
         }
 
-        // A level that goes on is as wrong as a short one, and zlib only checks its checksum at the end.
-        if images_left == 0 {
-            let extra = rows.read(&mut [0]).map_err(|error| unreadable(level, &error))?;
-            if extra > 0 {
-                return Err(ImageError::malformed(format!("its mip level {level} holds more than its size")));
-            }
+        // Only a level that was read to its end can be checked there.
+        if images_left == 0 && placement.rows() == height as usize {
+            rows.finish(level)?;
         }
     }
     Ok(())
@@ -83,18 +82,83 @@ fn unreadable(level: u32, error: &std::io::Error) -> ImageError {
     ImageError::malformed(format!("its mip level {level} can't be read: {error}"))
 }
 
-/// Returns a reader of a level's pixels.
-fn unpack<'a>(
-    level: &'a [u8],
-    supercompression: Option<Supercompression>,
-) -> Result<Box<dyn Read + Send + 'a>, ImageError> {
-    Ok(match supercompression {
-        None => Box::new(level),
-        Some(Supercompression::Zlib) => Box::new(ZlibDecoder::new(level)),
-        Some(Supercompression::Zstd) => {
-            Box::new(StreamingDecoder::new(level).map_err(|error| ImageError::malformed(error.to_string()))?)
+/// Reads a level's pixels.
+enum LevelReader<'a> {
+    Plain(&'a [u8]),
+    Zlib(ZlibDecoder<&'a [u8]>),
+    /// With the packed data it hasn't used yet.
+    Zstd(Box<FrameDecoder>, &'a [u8]),
+}
+
+impl Read for LevelReader<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Plain(level) => level.read(buffer),
+            Self::Zlib(decoder) => decoder.read(buffer),
+            Self::Zstd(decoder, packed) => {
+                while decoder.can_collect() == 0 && !decoder.is_finished() {
+                    unpack_block(decoder, packed)?;
+                }
+                decoder.read(buffer)
+            }
         }
-    })
+    }
+}
+
+impl<'a> LevelReader<'a> {
+    /// Returns a reader of a level's pixels.
+    fn new(level: &'a [u8], supercompression: Option<Supercompression>) -> Result<Self, ImageError> {
+        Ok(match supercompression {
+            None => Self::Plain(level),
+            Some(Supercompression::Zlib) => Self::Zlib(ZlibDecoder::new(level)),
+            Some(Supercompression::Zstd) => {
+                let mut packed = level;
+                let mut decoder = FrameDecoder::new();
+                // The probe has counted what the frame refers back to, so the load's limit decides rather than the
+                // decoder's.
+                decoder.set_max_window_size(usize::MAX as u64);
+                decoder.init(&mut packed).map_err(|error| ImageError::malformed(error.to_string()))?;
+                Self::Zstd(Box::new(decoder), packed)
+            }
+        })
+    }
+
+    /// Unpacks until there's something to read.
+    ///
+    /// Zstandard gives nothing until it has all that the frame can refer back to, which is often 8 MiB. Reading would
+    /// do that in one go, so this does it first, a block of up to 128 KiB at a time.
+    async fn fill(&mut self) -> std::io::Result<()> {
+        if let Self::Zstd(decoder, packed) = self {
+            while decoder.can_collect() == 0 && !decoder.is_finished() {
+                unpack_block(decoder, packed)?;
+                yield_if_due().await;
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks the end of a level whose pixels have all been read.
+    fn finish(mut self, level: u32) -> Result<(), ImageError> {
+        // A level that goes on is as wrong as a short one. Reading past the end is also when zlib checks its checksum.
+        let extra = self.read(&mut [0]).map_err(|error| unreadable(level, &error))?;
+        if extra > 0 {
+            return Err(ImageError::malformed(format!("its mip level {level} holds more than its size")));
+        }
+        // The decoder works out Zstandard's, but leaves comparing it to its caller. Not every file has one.
+        if let Self::Zstd(decoder, _) = &self
+            && let Some(expected) = decoder.get_checksum_from_data()
+            && decoder.get_calculated_checksum() != Some(expected)
+        {
+            return Err(ImageError::malformed(format!("its mip level {level} doesn't match its checksum")));
+        }
+        Ok(())
+    }
+}
+
+/// Unpacks the next block of a Zstandard frame.
+fn unpack_block(decoder: &mut FrameDecoder, packed: &mut &[u8]) -> std::io::Result<()> {
+    decoder.decode_blocks(packed, BlockDecodingStrategy::UptoBlocks(1)).map_err(std::io::Error::other)?;
+    Ok(())
 }
 
 /// Returns the type of a file's samples, which the probe has checked is one of these.
@@ -129,7 +193,8 @@ mod tests {
     /// Loads a file.
     fn loaded(file: &[u8], target: Target, format: Format) -> Result<TextureLoad, TextureLoadError> {
         let limits = Limits {
-            max_image_decode_bytes: Limits::DEFAULT_MAX_IMAGE_DECODE_BYTES,
+            max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
+            max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
             max_texture_array_layers: None,
             max_texture_dimension_1d: None,
             max_texture_dimension_2d: None,
@@ -267,5 +332,22 @@ mod tests {
         assert!(!is_malformed(3, packed.clone()));
         *packed.last_mut().expect("it isn't empty") ^= 1;
         assert!(is_malformed(3, packed));
+        // Zstandard's is the last thing in the file too.
+        let mut packed = compress_to_vec(&pixels[..], CompressionLevel::Fastest);
+        assert!(!is_malformed(2, packed.clone()));
+        *packed.last_mut().expect("it isn't empty") ^= 1;
+        assert!(is_malformed(2, packed));
+    }
+
+    #[test]
+    fn only_the_rows_of_the_tiles_that_are_taken_are_read() {
+        // Two tiles over each other, with the second one's half missing.
+        let pixels = level(0, [4, 8, 1]);
+        let file = File { size: [4, 8, 0], scheme: 3, ..RGBA8 };
+        let whole = zlib(&pixels[..pixels.len() / 2]);
+        let data = file.with_levels(&[whole]);
+        let tiles = Tiling::tiles_of_size(4, 4);
+        assert_eq!(bytes(&data, Target::D2Array(tiles.first(1)), RGBA)[..], pixels[..pixels.len() / 2]);
+        assert!(loaded(&data, Target::D2Array(tiles), RGBA).is_err());
     }
 }

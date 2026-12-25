@@ -107,7 +107,8 @@ mod tests {
         headers: &[ImageHeaderInfo],
     ) -> Result<AlphaMode, TextureLoadError> {
         let sources = vec![ImageSource::Bytes(&[]); headers.len()];
-        AlphaMode::resolve(required, mapping, headers, &ImageSources::try_new(&sources))
+        let sources = ImageSources::try_new(&sources).expect("a pack has 1 to 4 images");
+        AlphaMode::resolve(required, mapping, headers, &sources)
     }
 
     /// Returns whether `result` is the error for the image at `index` having the `found` mode.

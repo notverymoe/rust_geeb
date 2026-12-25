@@ -19,20 +19,23 @@ pub(crate) struct ImageSources<'a> {
 
 impl<'a> ImageSources<'a> {
     pub(crate) const fn new<const N: usize>(data_in: [ImageSource<'a>; N]) -> Self {
-        const { assert!(N >= 1 && N <= 4, "ImageSource takes 1 to 4 sources") };
-        Self::try_new(&data_in)
+        const { assert!(N >= 1 && N <= 4, "a load takes 1 to 4 images") };
+        Self::try_new(&data_in).expect("the number was checked as it was compiled")
     }
 
-    pub(crate) const fn try_new(data_in: &[ImageSource<'a>]) -> Self {
+    /// Returns the images, or `None` if there aren't one to four.
+    pub(crate) const fn try_new(data_in: &[ImageSource<'a>]) -> Option<Self> {
         let len = data_in.len();
-        assert!(len >= 1 && len <= 4, "ImageSource takes 1 to 4 sources");
+        if len < 1 || len > 4 {
+            return None;
+        }
         let mut data: [ImageSource<'a>; 4] = [const { ImageSource::Bytes(&[]) }; 4];
         let mut i = 0;
         while i < len {
             data[i] = data_in[i];
             i += 1;
         }
-        Self { data, len }
+        Some(Self { data, len })
     }
 
     /// Returns the initialised images as a slice.

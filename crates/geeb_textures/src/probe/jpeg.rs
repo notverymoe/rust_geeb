@@ -43,13 +43,28 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
         return Err(ImageError::unsupported(format!("it's a {}-bit JPEG", info.pixel_density)));
     }
 
+    let channels = Channels::new(info.components == 1, false);
+    let mut transient_bytes = ImageHeaderInfo::row_bytes(info.width.into(), channels);
+    // Pixels that depend on more than one scan are kept as coefficients until the last, all of them at once.
+    let read = decoder.inner_reader().position().map_or(0, |position| position as usize);
+    let is_whole_scan = scan_components(&data[..read.min(data.len())]) == Some(info.components);
+    if info.sof.is_progressive() || !is_whole_scan {
+        // They're 32-bit in a baseline file. A progressive one's are 16-bit, with a copy to undo a scan that's cut short.
+        let coefficient_bytes = 4;
+        // There's no layout if its size doesn't even fit a `usize`.
+        transient_bytes = decoder
+            .raw_output()
+            .layout()
+            .map_or(u64::MAX, |planes| planes.iter().map(|plane| plane.byte_size as u64 * coefficient_bytes).sum());
+    }
+
     Ok(ImageHeaderInfo {
         kind: ImageKind::Jpeg,
         width: info.width.into(),
         height: info.height.into(),
         depth: 1,
         orientation: info.exif_data.as_deref().map_or(Orientation::Upright, exif::orientation),
-        channels: Channels::new(info.components == 1, false),
+        channels,
         encoding: Encoding::Pixels(PixelEncoding {
             bits_per_channel: 8,
             sample_type: SampleType::Uint,
@@ -61,6 +76,16 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
         mip_levels: 1,
         mips_halve_depth: false,
         supercompression: None,
+        transient_bytes,
+    })
+}
+
+/// Returns how many components are in the scan whose header `headers` ends with, or `None` if it doesn't end with one.
+fn scan_components(headers: &[u8]) -> Option<u8> {
+    // The marker, the length, which counts itself, the number of components, two bytes for each, and three more.
+    (1..=4).find(|&count| {
+        let start = [0xFF, 0xDA, 0, 6 + 2 * count, count];
+        headers.len().checked_sub(8 + 2 * usize::from(count)).is_some_and(|at| headers[at..].starts_with(&start))
     })
 }
 
@@ -120,6 +145,26 @@ mod tests {
     fn the_formats_largest_size_is_accepted() {
         let header = probe(&file(u16::MAX, u16::MAX, 3, None)).expect("the load's limits are checked later");
         assert_eq!((header.width, header.height), (65535, 65535));
+    }
+
+    #[test]
+    fn a_decode_takes_a_row_unless_it_needs_every_scan_first() {
+        let transient_bytes = |file: &[u8]| probe(file).expect("the file is valid").transient_bytes;
+        let baseline = file(64, 32, 3, None);
+        assert_eq!(transient_bytes(&baseline), 64 * 3 * 4);
+        assert_eq!(transient_bytes(&file(64, 32, 1, None)), 64 * 4);
+
+        let mut progressive = baseline.clone();
+        let frame = progressive.windows(2).position(|marker| marker == [0xFF, 0xC0]).expect("it has a frame header");
+        progressive[frame + 1] = 0xC2;
+        let range = progressive.len() - 3;
+        progressive[range..].copy_from_slice(&[0, 0, 0]);
+        assert_eq!(transient_bytes(&progressive), 64 * 32 * 3 * 4);
+
+        // A baseline file whose first scan only has one of its three components.
+        let scan = baseline.windows(2).position(|marker| marker == [0xFF, 0xDA]).expect("it has a scan");
+        let separate = [&baseline[..scan], &segment(0xDA, &[1, 1, 0, 0, 63, 0])].concat();
+        assert_eq!(transient_bytes(&separate), 64 * 32 * 3 * 4);
     }
 
     #[test]

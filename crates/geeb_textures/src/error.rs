@@ -67,9 +67,14 @@ pub enum InvalidRequestReason {
     #[error("{0} is premultiplied by its own alpha, so its colour can't be combined with any other colour or alpha")]
     MixedAlpha(ImageId),
 
-    /// The resulting image is too large to store
-    #[error("Image requires more bytes than can fit in the address space, requires: {0}")]
+    /// Its texture, or decoding an image for it, takes this many bytes, which is more than the platform can allocate. It
+    /// only happens where a byte limit was raised past that, which on web is 2 GiB.
+    #[error("it needs {0} bytes at once, which is more than this platform can allocate")]
     TooLarge(u64),
+
+    /// It was given this many images, and a load takes one to four.
+    #[error("it was given {0} images, and a load takes 1 to 4")]
+    ImageCount(usize),
 }
 
 /// What about an image isn't supported.
@@ -160,10 +165,24 @@ pub enum UnsupportedReason {
     /// The texture would take more memory than the load allows, all its mip levels included.
     #[error(
         "it makes a texture of {bytes} bytes, and the limit is {limit}; \
-         `Limits::with_max_image_decode_bytes` changes it"
+         `Limits::with_max_texture_bytes` changes it"
     )]
     TooManyBytes {
         /// How many it would take.
+        bytes: u64,
+
+        /// The most the load allows.
+        limit: u64,
+    },
+
+    /// Decoding it takes more memory on top of the texture than the load allows, however little of it the texture takes.
+    /// WebP, JPEG XL, and progressive or multi-scan JPEG are decoded whole, and the rest a row or a block at a time.
+    #[error(
+        "decoding it takes about {bytes} bytes besides the texture, and the limit is {limit}; \
+         `Limits::with_max_transient_bytes` changes it"
+    )]
+    TooManyTransientBytes {
+        /// About how many it takes.
         bytes: u64,
 
         /// The most the load allows.

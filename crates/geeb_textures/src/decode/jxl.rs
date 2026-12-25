@@ -60,6 +60,7 @@ pub(crate) async fn decode(
 
     let height = header.height as usize;
     let row_bytes = header.width as usize * color_type.samples_per_pixel() * data_format.bytes_per_sample();
+    debug_assert!((row_bytes * height) as u64 <= header.transient_bytes, "the probe has counted this");
     let mut memory = vec![0; row_bytes * height + OUTPUT_ALIGNMENT];
     let start = memory.as_ptr().align_offset(OUTPUT_ALIGNMENT);
     let image = &mut memory[start..][..row_bytes * height];
@@ -73,7 +74,7 @@ pub(crate) async fn decode(
 
     let mut converter = RowConverter::new(samples, format);
     let writer = PixelWriter::new(format, index, header.channels, ChannelOrder::Rgb);
-    for (row, pixels) in image.chunks_exact(row_bytes).enumerate() {
+    for (row, pixels) in image.chunks_exact(row_bytes).take(placement.rows()).enumerate() {
         let line = Line { row, first_column: 0, spacing: 1 };
         writer.write_line(dst, &placement, line, converter.convert(pixels));
         yield_if_due().await;

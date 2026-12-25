@@ -21,7 +21,11 @@ bitflags::bitflags! {
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     /// The most bytes a texture can take, all its layers and mip levels included.
-    pub max_image_decode_bytes: u64,
+    pub max_texture_bytes: u64,
+
+    /// The most bytes that decoding an image can take on top of its file and the texture, until it's done. It's worked
+    /// out from the image's header, so it's close rather than exact.
+    pub max_transient_bytes: u64,
 
     /// The most layers a 2D array can have.
     pub max_texture_array_layers: Option<u32>,
@@ -40,11 +44,16 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// The most bytes a texture can take unless a cart changes it: 1 GiB, since a web build can only address 4.
-    pub const DEFAULT_MAX_IMAGE_DECODE_BYTES: u64 = 1_073_741_824;
+    /// The most bytes a texture can take unless a cart changes it: 1 GiB. A web build can address 4 in all, and
+    /// allocate 2 at once.
+    pub const DEFAULT_MAX_TEXTURE_BYTES: u64 = 1_073_741_824;
+
+    /// The most bytes that decoding an image can take unless a cart changes it: 1 GiB, which leaves a web build half of
+    /// its memory with a texture at its limit as well.
+    pub const DEFAULT_MAX_TRANSIENT_BYTES: u64 = 1_073_741_824;
 
     /// Takes the limits off dimensions and layers, for images that stay on the CPU, such as a heightmap read for
-    /// collision. The byte limit still applies.
+    /// collision. The byte limits still apply.
     #[must_use]
     pub const fn with_unlimited_dimensions(self) -> Self {
         Self {
@@ -58,13 +67,23 @@ impl Limits {
 
     /// Sets the most bytes a texture can take, all its layers and mip levels included.
     #[must_use]
-    pub const fn with_max_image_decode_bytes(self, max_image_decode_bytes: u64) -> Self {
-        Self { max_image_decode_bytes, ..self }
+    pub const fn with_max_texture_bytes(self, max_texture_bytes: u64) -> Self {
+        Self { max_texture_bytes, ..self }
+    }
+
+    /// Sets the most bytes that decoding an image can take on top of its file and the texture.
+    ///
+    /// Most formats only need a row or a block, however large the image, and packed KTX2 what its packing refers back
+    /// to. WebP, JPEG XL and progressive JPEG need the whole image, even if a [`Tiling`](crate::Tiling) takes its first
+    /// few tiles, so a large sheet of those can need this raised.
+    #[must_use]
+    pub const fn with_max_transient_bytes(self, max_transient_bytes: u64) -> Self {
+        Self { max_transient_bytes, ..self }
     }
 }
 
 impl From<&wgpu::Device> for Limits {
-    /// Returns the device's own limits and formats, with the default byte limit.
+    /// Returns the device's own limits and formats, with the default byte limits.
     fn from(device: &wgpu::Device) -> Self {
         const FEATURE_MAP: [(wgpu::FeaturesWebGPU, CompressionSupport); 3] = [
             (wgpu::FeaturesWebGPU::TEXTURE_COMPRESSION_BC, CompressionSupport::BC),
@@ -80,7 +99,8 @@ impl From<&wgpu::Device> for Limits {
 
         let limits = device.limits();
         Self {
-            max_image_decode_bytes: Self::DEFAULT_MAX_IMAGE_DECODE_BYTES,
+            max_texture_bytes: Self::DEFAULT_MAX_TEXTURE_BYTES,
+            max_transient_bytes: Self::DEFAULT_MAX_TRANSIENT_BYTES,
             max_texture_array_layers: Some(limits.max_texture_array_layers),
             max_texture_dimension_1d: Some(limits.max_texture_dimension_1d),
             max_texture_dimension_2d: Some(limits.max_texture_dimension_2d),
@@ -97,7 +117,8 @@ mod tests {
     #[test]
     fn unlimited_dimensions_leave_the_byte_cap() {
         let limits = Limits {
-            max_image_decode_bytes: 5,
+            max_texture_bytes: 5,
+            max_transient_bytes: 6,
             max_texture_array_layers: Some(1),
             max_texture_dimension_1d: Some(2),
             max_texture_dimension_2d: Some(3),
@@ -107,7 +128,7 @@ mod tests {
         let unlimited = limits.with_unlimited_dimensions();
         assert_eq!((unlimited.max_texture_array_layers, unlimited.max_texture_dimension_1d), (None, None));
         assert_eq!((unlimited.max_texture_dimension_2d, unlimited.max_texture_dimension_3d), (None, None));
-        assert_eq!(unlimited.max_image_decode_bytes, 5);
+        assert_eq!((unlimited.max_texture_bytes, unlimited.max_transient_bytes), (5, 6));
         assert_eq!(unlimited.compressed_formats.bits(), CompressionSupport::BC.bits());
     }
 }

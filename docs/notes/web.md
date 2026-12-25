@@ -83,6 +83,15 @@ Checked 2026-12-20.
 - **itch.io** runs HTML games in an iframe from `html-classic.itch.zone` (2025), apparently one origin for every game, so they share its storage quota.
 - **Open:** does Firefox count bytes or UTF-16 units? Does Brave's ephemeral storage cover OPFS (expected, since it covers a third-party frame's storage generally)? Can the Storage Access API unpartition non-cookie storage in Chrome, Firefox and Brave?
 
+## Memory64, not worth it
+
+Checked 2026-12-25. Its only gain is more than 4 GiB of memory, up to 16 in browsers.
+
+- **The browsers have it:** a 16 GiB memory grows in both Chromium 159 and Firefox 162, tried headless.
+- **It's slower,** since engines can't drop bounds checks as they do for 32-bit addresses. Mozilla measured 32-bit about 17% faster on one machine, and [SpiderMonkey's advice](https://spidermonkey.dev/blog/2025/01/15/is-memory64-actually-worth-using.html) is to use it only for more than 4 GiB.
+- **Rust isn't ready:** `wasm64-unknown-unknown` is tier 3, untested by the project, and has no prebuilt std, so it needs nightly. wasm-bindgen 0.2.130 has code for it, but SIMD intrinsics there are still unstable.
+- **Instead, for memory:** upload a large set of textures in parts, dropping each before the next, since wasm memory never shrinks.
+
 ## Threads, later
 
 Web builds are single-threaded. A threaded build could come later as an opt-in second web build behind a feature, never the only one. Worked through on 2026-12-15, not tried; re-check the toolchain before starting.

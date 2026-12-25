@@ -21,4 +21,5 @@ pub(crate) const IMAGE: ImageHeaderInfo = ImageHeaderInfo {
     mip_levels: 1,
     mips_halve_depth: false,
     supercompression: None,
+    transient_bytes: 16,
 };

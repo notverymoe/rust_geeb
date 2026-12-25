@@ -39,6 +39,7 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
         mip_levels: 1,
         mips_halve_depth: false,
         supercompression: None,
+        transient_bytes: ImageHeaderInfo::row_bytes(header.width, Channels::Rgb),
     })
 }
 

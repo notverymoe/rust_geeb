@@ -40,7 +40,9 @@ pub(crate) async fn decode<R: BufRead + Seek>(
 
     let pattern = if reader.info().interlaced { PATTERN.as_slice() } else { [((0, 0), (1, 1))].as_slice() };
 
-    for (offset, spacing) in pattern {
+    for (pass, (offset, spacing)) in pattern.iter().enumerate() {
+        // The passes before the last each cover the whole image, so all of their rows are in the way of the next.
+        let is_last = pass + 1 == pattern.len();
         let count =
             (width.saturating_sub(offset.0).div_ceil(spacing.0), height.saturating_sub(offset.1).div_ceil(spacing.1));
 
@@ -49,6 +51,9 @@ pub(crate) async fn decode<R: BufRead + Seek>(
         }
 
         for row in 0..count.1 {
+            if is_last && offset.1 + row * spacing.1 >= placement.rows() {
+                break;
+            }
             let pixels = reader
                 .next_row()
                 .map_err(|e| ImageError::malformed(e.to_string()))?
@@ -221,6 +226,28 @@ mod tests {
         let halves = decoded(&deep, Format::R16Float(TexMapR::R), [2, 1]).expect("the file is valid");
         let expected = [f16::from_f32(32768.0 / 65535.0), f16::ONE].map(f16::to_le_bytes).concat();
         assert_eq!(halves, expected);
+    }
+
+    #[test]
+    fn the_first_few_tiles_do_not_need_the_rows_after_them() {
+        // Two 8 by 8 tiles over each other, of which the first is taken.
+        let first = |file: &[u8], orientation| {
+            let mut texture = vec![0; 8 * 8];
+            let placement = Placement::new(orientation, [8, 16], [8, 8], 1, 1);
+            {
+                let mut decode = pin!(decode(&mut texture, Cursor::new(file), R8, placement, 0));
+                while poll_once(decode.as_mut()).map(|result| result.expect("the file is valid")).is_none() {}
+            }
+            texture
+        };
+        let pixels: Vec<u8> = (0..16).flat_map(|row| (0..8).map(move |column| row * 16 + column)).collect();
+        let flat = file([8, 16], png::ColorType::Grayscale, png::BitDepth::Eight, &pixels);
+        for file in [flat, interlaced([8, 16])] {
+            assert_eq!(first(&file, Orientation::Upright), pixels[..64]);
+            // Upside down, the first tile is the last one stored.
+            let turned: Vec<u8> = pixels[64..].chunks(8).rev().flatten().copied().collect();
+            assert_eq!(first(&file, Orientation::FlipY), turned);
+        }
     }
 
     #[test]

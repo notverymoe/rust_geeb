@@ -70,8 +70,15 @@ impl TextureShape {
 
         let shape = target.texture_shape(limits, header)?;
         let bytes = shape.bytes(format);
-        if bytes > limits.max_image_decode_bytes {
-            return Err(UnsupportedReason::TooManyBytes { bytes, limit: limits.max_image_decode_bytes });
+        if bytes > limits.max_texture_bytes {
+            return Err(UnsupportedReason::TooManyBytes { bytes, limit: limits.max_texture_bytes });
+        }
+        // The image can be far larger than what's taken of it.
+        if header.transient_bytes > limits.max_transient_bytes {
+            return Err(UnsupportedReason::TooManyTransientBytes {
+                bytes: header.transient_bytes,
+                limit: limits.max_transient_bytes,
+            });
         }
         Ok(shape)
     }
@@ -126,7 +133,8 @@ mod tests {
     };
 
     const LIMITS: Limits = Limits {
-        max_image_decode_bytes: Limits::DEFAULT_MAX_IMAGE_DECODE_BYTES,
+        max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
+        max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
         max_texture_array_layers: Some(256),
         max_texture_dimension_1d: Some(8192),
         max_texture_dimension_2d: Some(8192),
@@ -153,7 +161,8 @@ mod tests {
         headers: &[ImageHeaderInfo],
     ) -> Result<TextureShape, (usize, UnsupportedReason)> {
         let sources = vec![ImageSource::Bytes(&[]); headers.len()];
-        TextureShape::resolve(limits, target, format, headers, &ImageSources::try_new(&sources)).map_err(unsupported)
+        let sources = ImageSources::try_new(&sources).expect("a pack has 1 to 4 images");
+        TextureShape::resolve(limits, target, format, headers, &sources).map_err(unsupported)
     }
 
     /// Returns which image an error is about, and why it's unsupported.
@@ -238,8 +247,8 @@ mod tests {
         // 8×8, 4×4, 2×2 and 1×1.
         let mipped = ImageHeaderInfo { mip_levels: 4, ..image([8, 8, 1]) };
         let bytes = 85 * 4;
-        assert!(resolve(&LIMITS.with_max_image_decode_bytes(bytes), Target::D2, RGBA8, &[mipped]).is_ok());
-        let error = resolve(&LIMITS.with_max_image_decode_bytes(bytes - 1), Target::D2, RGBA8, &[mipped]);
+        assert!(resolve(&LIMITS.with_max_texture_bytes(bytes), Target::D2, RGBA8, &[mipped]).is_ok());
+        let error = resolve(&LIMITS.with_max_texture_bytes(bytes - 1), Target::D2, RGBA8, &[mipped]);
         assert_eq!(error, Err((0, UnsupportedReason::TooManyBytes { bytes, limit: bytes - 1 })));
 
         // It's the texture's format that counts, and layers don't halve but slices do.
@@ -254,10 +263,19 @@ mod tests {
     }
 
     #[test]
+    fn the_transient_cap_holds_however_little_is_taken() {
+        let sheet = ImageHeaderInfo { transient_bytes: 1000, ..image([8192, 8192, 1]) };
+        let few = Target::D2Array(Tiling::tiles_of_size(8, 8).first(1));
+        assert!(resolve(&LIMITS.with_max_transient_bytes(1000), few, RGBA8, &[sheet]).is_ok());
+        let error = resolve(&LIMITS.with_max_transient_bytes(999), few, RGBA8, &[sheet]);
+        assert_eq!(error, Err((0, UnsupportedReason::TooManyTransientBytes { bytes: 1000, limit: 999 })));
+    }
+
+    #[test]
     fn the_byte_cap_holds_without_the_dimension_limits_and_cannot_overflow() {
         let limits = LIMITS.with_unlimited_dimensions();
         let error = resolve(&limits, ARRAY, RGBA8, &[image([u32::MAX; 3])]);
-        let limit = Limits::DEFAULT_MAX_IMAGE_DECODE_BYTES;
+        let limit = Limits::DEFAULT_MAX_TEXTURE_BYTES;
         assert_eq!(error, Err((0, UnsupportedReason::TooManyBytes { bytes: u64::MAX, limit })));
     }
 
@@ -265,7 +283,7 @@ mod tests {
     fn a_voxel_atlas_keeps_its_mips_and_can_be_over_4_gib() {
         // 65536 tiles of 128, with 4096 inside each layer, down to the level where a tile is one pixel.
         let atlas = ImageHeaderInfo { mip_levels: 8, ..image([8192, 8192, 16]) };
-        let limits = LIMITS.with_max_image_decode_bytes(6 << 30);
+        let limits = LIMITS.with_max_texture_bytes(6 << 30);
         let shape = resolve(&limits, ARRAY, RGBA8, &[atlas]).expect("the cap was raised");
         assert_eq!((shape.size, shape.grid, shape.mip_levels), ([8192, 8192, 16], [1, 1], 8));
         assert!(shape.bytes(RGBA8) > 5 << 30);

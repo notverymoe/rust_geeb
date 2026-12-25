@@ -32,7 +32,7 @@ pub(crate) async fn decode(
 
     let mut converter = RowConverter::new(Samples::U8, format);
     let writer = PixelWriter::new(format, index, channels, ChannelOrder::Rgb);
-    for (row, pixels) in image.chunks_exact(row_bytes).enumerate() {
+    for (row, pixels) in image.chunks_exact(row_bytes).take(placement.rows()).enumerate() {
         let line = Line { row, first_column: 0, spacing: 1 };
         writer.write_line(dst, &placement, line, converter.convert(pixels));
         yield_if_due().await;

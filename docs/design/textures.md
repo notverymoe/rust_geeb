@@ -40,7 +40,7 @@
 - **Four kinds, by what the cart would do about them:** an invalid request (fix the cart), a file that couldn't be read (treat it as missing), an unsupported image (export it another way, or turn on its feature) and a damaged one (replace it). The detail sits inside each.
 - **An image's error names it,** by its place in the load and its path if it has one.
 - **An animation is an error,** since a texture holds a single image. Loading its frames as layers could be an option later, if the browser path can give them too.
-- **A file cut short is an error,** in every format. JPEG decoders tend to fill in what's missing without a word, so its rows are read in a way that notices.
+- **A file cut short is an error,** in every format, unless what's missing is after the last tile a load takes. JPEG decoders tend to fill in what's missing without a word, so its rows are read in a way that notices.
 - **Decoders' own messages are passed on as text,** since some have no error type in GEEB's builds, and it keeps theirs out of the public API.
 - **A format whose feature is off is still recognised,** so the error can name the feature.
 
@@ -48,7 +48,8 @@
 
 - **The device capabilities:** a small `Copy` value built once from the device and passed to every load. It holds the texture-compression features (BC, ETC2, ASTC) and the size limits (`max_texture_dimension_1d`, `max_texture_dimension_2d`, `max_texture_dimension_3d`, `max_texture_array_layers`), so a load never gets one without the other. ASTC HDR isn't among them, since WebGPU doesn't have it. It's plain data because `wgpu::Device` isn't `Send` on web (the workspace doesn't enable wgpu's `fragile-send-sync-non-atomic-wasm`), and jobs stay `Send`. Tests build it by hand.
 - **Checked after probe,** before any decoding or allocation, against every source of a pack. A huge or hostile header fails without costing anything.
-- **The texture is checked, not the image.** A sheet that's cut into layers can be far larger than any texture as long as the layers aren't, and the layers are known before anything is decoded.
+- **Taking the first few tiles stops the decode after them,** in the formats read by rows or blocks, unless the image is turned so that they're stored last. Damage after that point goes unnoticed.
+- **Dimensions are checked on the texture, not the image.** A sheet that's cut into layers can be far larger than any texture as long as the layers aren't, and the layers are known before anything is decoded.
 - **Too large is an error** whose message suggests splitting the layers across several images, loaded separately and uploaded in stages. GEEB doesn't do that itself: textures that size are rare enough for the cart to design around.
 - **Maximum dimensions, by target** (WebGPU's defaults in brackets):
   - 1D: every pixel in one row, against `max_texture_dimension_1d` (8192);
@@ -58,7 +59,10 @@
   - 3D: a slice's sides and the slices, all against `max_texture_dimension_3d` (2048).
 - **Shape is checked apart from size,** so it still applies with the dimension checks off: a 2D texture takes one image, a cubemap six square faces, and tiles have to divide their image as the cart said.
 - **A cart can turn the dimension checks off** for images that stay on the CPU, such as heightmaps read for collision.
-- **A byte cap** always applies, on every level of the texture in the format it's loaded as, 1 GiB by default since wasm32 has 4 GiB of address space. A native cart can raise it past 4 GiB, such as for a voxel atlas of 8192² layers with its tiles packed inside them. The load leaves those tiles alone: to it, they're just large layers.
+- **Two byte caps** always apply, each 1 GiB by default. A web build can address 4 GiB in all and allocate 2 at once, so both at their limit still leave it half.
+  - **The texture's:** every level, in the format it's loaded as. A native cart can raise it past 4 GiB, such as for a voxel atlas of 8192² layers with its tiles packed inside them. The load leaves those tiles alone: to it, they're just large layers.
+  - **The transient one:** what decoding an image takes on top of its file and the texture, until it's done. The probe estimates it from the header, and the estimates were checked against real peaks. PNG, baseline JPEG, OpenEXR, Radiance and KTX2 need a row or a block, however large the image. WebP and JPEG XL are decoded whole, and progressive or multi-scan JPEG keeps all its coefficients, so theirs count in full even for one tile, which makes them a poor choice for large sheets.
+  - **Zstandard counts by its window,** up to the level's size, since that's what the decoder keeps to refer back to. The file chooses it: usually 8 MiB or less, but 128 at the highest settings.
 
 ## Targets and layers
 
@@ -86,7 +90,7 @@
 ## Mips
 
 - **Mips come from the file or from the GPU at upload,** which arrives with B8. The pipeline never generates them.
-- **One buffer holds every level,** tightly packed, largest first, a cube's faces together within each level. That's wgpu's `MipMajor` order. The byte cap covers the whole chain.
+- **One buffer holds every level,** tightly packed, largest first, a cube's faces together within each level. That's wgpu's `MipMajor` order. The texture's byte cap covers the whole chain.
 - **Of the decoded formats, only OpenEXR, in tiled files, and KTX2 of plain pixels can hold mips.** A 2D load takes them all, each block placed by its level. Where the file's levels don't match a wgpu mip chain (sizes rounded up, or separate levels for each axis, a ripmap), and for any other target, since a sheet's smaller levels blend its layers, the load takes the full-size level alone, with a warning. Packed sources must have the same levels.
 - **A target takes a file's mips only if it has the same structure,** and otherwise the full-size level alone, with a warning. A 3D texture's depth halves with each level and layers stay the same, so neither can use the other's. Tiles cut from a sheet can't use the sheet's, which blend them together, but tiles that stay inside a stored layer, as in a voxel atlas, keep theirs. A 1D texture only has one level.
 - **Mips in separate files** are the cart's to load, writing each level into wgpu itself. A cart that wants mips built on the CPU reads the texture and builds them itself.
@@ -99,7 +103,7 @@
 - **Its own request and path, with nothing composed.** They're for compressed textures in general, so other containers, such as DDS or raw Basis files, can join later. Probe, the limits and the texture data are shared with the pipeline: probe reports either pixels or a kind of Basis, and each load rejects the other's files before decoding. Then the target is picked, and each level is transcoded into its place in the buffer. basisu writes a 2D level there directly; a cube's face comes back in its own allocation and is copied in. There's no convert step, so these files can't be sources of a pack.
 - **It's the format to ship,** where the pipeline is for working files: an artist keeps separate images, packed at load, and a build turns them into KTX2 with their mips. Packed data maps want UASTC, since ETC1S stores one brightness for a pixel's three channels.
 - **Later: a list of requests, tried in order,** so a cart can describe a texture once and load whichever files are there, the compressed ones or the working ones. It moves on only when a file is missing, never when one is damaged or unsupported, which would hide a broken build. The order matters: a stale compressed file hides newer working ones, and on web each missing file costs a request.
-- **Only Basis-encoded KTX2.** A file of plain pixels, as toktx writes without `--encode`, loads through the pipeline instead, like any other image. There its levels can be plain or packed with Zstandard or zlib, and are unpacked as their rows are read. Only what the packing refers back to is kept: 32 KiB for zlib, and up to 128 MiB for Zstandard, though usually 8 or less. A file that needs more is refused. A block-compressed file without Basis is an error on either path.
+- **Only Basis-encoded KTX2.** A file of plain pixels, as toktx writes without `--encode`, loads through the pipeline instead, like any other image. There its levels can be plain or packed with Zstandard or zlib, and are unpacked as their rows are read. Only what the packing refers back to is kept, 32 KiB for zlib and the frame's window for Zstandard, which the transient cap covers. Zstandard fills its window a block at a time, yielding between, before it gives the first row. Checksums are checked where the file has them. A block-compressed file without Basis is an error on either path.
 - **The cart asks for channels, not formats:** `R`, `Rg`, `Rgb`, `RgbSrgb`, `Rgba` or `RgbaSrgb`, named like wgpu's formats without the bit depth and sample type. The device's texture-compression features decide which formats exist (GEEB requests every one the adapter offers), so one request works on desktop, Android and web. The texture data reports the format picked. Files' transfer functions are ignored.
 - **Alpha comes from the file.** BC1 and ETC2 RGB8 take only opaque output, since Basis writes no alpha into them. An opaque file can still use them under `Rgba`, since its alpha is 1; `Rgb` drops a file's alpha.
 - **The order,** first available wins, with the sRGB variants for the `Srgb` requests:

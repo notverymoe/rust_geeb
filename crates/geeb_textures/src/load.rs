@@ -71,9 +71,12 @@ pub async fn load(
     let transfer_function = TransferFunction::resolve(transfer_function, format.mapping(), &headers, &sources)?;
 
     let dst_len = shape.bytes(format);
-    let dst_len =
-        dst_len.try_into().map_err(|_| TextureLoadError::InvalidRequest(InvalidRequestReason::TooLarge(dst_len)))?;
-    let mut dst = zeroed(dst_len).await;
+    // The limits can be raised past what an allocation can be, which is half of the address space.
+    let largest = headers.iter().map(|header| header.transient_bytes).fold(dst_len, u64::max);
+    if isize::try_from(largest).is_err() {
+        return Err(TextureLoadError::InvalidRequest(InvalidRequestReason::TooLarge(largest)));
+    }
+    let mut dst = zeroed(dst_len as usize).await;
 
     for (i, (src, header)) in images.iter().enumerate() {
         let placement = Placement::new(
@@ -210,14 +213,15 @@ mod tests {
         sources: &[ImageSource<'_>],
     ) -> Result<TextureLoad, TextureLoadError> {
         let limits = Limits {
-            max_image_decode_bytes: Limits::DEFAULT_MAX_IMAGE_DECODE_BYTES,
+            max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
+            max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
             max_texture_array_layers: None,
             max_texture_dimension_1d: None,
             max_texture_dimension_2d: None,
             max_texture_dimension_3d: None,
             compressed_formats: CompressionSupport::empty(),
         };
-        let descriptor = TextureLoadDescriptor::try_new(limits, target, Format::Rgba8Unorm(mapping), sources);
+        let descriptor = TextureLoadDescriptor::try_new(limits, target, Format::Rgba8Unorm(mapping), sources)?;
         finish(load(files, descriptor))
     }
 
@@ -355,6 +359,38 @@ mod tests {
     fn a_path_without_files_is_an_invalid_request() {
         let error = error(None, TexMapRgba::RGBA, &[ImageSource::Path(Path::new("/data/door.png"))]);
         assert!(matches!(error, TextureLoadError::InvalidRequest(InvalidRequestReason::NoFiles(_))));
+    }
+
+    #[test]
+    fn no_images_or_too_many_is_an_invalid_request() {
+        for count in [0, 5] {
+            let error = error(None, TexMapRgba::RGBA, &vec![ImageSource::Bytes(b""); count]);
+            let TextureLoadError::InvalidRequest(reason) = error else { panic!("{error:?}") };
+            assert_eq!(reason, InvalidRequestReason::ImageCount(count));
+        }
+    }
+
+    #[cfg(feature = "radiance")]
+    #[test]
+    fn a_hostile_header_is_an_error_even_if_little_is_taken() {
+        // Rows of 48 GB, of which one pixel is wanted.
+        let file = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 4000000000\n";
+        let target = Target::D2Array(Tiling::tiles_of_size(1, 1).first(1));
+        let format = Format::Rgba16Float(TexMapRgba::RGBA);
+        let descriptor = |limits| TextureLoadDescriptor::new(limits, target, format, [ImageSource::Bytes(file)]);
+        let limits = Limits {
+            max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
+            max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
+            max_texture_array_layers: None,
+            max_texture_dimension_1d: None,
+            max_texture_dimension_2d: None,
+            max_texture_dimension_3d: None,
+            compressed_formats: CompressionSupport::empty(),
+        };
+        let error = finish(load(None, descriptor(limits))).err().expect("the load fails");
+        let TextureLoadError::Unsupported { reason, .. } = error else { panic!("{error:?}") };
+        let limit = Limits::DEFAULT_MAX_TEXTURE_BYTES;
+        assert_eq!(reason, UnsupportedReason::TooManyTransientBytes { bytes: 48_000_000_000, limit });
     }
 
     #[test]

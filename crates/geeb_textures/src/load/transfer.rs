@@ -57,7 +57,8 @@ mod tests {
         let headers: Vec<_> =
             images.iter().map(|&transfer_function| ImageHeaderInfo { transfer_function, ..IMAGE }).collect();
         let sources = vec![ImageSource::Bytes(&[]); images.len()];
-        TransferFunction::resolve(required, mapping, &headers, &ImageSources::try_new(&sources)).map_err(rejected)
+        let sources = ImageSources::try_new(&sources).expect("a pack has 1 to 4 images");
+        TransferFunction::resolve(required, mapping, &headers, &sources).map_err(rejected)
     }
 
     /// Returns which image an error is about.

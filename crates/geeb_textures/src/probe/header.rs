@@ -30,6 +30,10 @@ pub(crate) struct ImageHeaderInfo {
     pub mips_halve_depth: bool,
     /// How each mip level is compressed on top of its pixel format, which only KTX2 does.
     pub supercompression: Option<Supercompression>,
+
+    /// About how many bytes a decode takes on top of the file and the texture. It's a row or a block where the format is
+    /// read in those, however large the image, and all of the image where it isn't.
+    pub transient_bytes: u64,
 }
 
 /// An image's file format.
@@ -118,6 +122,11 @@ pub(crate) enum SampleType {
 }
 
 impl ImageHeaderInfo {
+    /// Returns how large a row is at most, which is as 32-bit floats, for the formats that only need one at a time.
+    pub(crate) fn row_bytes(width: u32, channels: Channels) -> u64 {
+        u64::from(width) * u64::from(channels.count()) * 4
+    }
+
     /// Returns how the pixels are stored.
     ///
     /// # Panics

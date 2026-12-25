@@ -37,19 +37,19 @@ impl<'a> TextureLoadDescriptor<'a> {
 
     /// The same as [`new`](Self::new), for a number of images that's only known at runtime.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// If there are none, or more than four.
-    #[must_use]
-    pub const fn try_new(limits: Limits, target: Target, format: Format, images: &[ImageSource<'a>]) -> Self {
-        Self {
-            limits,
-            target,
-            format,
-            alpha_mode: Some(AlphaMode::Straight),
-            transfer_function: None,
-            sources: ImageSources::try_new(images),
-        }
+    /// Returns [`InvalidRequestReason::ImageCount`] if there are none, or more than four.
+    pub const fn try_new(
+        limits: Limits,
+        target: Target,
+        format: Format,
+        images: &[ImageSource<'a>],
+    ) -> Result<Self, TextureLoadError> {
+        let Some(sources) = ImageSources::try_new(images) else {
+            return Err(TextureLoadError::InvalidRequest(InvalidRequestReason::ImageCount(images.len())));
+        };
+        Ok(Self { limits, target, format, alpha_mode: Some(AlphaMode::Straight), transfer_function: None, sources })
     }
 }
 
@@ -101,7 +101,8 @@ mod tests {
     #[test]
     fn a_load_takes_straight_alpha_and_any_transfer_function_unless_its_told() {
         let limits = Limits {
-            max_image_decode_bytes: Limits::DEFAULT_MAX_IMAGE_DECODE_BYTES,
+            max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
+            max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
             max_texture_array_layers: None,
             max_texture_dimension_1d: None,
             max_texture_dimension_2d: None,

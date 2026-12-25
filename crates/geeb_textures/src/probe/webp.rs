@@ -35,6 +35,18 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
     // Metadata that can't be read doesn't make the image any worse.
     let exif = decoder.exif_metadata().ok().flatten();
 
+    // The whole image, along with what the decoder keeps until it's done.
+    let half_bytes_per_pixel = match (decoder.is_lossy(), decoder.has_alpha()) {
+        // RGB, and YUV with a chroma sample for every 4 pixels, and the packed data.
+        (true, false) => 10,
+        // RGBA, the same YUV, the alpha, and the lossless image it's stored as.
+        (true, true) => 21,
+        // RGB, and the RGBA it's decoded to.
+        (false, false) => 14,
+        // Decoded in place.
+        (false, true) => 8,
+    };
+
     Ok(ImageHeaderInfo {
         kind: ImageKind::WebP,
         width,
@@ -53,6 +65,7 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
         mip_levels: 1,
         mips_halve_depth: false,
         supercompression: None,
+        transient_bytes: u64::from(width) * u64::from(height) * half_bytes_per_pixel / 2,
     })
 }
 
@@ -136,6 +149,15 @@ mod tests {
         };
         assert!(is_valid(16384));
         assert!(!is_valid(16385));
+    }
+
+    #[test]
+    fn a_decode_takes_the_whole_image() {
+        // Opaque files are decoded to RGBA before they're RGB.
+        for (color, bytes_per_pixel) in [(ColorType::Rgb8, 4 + 3), (ColorType::Rgba8, 4)] {
+            let header = probe(&file(color, None)).expect("the file is valid");
+            assert_eq!(header.transient_bytes, 4 * 2 * bytes_per_pixel);
+        }
     }
 
     #[test]

@@ -27,7 +27,8 @@ tracing = { version = "0.1.44", default-features = false, features = ["std", "lo
 thiserror = { version = "2.0.21", default-features = false, features = ["std"] }
 
 # Math. Kept on 0.34 so GEEB and Kira share one copy.
-glam = { version = "0.34.3", default-features = false, features = ["std", "all-types"] }
+# `debug-glam-assert` catches bad arguments, such as directions that aren't normalised, in builds with debug assertions.
+glam = { version = "0.34.3", default-features = false, features = ["std", "all-types", "debug-glam-assert"] }
 
 # Platform and rendering.
 winit = { version = "=0.31.0-beta.5", default-features = false, features = ["x11", "wayland", "wayland-dlopen"] }
@@ -68,8 +69,9 @@ zune-jpeg = { version = "0.5.17", default-features = false, features = ["std", "
 ktx2 = { version = "0.5.0", default-features = false }
 # KTX2's two kinds of packing. ruzstd 0.9.1 is a floor: before it, a tiny
 # file could make it allocate gigabytes.
-ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
-flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+ruzstd = { version = "0.9.1", default-features = false, features = ["std", "hash"] }
+# zlib-rs is flate2's fastest backend in Rust, and png shares it for encoding.
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs", "runtime_detection"] }
 
 # Diagnostics only: the input script's format, RON read through serde.
 serde = { version = "1.0.230", default-features = false, features = ["std", "derive"] }
@@ -158,7 +160,6 @@ opt-level = 3
 
 [profile.wasm-release]
 inherits = "release"
-opt-level = "z"
 lto = "fat"
 codegen-units = 1
 panic = "abort"

@@ -30,14 +30,14 @@ pub(crate) async fn decode(
     placement: Placement,
     index: u8,
 ) -> Result<(), ImageError> {
-    let (Header { width, height, .. }, mut data) = read_header(src)?;
+    let (Header { width, .. }, mut data) = read_header(src)?;
     let mut converter = RowConverter::new(Samples::F32Le, format);
     let writer = PixelWriter::new(format, index, Channels::Rgb, ChannelOrder::Rgb);
 
     let scales = &*SCALES;
     let mut packed = vec![[0; 4]; width as usize];
     let mut pixels = Vec::with_capacity(packed.len() * 3 * size_of::<f32>());
-    for row in 0..height as usize {
+    for row in 0..placement.rows() {
         data = read_row(data, &mut packed)?;
 
         pixels.clear();

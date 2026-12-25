@@ -55,7 +55,7 @@ pub(crate) async fn decode(
     let writer = PixelWriter::new(format, index, channels, ChannelOrder::Rgb);
     let mut band = vec![0; row_bytes * BAND_ROWS];
     let mut row = 0;
-    loop {
+    while row < placement.rows() {
         let count = match rows.read_scanlines(&mut band, row_bytes).map_err(image_error)? {
             ScanlineReadStatus::RowsProcessed { rows } => rows,
             ScanlineReadStatus::Complete => return Ok(()),
@@ -76,6 +76,7 @@ pub(crate) async fn decode(
         }
         yield_if_due().await;
     }
+    Ok(())
 }
 
 /// A file as the decoder sees it, which is only up to `end`.

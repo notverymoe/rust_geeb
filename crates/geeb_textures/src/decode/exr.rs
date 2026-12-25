@@ -65,10 +65,13 @@ pub(crate) async fn decode(
     let samples_per_pixel = header.channels.count() as usize;
     let mut row = Vec::new();
 
-    // Only the first layer, and the levels the texture takes. A mip level's index is the same in both directions.
+    // Only the first layer, the levels the texture takes, and the rows it needs of them. A mip level's index is the same
+    // in both directions.
     let blocks = reader
         .filter_chunks(false, |_, _, block| {
-            block.layer == 0 && block.level.x() == block.level.y() && block.level.x() < levels.len()
+            block.layer == 0
+                && block.level.x() == block.level.y()
+                && levels.get(block.level.x()).is_some_and(|(_, placement)| block.pixel_position.y() < placement.rows())
         })
         .map_err(image_error)?;
     for block in blocks.sequential_decompressor(false) {
@@ -156,7 +159,8 @@ mod tests {
     /// Loads a file as 32-bit floats, whichever alpha it has.
     fn loaded(file: &[u8], target: Target) -> Result<TextureLoad, TextureLoadError> {
         let limits = Limits {
-            max_image_decode_bytes: Limits::DEFAULT_MAX_IMAGE_DECODE_BYTES,
+            max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
+            max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
             max_texture_array_layers: None,
             max_texture_dimension_1d: None,
             max_texture_dimension_2d: None,
@@ -259,6 +263,17 @@ mod tests {
         let cut = pixels(&file, Target::D2Array(Tiling::tiles_of_size(8, 8)));
         assert_eq!(cut.len(), 128);
         assert_eq!((cut[0][0], cut[64][0]), (0.0, 8.0));
+    }
+
+    #[test]
+    fn only_the_blocks_of_the_tiles_that_are_taken_are_read() {
+        let file = file((32, 64), Blocks::ScanLines, vec![("Y", Levels::Singular(float(0, 32 * 64)))]);
+        let cut_short = &file[..file.len() - 100];
+        let tiles = Tiling::tiles_of_size(32, 32);
+        let first = pixels(cut_short, Target::D2Array(tiles.first(1)));
+        let reds: Vec<f32> = first.into_iter().map(|pixel| pixel[0]).collect();
+        assert_eq!(reds, (0..32 * 32).map(|value| value as f32).collect::<Vec<_>>());
+        assert!(loaded(cut_short, Target::D2Array(tiles)).is_err());
     }
 
     #[test]
