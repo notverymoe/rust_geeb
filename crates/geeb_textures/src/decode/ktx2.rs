@@ -184,7 +184,7 @@ mod tests {
     use crate::{
         error::TextureLoadError,
         limits::{CompressionSupport, Limits},
-        load::{ImageSource, Target, TexMapRgba, TextureData, TextureLoad, TextureLoadDescriptor, Tiling, load},
+        load::{ImageSource, Target, TexMapRgba, TextureLoad, TextureLoadDescriptor, Tiling, load},
         probe::ktx2::testing::{File, RGBA8},
     };
 
@@ -214,8 +214,7 @@ mod tests {
     /// Returns a load's bytes.
     fn bytes(file: &[u8], target: Target, format: Format) -> Box<[u8]> {
         let texture = loaded(file, target, format).unwrap_or_else(|error| panic!("{target:?}: {error}"));
-        let TextureData::Bytes(bytes) = texture.data;
-        bytes
+        texture.data.into_bytes()
     }
 
     /// Returns a level of `images` RGBA images, whose pixels each hold their column, row, image and level.
@@ -246,7 +245,7 @@ mod tests {
             for target in [Target::D2Array(Tiling::NONE), Target::Cubemap] {
                 let texture = loaded(&data, target, RGBA).unwrap_or_else(|error| panic!("{scheme}: {error}"));
                 assert_eq!((texture.size, texture.mip_levels), ([8, 8, 6], 4));
-                let TextureData::Bytes(bytes) = texture.data;
+                let bytes = texture.data.into_bytes();
                 assert_eq!(bytes[..], levels.concat(), "scheme {scheme}, {target:?}");
             }
         }

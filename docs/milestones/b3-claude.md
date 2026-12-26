@@ -62,6 +62,26 @@ Run 2026-12-25 through `geeb-textures`' own `load`, headless, in Chromium 159 an
 - **Firefox decodes files that are cut short,** down to a tenth of their length, for every format, and says they're `complete`. Chromium rejects them all.
 - **Chromium takes 16384 pixels a side and fails at 32768,** for PNG and JPEG. Firefox took a PNG of 65535.
 
+## The browser path
+
+Run 2026-12-25 through `geeb-textures`' own `load` and read, in the real job runner driven by animation frames, headless, in Chromium 159 and Firefox 162, with `opt-level = 3` and `+simd128`. "Busy" is all of the job's time on the page's thread, and "arrives" is from the start of the load to the pixels.
+
+| | Chromium: busy, browser and Rust | arrives | Firefox: busy | arrives |
+|---|---|---|---|---|
+| PNG, 2048² | 20 and 37 ms | 52 and 51 ms | 26 and 51 ms | 73 and 54 ms |
+| JPEG, 2048² | 15 and 30 | 32 and 43 | 25 and 43 | 50 and 51 |
+| WebP, lossy, 2048² | 15 and 142 | 82 and 142 | 23 and 170 | 94 and 172 |
+| JPEG XL, lossless, 2048² | 20 and 441 | 68 and 450 | 24 and 471 | 94 and 483 |
+| PNG, 4096² | 55 and 147 | 178 and 158 | 91 and 191 | 306 and 209 |
+
+- **Nothing holds the page for more than about 3 ms,** where a WebP does for 134 to 153 in Rust.
+- **A PNG gains the least,** and can arrive later than from Rust, since each wait on the browser costs a frame.
+- **Checked:** 63 files through both paths (ICC, gamma, PQ, CMYK, every subsampling, all eight turns, palettes, interlacing, one-pixel and 16384-pixel sides, damage), 8 files cut short at three lengths, packs that mix both paths, tiles, and one-channel and float formats. All are exact or as [web.md](../notes/web.md) says.
+- **Dropping works:** 60 loads dropped at every stage and 80 whose pixels were never read left wasm's memory where it was, and 40 loads at once all finished.
+- **Taking turns:** 16 loads of 2048² with alpha, all through Rust in Chromium, peaked at 558 MiB (WebP), 588 (lossy JPEG XL) and 391 (PNG) when they all ran at once. In turn it's 77, 50 and 148, the last mostly the files, in the same total time, with the first ready 7 to 11 times sooner.
+- **A budget for reads:** 12 JPEGs of 4096², whose reads overlap, take 744 ms and 833 MiB in Chromium without one. With 64 MiB it's 969 ms and 170 MiB, with 128 it's 750 and 300, and with 512 it's 737 and 633. Firefox gives the same picture.
+- **Not checked:** a cart, a GPU, or a visible page's frame times.
+
 ## An `Rc` or a `RefCell` borrow held across an `.await`
 
 Checked 2026-12-19, against `CartCtx::spawn`, for the docs section [files.md](../design/files.md) calls for.

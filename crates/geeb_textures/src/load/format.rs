@@ -98,7 +98,7 @@ impl Format {
         }
     }
 
-    pub(crate) fn channels(self) -> Channels {
+    pub(crate) const fn channels(self) -> Channels {
         match self {
             Format::R8Unorm(_) | Format::R16Float(_) | Format::R32Float(_) => Channels::Grey,
             Format::Rg8Unorm(_) | Format::Rg16Float(_) | Format::Rg32Float(_) => Channels::Rg,

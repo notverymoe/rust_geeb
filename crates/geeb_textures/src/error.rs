@@ -209,6 +209,13 @@ pub enum UnsupportedReason {
         required: TransferFunction,
     },
 
+    /// The browser decoded it, but couldn't give its pixels, for this reason.
+    #[error(
+        "the browser decoded it but couldn't give its pixels: {0}; \
+         `TextureLoadDescriptor::with_browser_decoding(false)` leaves the browser out of it"
+    )]
+    BrowserRead(String),
+
     /// Its format is supported, but not something this file uses.
     #[error("{0}")]
     Contents(Cow<'static, str>),

@@ -59,7 +59,7 @@ rayon = { version = "1.12.0", default-features = false }
 # 16-bit floats. `std` lets it find the CPU's conversion instructions.
 half = { version = "2.7.1", default-features = false, features = ["std"] }
 png = { version = "0.18.1", default-features = false }
-basisu = { version = "=0.1.0", default-features = false, features = ["std", "zstd"] }
+basisu = { version = "=0.1.1", default-features = false, features = ["std", "zstd"] }
 gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
 image-webp = { version = "0.2.5", default-features = false }
 # The SIMD features nearly halve decode times.

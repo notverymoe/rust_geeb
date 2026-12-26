@@ -25,6 +25,9 @@ pub struct Limits {
 
     /// The most bytes that decoding an image can take on top of its file and the texture, until it's done. It's worked
     /// out from the image's header, so it's close rather than exact.
+    ///
+    /// It counts GEEB's own decoder even where the browser decodes the image, since that may turn it down. So a load
+    /// that fits does in every browser.
     pub max_transient_bytes: u64,
 
     /// The most layers a 2D array can have.

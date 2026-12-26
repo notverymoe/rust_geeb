@@ -131,7 +131,7 @@ A second demo cart, after Blackout: a horizontal shmup at game-jam scope, entire
 - **Rendering:** MSAA helpers; a frame rate lock; Firefox canvas `viewFormats`; eye adaptation.
 - **Input:** rumble, through gilrs's force feedback natively and `vibrationActuator` on web ([gilrs.md](../apis/gilrs.md)). Firefox's grab and Tilt, checked with the tester once winit fixes issue #4831; the winit patch goes once a release has the chorded-button fix ([winit.md](../apis/winit.md)).
 - **Content:** MikkTSpace tangents; parry as an add-on.
-- **Jobs:** batch jobs, splitting one job's work across cores through rayon natively (deferred from B3; research in [async-task.md](../apis/async-task.md)).
+- **Jobs:** batch jobs, splitting one job's work across cores through rayon natively (deferred from B3; research in [async-task.md](../apis/async-task.md)). Heavy tasks in a web worker, texture loads first, so that nothing stalls the page (measured and designed in [web.md](../notes/web.md), "Tasks in a worker, later"), and with it a limit on how many run at once natively.
 - **Errors:** WebGPU error messages that name the fix; whether every uncaptured error stays fatal in release builds.
 - **Distribution:** licence notices before the first public release ([distribution.md](../notes/distribution.md)).
 - **Tools in games:** a launch flag (native) or URL parameter (web) runs one of GEEB's tool carts, starting with key rebinding, against the game's `/save/`. It needs the entry point to move above `geeb`.

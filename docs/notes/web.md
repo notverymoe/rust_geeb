@@ -32,7 +32,7 @@
 - **Hidden tabs** throttle timers to about 1 Hz, and Firefox sometimes keeps 50 ms ticks for a while first. Firefox didn't stop `requestAnimationFrame` either: a hidden tab still ran about one frame a second (measured 2026-12-03).
 - **User activation** lasts 5 s. Key presses, clicks and touches count everywhere. Pad presses: reportedly a press past 75% counts in Chrome but not Firefox. In Chrome on Linux a pad button press takes pointer lock reliably, except during the cooldown after Esc (below; 2026-12-10). Firefox can't be checked until its lock works. Don't design around a pad press granting activation. The start gate stays. GEEB counts a refused lock as the grab while a pad is connected ([input.md](../design/input.md), "Focus and the grab").
 - **Fullscreen and activation:** if the activation has expired by the time GEEB applies a cart's fullscreen request, GEEB has to request it inside the browser's input handler itself. Carts don't see the difference.
-- **Workers:** GEEB starts none, so its Rust decoders run on the main thread. The browser's own image decoder doesn't ("Image decoding" below). SharedArrayBuffer and wasm threads need COOP and COEP.
+- **Workers:** GEEB starts none, so its Rust decoders run on the main thread. The browser's own image decoder doesn't ("Image decoding" below), and one for heavy tasks is planned ("Tasks in a worker, later"). SharedArrayBuffer and wasm threads need COOP and COEP.
 
 ## Input
 
@@ -58,7 +58,7 @@ Checked 2026-12-20.
 - **`createImageBitmap(Blob)` decodes on Firefox's main thread** ([bug 1778394](https://bugzilla.mozilla.org/show_bug.cgi?id=1778394), unassigned, patches from 2022 abandoned): a 2k PNG stalls the page for 56 ms. Chrome decodes it off-thread.
 - **WebCodecs' `ImageDecoder`** decodes off the main thread in both browsers, JPEG XL included in Firefox. Constructing one copies its input on the main thread (about 12 ms for 33 MB in Chrome) unless the buffer is passed in `transfer`. `isTypeSupported(mime)` checks a format up front.
 - **The types `ImageDecoder` takes:** PNG, APNG, JPEG, WebP, JPEG XL, AVIF, GIF and BMP in both Chromium 159 and Firefox 162, with default settings. Only Firefox takes ICO, and neither takes SVG, TIFF, HEIC, EXR or KTX2 (`isTypeSupported`, headless on Linux, 2026-12-24).
-- **Exif orientation differs between browsers:** Firefox turns the pixels before handing them over. Chromium's `copyTo` gives them as stored, and reports the turn in the frame's `rotation` and `flip`, which Firefox doesn't have. So whatever `rotation` and `flip` say, or nothing where they're missing, is what's left to do, whatever the file's own metadata says. Checked with a quarter turn in JPEG and PNG, not with mirrored images or other formats (same versions). Chromium follows the spec, which puts the metadata in `rotation` (clockwise, applied first) and `flip` (horizontal), and applies them only when a frame is drawn. Firefox hasn't implemented the two ([bug 1995151](https://bugzilla.mozilla.org/show_bug.cgi?id=1995151), new), and no bug covers `ImageDecoder` itself. A proposed `ignoreOrientationMetadata` option is still open ([webcodecs#870](https://github.com/w3c/webcodecs/issues/870)).
+- **Exif orientation differs between browsers:** Firefox turns the pixels before handing them over. Chromium's `copyTo` gives them as stored, and reports the turn in the frame's `rotation` and `flip`, which Firefox doesn't have. So whatever `rotation` and `flip` say, or nothing where they're missing, is what's left to do, whatever the file's own metadata says. Checked with all eight cases in JPEG and PNG. Both apply JPEG XL's (same versions). Chromium follows the spec, which puts the metadata in `rotation` (clockwise, applied first) and `flip` (horizontal), and applies them only when a frame is drawn. Firefox hasn't implemented the two ([bug 1995151](https://bugzilla.mozilla.org/show_bug.cgi?id=1995151), new), and no bug covers `ImageDecoder` itself. A proposed `ignoreOrientationMetadata` option is still open ([webcodecs#870](https://github.com/w3c/webcodecs/issues/870)). **A WebP's turn is neither applied nor reported by either** (2026-12-25), so a loader has to turn those itself.
 - **`copyTo`'s alpha is unspecified:** `ImageDecoderInit` lost `premultiplyAlpha` in 2022 ([webcodecs#508](https://github.com/w3c/webcodecs/issues/508)), and the spec doesn't say whether RGBA output is premultiplied. [webcodecs#972](https://github.com/w3c/webcodecs/issues/972) (open, from a Firefox engineer, 2026-10) proposes straight colour at every API boundary, with a Chromium editor agreeing and draft spec commits. No bug covers an `ImageDecoder` frame's readback; the WPT alpha tests use only opaque colours and transparent black, which can't tell the two apart. Today `copyTo` gives colour premultiplied with rounding in Firefox and straight in Chrome. Chrome's straight colour has been through premultiplication, so it loses precision at low alpha, but premultiplying it again with rounding recovers Firefox's bytes exactly. Both zero colour under alpha 0. Opaque pixels come back exact, with `colorSpaceConversion: "none"` ignoring `gAMA` and `sRGB` chunks.
 - **Its frames are `VideoFrame`s,** often YUV (I420) for lossy JPEG and WebP. `copyExternalImageToTexture` converts. `copyTo` blocks the main thread for its whole run in both browsers, though it returns a promise. Asked for `format: "RGBA"`, that's 22–33 ms for a 4k image. A `rect` of rows per call slices it in Chromium, but Firefox 162 converts the whole frame again for every call, so bands cost far more than one call. In the frame's own format, 4k is 2–7 ms in all, in any bands. So read `BGRX` as it is, which is every frame in Firefox, and ask for RGBA only for `I420`, in bands of an even number of rows: Chromium gives wrong colours for odd ones, without an error (2026-12-25). Close each frame promptly, since it holds decoder memory until garbage collection.
 - **JPEG XL means the browser's decoder:** jxl-rs in wasm decodes at 4–5 MP/s lossless, and lossy can't be sliced under a frame at 2k or more (the longest `process` call is 13–14 ms however little input it's fed).
@@ -66,6 +66,11 @@ Checked 2026-12-20.
 - **web-sys gates `ImageDecoder`** behind `--cfg=web_sys_unstable_apis`. `VideoFrame`, `copyTo` included, is stable, and wgpu accepts a `VideoFrame` as a copy source, but Firefox's WebGPU doesn't yet ([bug 1922100](https://bugzilla.mozilla.org/show_bug.cgi?id=1922100), assigned, no fix landed), so `copyExternalImageToTexture` from a frame works in Chrome only. Hand-written `#[wasm_bindgen]` externs avoid the cfg and compile under `#![forbid(unsafe_code)]`.
 - **The largest image `ImageDecoder` takes:** Chromium takes 16384 pixels a side and fails at 32768. Firefox takes at least 65535 (Chromium 159 and Firefox 162, 2026-12-25).
 - **Firefox decodes files that are cut short,** down to a tenth of their length, and reports them as `complete`. Chromium rejects them (same versions). A loader has to check that a file is whole before handing it over.
+- **Damage it doesn't notice:** Firefox decodes a PNG whose checksum is wrong, which Chromium rejects. Neither notices damage inside a JPEG or WebP, and nor do the Rust decoders, since those have no checksums. Both reject a damaged JPEG XL.
+- **`colorSpaceConversion: "none"` holds** for ICC profiles, `cICP` and `gAMA`, and for JPEG XL of any encoding, PQ included: the values are the Rust decoders', in both.
+- **Lossy colour against the Rust decoders:** Firefox's is exact. Chromium's differs by up to 10 in 255 with subsampled JPEG and WebP, and by 1 at most without.
+- **`privacy.resistFingerprinting` removes `ImageDecoder`** from Firefox. Its lighter `fingerprintingProtection` leaves both it and the pixels alone.
+- **A promise costs a job about a frame,** since the job is only woken once the drain it was in is over. Work that waits on several should start them together.
 
 ## Saves
 
@@ -91,6 +96,40 @@ Checked 2026-12-25. Its only gain is more than 4 GiB of memory, up to 16 in brow
 - **It's slower,** since engines can't drop bounds checks as they do for 32-bit addresses. Mozilla measured 32-bit about 17% faster on one machine, and [SpiderMonkey's advice](https://spidermonkey.dev/blog/2025/01/15/is-memory64-actually-worth-using.html) is to use it only for more than 4 GiB.
 - **Rust isn't ready:** `wasm64-unknown-unknown` is tier 3, untested by the project, and has no prebuilt std, so it needs nightly. wasm-bindgen 0.2.130 has code for it, but SIMD intrinsics there are still unstable.
 - **Instead, for memory:** upload a large set of textures in parts, dropping each before the next, since wasm memory never shrinks.
+
+## Tasks in a worker, later
+
+Heavy work, starting with texture loads, run in a worker with a wasm instance of its own. It needs neither shared memory nor cross-origin isolation, unlike the threads below. Worked through and measured on 2026-12-25; nothing is built.
+
+What it adds to taking turns and the read budget ([textures.md](../design/textures.md)):
+
+- **No stalls** from what the browser can't decode and GEEB can't split, such as a WebP with alpha, or an ETC1S level. UASTC, the main Basis target, can be split ([basisu.md](../apis/basisu.md)).
+- **A heap of its own,** of up to 4 GiB, which goes back to the system when the worker ends. Running out of memory there doesn't have to end the game.
+
+The design so far:
+
+- **It belongs to `geeb-core-jobs`,** and takes any task. A task is a type of plain data with an async function. The call sends it off and returns a future, and dropping that cancels it at its next yield.
+- **Natively it's an ordinary job,** and the task and its buffers are moved. Debug builds could still pass it through RON, so that a task which doesn't survive that fails there too.
+- **A task gets less than a `JobCtx`:** no `/save/`, whose reads queue behind the page's writes. Its files come in as buffers or as addresses to fetch.
+- **Messages** are a RON body, with buffers transferred beside it. The worker needs to be told to start a task and to cancel one. The page needs to hear that it's ready, that a task finished, and that one panicked. A task's own errors are part of its result.
+- **One wasm:** the worker starts from `geeb_main!`, with the page's compiled module.
+- **No registering,** by function-table index (below), so a crate such as `geeb-textures` can have tasks that the cart never hears of.
+- **`geeb-textures`' `load` runs there whole,** `ImageDecoder` included, and on the page where there's no worker. `TextureData` then holds bytes in the heap, frames in the browser or a buffer from the worker, and can write itself into the cart's texture.
+- **One worker by default,** since each has its own memory peak.
+- **Open:** how `Jobs` runs without a `window`; whether a panic can be told from running out of memory, since a panic should end the game as a job's does; and how many tasks run at once, as a setting or as a category given on spawn.
+
+Measured headless in Chromium 159 and Firefox 162, with `geeb-textures`' Rust decoders in the worker:
+
+- **Buffers are transferred:** 16 MiB there and back takes 0.06 ms in both browsers, against 12 to 18 ms cloned, which also blocks the sender for 3 to 5. Wasm's own memory can't be transferred, so each side copies between its heap and a buffer of JS's, at 1 to 2 ms for 16 MiB.
+- **Shared buffers gain nothing over that,** and need cross-origin isolation.
+- **A small message** takes 0.02 ms there and back with the page idle, as RON text or a JS object. Writing and reading a request as RON takes about 15 µs.
+- **A whole load** of a 2048² image with alpha adds 3 to 10 ms to its decode, more with the page busy for 10 ms of each frame, and no frame was late. Letting the worker fetch the file instead costs up to 13 ms more, from a local server.
+- **Starting a worker** takes 6 ms in Chromium and 11 in Firefox given the page's compiled module, and 14 and 29 if it fetches its own.
+- **Several workers scale:** 16 WebPs take 2.6 s on one, 1.3 on two and 0.7 on four in Chromium.
+- **A panic in the worker** reaches its JS as an error, and the page carries on.
+- **Workers have** `ImageDecoder` with the same pixels, `fetch` and the origin's private files. They have no `window`.
+- **A task needs no registering:** the worker gets the page's own compiled module, so a function has the same index in both function tables. The page sends the index of a function made for the task's type, and the worker calls it through its table. It held for four types, two of them generic, in dev, release and `wasm-opt` builds, under `#![forbid(unsafe_code)]`. An index means nothing to another build.
+- **wgpu 31 has `Queue::as_webgpu`,** so a buffer from the worker could be uploaded without entering the page's heap. Not tried.
 
 ## Threads, later
 

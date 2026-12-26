@@ -22,6 +22,7 @@ mod target;
 mod texture;
 mod tiling;
 mod transfer;
+mod turn;
 
 pub use alpha::AlphaMode;
 pub use descriptor::TextureLoadDescriptor;
@@ -34,14 +35,29 @@ pub use tiling::Tiling;
 
 use shape::TextureShape;
 use source::ImageSources;
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+use texture::Frame;
+
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+use super::web::{
+    choice,
+    image::{BrowserImage, Refusal},
+};
 
 /// Loads images into a texture, all of them read and checked before any is decoded.
 ///
 /// `files` is only needed for images given by path. It's let go before the first wait, so a load never holds up the
 /// cart's exit.
 ///
-/// Await it in a job. It yields between steps, but a few can't be split: a whole WebP, a scan of a progressive JPEG,
-/// a block of an `OpenEXR`, and parts of a large JPEG XL. Dropping it stops it at its next yield.
+/// On web, the browser decodes the images it can, away from the page's thread, and keeps their pixels until
+/// [`TextureData::read`]. [`TextureLoadDescriptor::with_browser_decoding`] turns that off.
+///
+/// Await it in a job. It yields between steps, but a few of GEEB's own decoders' can't be split: a whole WebP, a scan of
+/// a progressive JPEG, a block of an `OpenEXR`, and parts of a large JPEG XL. Dropping it stops it at its next yield.
+///
+/// GEEB's decoders take turns: one load at a time on web, and natively one for each core but one. Memory stays near what
+/// a single load takes however many there are, and they finish as soon. So don't start a load and then leave it
+/// neither polled nor dropped, since the others wait behind it.
 ///
 /// # Errors
 ///
@@ -50,7 +66,11 @@ pub async fn load(
     files: Option<Files>,
     descriptor: TextureLoadDescriptor<'_>,
 ) -> Result<TextureLoad, TextureLoadError> {
-    let TextureLoadDescriptor { limits, target, format, alpha_mode, transfer_function, sources } =
+    #[cfg_attr(
+        not(all(target_family = "wasm", target_os = "unknown")),
+        allow(unused_variables, reason = "only web builds have a browser to decode in")
+    )]
+    let TextureLoadDescriptor { limits, target, format, alpha_mode, transfer_function, browser_decoding, sources } =
         descriptor.validate(files.is_some())?;
 
     let images = load_image_bytes_and_probe(files, &sources).await?;
@@ -76,7 +96,9 @@ pub async fn load(
     if isize::try_from(largest).is_err() {
         return Err(TextureLoadError::InvalidRequest(InvalidRequestReason::TooLarge(largest)));
     }
-    let mut dst = zeroed(dst_len as usize).await;
+    let mut data = TextureData::new(dst_len as usize);
+    // Held from GEEB's first decode to its last, so it covers the texture as well as what decoding takes.
+    let mut turn = None;
 
     for (i, (src, header)) in images.iter().enumerate() {
         let placement = Placement::new(
@@ -87,25 +109,42 @@ pub async fn load(
             format.pixel_bytes(),
         );
 
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        if browser_decoding && let Some(mime) = choice::browser_type(header, src) {
+            match BrowserImage::decode(mime, src, header).await {
+                Ok(image) => {
+                    data.add_frame(Frame { image, id: sources.id(i), format, placement });
+                    continue;
+                }
+                // Another browser may well take it, so it's nothing to warn about.
+                Err(Refusal::Type) => log::debug!("The browser doesn't decode {}, so GEEB does", header.kind),
+                Err(Refusal::Failed(reason)) => {
+                    log::warn!("The browser couldn't decode {}, so GEEB will: {reason}", sources.id(i));
+                }
+            }
+        }
+
+        if turn.is_none() {
+            turn = Some(turn::take_decode_turn().await);
+        }
         let index = i as u8;
+        let dst = data.bytes_mut().await;
         let decoded: Result<(), ImageError> = match header.kind {
             #[cfg(feature = "png")]
-            ImageKind::Png => super::decode::png::decode(&mut dst, Cursor::new(src), format, placement, index).await,
+            ImageKind::Png => super::decode::png::decode(dst, Cursor::new(src), format, placement, index).await,
             #[cfg(feature = "jpeg")]
-            ImageKind::Jpeg => {
-                super::decode::jpeg::decode(&mut dst, src, format, header.channels, placement, index).await
-            }
+            ImageKind::Jpeg => super::decode::jpeg::decode(dst, src, format, header.channels, placement, index).await,
             #[cfg(feature = "webp")]
-            ImageKind::WebP => super::decode::webp::decode(&mut dst, src, format, placement, index).await,
+            ImageKind::WebP => super::decode::webp::decode(dst, src, format, placement, index).await,
             #[cfg(feature = "radiance")]
-            ImageKind::Radiance => super::decode::radiance::decode(&mut dst, src, format, placement, index).await,
+            ImageKind::Radiance => super::decode::radiance::decode(dst, src, format, placement, index).await,
 
             #[cfg(feature = "jxl")]
-            ImageKind::JpegXl => super::decode::jxl::decode(&mut dst, src, format, header, placement, index).await,
+            ImageKind::JpegXl => super::decode::jxl::decode(dst, src, format, header, placement, index).await,
             #[cfg(feature = "exr")]
-            ImageKind::OpenExr => super::decode::exr::decode(&mut dst, src, format, header, shape, index).await,
+            ImageKind::OpenExr => super::decode::exr::decode(dst, src, format, header, shape, index).await,
             #[cfg(feature = "ktx2")]
-            ImageKind::Ktx2 => super::decode::ktx2::decode(&mut dst, src, format, header, shape, index).await,
+            ImageKind::Ktx2 => super::decode::ktx2::decode(dst, src, format, header, shape, index).await,
 
             #[cfg(not(all(
                 feature = "png",
@@ -129,27 +168,8 @@ pub async fn load(
         alpha_mode,
         transfer_function,
         grid: shape.grid,
-        data: TextureData::Bytes(dst.into_boxed_slice()),
+        data,
     })
-}
-
-/// Returns `len` zeros.
-///
-/// Natively the system hands out zeroed memory, so they're free. On web they have to be written, which takes several
-/// milliseconds for a large texture, so it yields along the way.
-async fn zeroed(len: usize) -> Vec<u8> {
-    /// How many are written at a time.
-    const STEP: usize = 4 * 1024 * 1024;
-
-    if cfg!(not(target_family = "wasm")) {
-        return vec![0; len];
-    }
-    let mut zeros = Vec::with_capacity(len);
-    while zeros.len() < len {
-        zeros.resize(len.min(zeros.len() + STEP), 0);
-        yield_if_due().await;
-    }
-    zeros
 }
 
 async fn load_image_bytes_and_probe<'a>(
@@ -299,7 +319,7 @@ mod tests {
                     [x as u8, y as u8, grey_at(x, y), 255]
                 })
                 .collect();
-            let TextureData::Bytes(bytes) = texture.data;
+            let bytes = texture.data.into_bytes();
             assert_eq!(bytes[..], expected[..], "{target:?}");
         }
     }
@@ -328,7 +348,7 @@ mod tests {
         let texture = run(None, Target::D2, TexMapRgba::RGBA, &[ImageSource::Bytes(&file)]);
         let texture = texture.unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(texture.size, [2, 3, 1]);
-        let TextureData::Bytes(bytes) = texture.data;
+        let bytes = texture.data.into_bytes();
         // Stored as 0 1 2 over 3 4 5, whose first row becomes the last column.
         assert_eq!(bytes.iter().copied().step_by(4).collect::<Vec<_>>(), [3, 0, 4, 1, 5, 2]);
     }

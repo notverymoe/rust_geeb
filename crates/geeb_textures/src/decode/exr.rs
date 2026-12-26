@@ -153,7 +153,7 @@ mod tests {
     use crate::{
         error::TextureLoadError,
         limits::{CompressionSupport, Limits},
-        load::{ImageSource, Target, TexMapRgba, TextureData, TextureLoad, TextureLoadDescriptor, Tiling, load},
+        load::{ImageSource, Target, TexMapRgba, TextureLoad, TextureLoadDescriptor, Tiling, load},
     };
 
     /// Loads a file as 32-bit floats, whichever alpha it has.
@@ -181,7 +181,7 @@ mod tests {
     /// Returns a load's pixels.
     fn pixels(file: &[u8], target: Target) -> Vec<[f32; 4]> {
         let texture = loaded(file, target).unwrap_or_else(|error| panic!("{target:?}: {error}"));
-        let TextureData::Bytes(bytes) = texture.data;
+        let bytes = texture.data.into_bytes();
         let floats: Vec<f32> = bytes.as_chunks().0.iter().map(|bytes| f32::from_le_bytes(*bytes)).collect();
         floats.as_chunks().0.to_vec()
     }

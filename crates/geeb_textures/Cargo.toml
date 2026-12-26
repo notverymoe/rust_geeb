@@ -38,5 +38,19 @@ jxl = { workspace = true, optional = true }
 exr = { workspace = true, optional = true }
 zune-jpeg = { workspace = true, optional = true }
 
+# Web: the browser's image decoder, and the frames it gives.
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+js-sys = { workspace = true }
+web-sys = { workspace = true, features = [
+    "VideoFrame",
+    "VideoFrameCopyToOptions",
+    "VideoPixelFormat",
+    "PlaneLayout",
+    "DomRectInit",
+    "DomRectReadOnly",
+] }
+
 [lints]
 workspace = true

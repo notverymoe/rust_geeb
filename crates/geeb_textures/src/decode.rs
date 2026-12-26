@@ -38,4 +38,4 @@ pub(crate) mod exr;
 
 pub(crate) mod placement;
 
-mod util;
+pub(crate) mod util;

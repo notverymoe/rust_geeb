@@ -185,6 +185,12 @@ impl PixelWriter {
         }
     }
 
+    /// Returns the same writer for images whose pixels are always four samples, and the fourth is ignored.
+    #[cfg_attr(not(all(target_family = "wasm", target_os = "unknown")), allow(dead_code, reason = "only browsers do"))]
+    pub(crate) const fn with_padding(self) -> Self {
+        Self { image_pixel: 4 * self.sample_bytes, is_copy: false, ..self }
+    }
+
     /// Writes a line of pixels, whose samples have been converted, to their places in the texture.
     ///
     /// # Panics
@@ -395,6 +401,15 @@ mod tests {
         ] {
             assert_eq!(written(rgba, 0, channels, order, pixels), expected, "{channels:?} {order:?}");
         }
+    }
+
+    #[test]
+    fn padding_is_never_read_as_alpha() {
+        let rgba = Format::Rgba8Unorm(TexMapRgba::RGBA);
+        let writer = PixelWriter::new(rgba, 0, Channels::Rgb, ChannelOrder::Bgr).with_padding();
+        let mut texture = [0; 8];
+        writer.write(&mut texture, 0, 4, &[1, 2, 3, 77, 4, 5, 6, 88]);
+        assert_eq!(texture, [3, 2, 1, 255, 6, 5, 4, 255]);
     }
 
     #[test]

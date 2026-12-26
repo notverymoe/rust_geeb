@@ -10,6 +10,7 @@ pub struct TextureLoadDescriptor<'a> {
     pub(crate) format: Format,
     pub(crate) alpha_mode: Option<AlphaMode>,
     pub(crate) transfer_function: Option<TransferFunction>,
+    pub(crate) browser_decoding: bool,
     pub(crate) sources: ImageSources<'a>,
 }
 
@@ -31,6 +32,7 @@ impl<'a> TextureLoadDescriptor<'a> {
             format,
             alpha_mode: Some(AlphaMode::Straight),
             transfer_function: None,
+            browser_decoding: true,
             sources: ImageSources::new(images),
         }
     }
@@ -49,7 +51,15 @@ impl<'a> TextureLoadDescriptor<'a> {
         let Some(sources) = ImageSources::try_new(images) else {
             return Err(TextureLoadError::InvalidRequest(InvalidRequestReason::ImageCount(images.len())));
         };
-        Ok(Self { limits, target, format, alpha_mode: Some(AlphaMode::Straight), transfer_function: None, sources })
+        Ok(Self {
+            limits,
+            target,
+            format,
+            alpha_mode: Some(AlphaMode::Straight),
+            transfer_function: None,
+            browser_decoding: true,
+            sources,
+        })
     }
 }
 
@@ -72,6 +82,18 @@ impl TextureLoadDescriptor<'_> {
     #[must_use]
     pub const fn with_transfer_function(self, transfer_function: Option<TransferFunction>) -> Self {
         Self { transfer_function, ..self }
+    }
+
+    /// Sets whether web builds decode images in the browser where they can, which is the default. It changes nothing
+    /// natively.
+    ///
+    /// The browser decodes away from the page's thread, so frames keep coming. It's given opaque, upright PNG, JPEG,
+    /// WebP and JPEG XL of up to 8 bits per channel, and whatever it can't decode goes to GEEB's own decoders. Those
+    /// take over completely with this off, to compare the two, or where exact values matter: lossy JPEG and WebP come
+    /// out a little different in some browsers, by up to about 10 in 255.
+    #[must_use]
+    pub const fn with_browser_decoding(self, browser_decoding: bool) -> Self {
+        Self { browser_decoding, ..self }
     }
 }
 
@@ -99,7 +121,7 @@ mod tests {
     use crate::{limits::CompressionSupport, load::TexMapRgba};
 
     #[test]
-    fn a_load_takes_straight_alpha_and_any_transfer_function_unless_its_told() {
+    fn a_load_has_defaults_until_its_told_otherwise() {
         let limits = Limits {
             max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
             max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
@@ -117,6 +139,8 @@ mod tests {
         for alpha_mode in [None, Some(AlphaMode::Premultiplied)] {
             assert_eq!(descriptor().with_alpha_mode(alpha_mode).alpha_mode, alpha_mode);
         }
+        assert!(descriptor().browser_decoding);
+        assert!(!descriptor().with_browser_decoding(false).browser_decoding);
         assert_eq!(descriptor().transfer_function, None);
         let srgb = Some(TransferFunction::Srgb);
         assert_eq!(descriptor().with_transfer_function(srgb).transfer_function, srgb);
