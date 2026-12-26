@@ -16,12 +16,12 @@ use ktx2::Reader;
 use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
 
 use crate::{
-    load::shape::TextureShape,
+    error::ImageError,
+    load::{Format, TextureShape},
     probe::{ImageHeaderInfo, PixelEncoding, SampleType, Supercompression},
 };
 
 use super::{
-    Format, ImageError,
     placement::{Line, Placement},
     util::{PixelWriter, RowConverter, Samples},
 };
@@ -185,7 +185,7 @@ mod tests {
         error::TextureLoadError,
         limits::{CompressionSupport, Limits},
         load::{ImageSource, Target, TexMapRgba, TextureLoad, TextureLoadDescriptor, Tiling, load},
-        probe::ktx2::testing::{File, RGBA8},
+        probe::fmt_ktx2::testing::{File, RGBA8},
     };
 
     const RGBA: Format = Format::Rgba8Unorm(TexMapRgba::RGBA);

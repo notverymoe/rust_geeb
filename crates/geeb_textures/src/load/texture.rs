@@ -1,10 +1,18 @@
 use geeb_core_jobs::yield_if_due;
 
-use super::{AlphaMode, Target, TextureLoadError, TransferFunction};
+use crate::{error::TextureLoadError, probe::TransferFunction};
+
+use super::{AlphaMode, Target};
+
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
-use super::{Format, ImageError, ImageId, Placement, UnsupportedReason, turn::take_read_turn};
+use super::{Format, take_read_turn};
+
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
-use crate::web::image::BrowserImage;
+use crate::{
+    decode::placement::Placement,
+    error::{ImageError, ImageId, UnsupportedReason},
+    web::image::BrowserImage,
+};
 
 /// A loaded texture, with what's needed to create and fill it in wgpu.
 pub struct TextureLoad {

@@ -1,4 +1,4 @@
-use super::{InvalidRequestReason, TextureLoadError};
+use crate::error::{InvalidRequestReason, TextureLoadError};
 
 /// What fills one channel of a texture: a channel of an image, given by its place in the load counted from 0, or a
 /// constant.

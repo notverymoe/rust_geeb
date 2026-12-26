@@ -12,8 +12,10 @@
 //!
 //! `EXPOSURE` in the header is ignored, as most readers do, so pixels are as stored.
 
+use crate::error::ImageError;
+
 use super::{
-    ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, PixelEncoding, SampleType,
+    ChannelOrder, Channels, Encoding, ImageHeaderInfo, ImageKind, Orientation, PixelEncoding, SampleType,
     TransferFunction,
 };
 

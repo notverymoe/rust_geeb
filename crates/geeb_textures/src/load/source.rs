@@ -1,6 +1,6 @@
 use geeb_core_files::path::Path;
 
-use super::ImageId;
+use crate::error::ImageId;
 
 /// Where an image's file comes from. Its format is recognised from its first bytes, whatever its name.
 #[derive(Debug, Clone, Copy)]

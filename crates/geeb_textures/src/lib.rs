@@ -9,10 +9,6 @@
 //! off is still recognised, and its error names the feature.
 
 #![forbid(unsafe_code)]
-// #![allow(clippy::missing_const_for_fn)]
-// #![allow(clippy::unused_async)]
-// #![allow(unreachable_pub)]
-// #![allow(dead_code)]
 
 mod decode;
 mod error;
@@ -24,7 +20,7 @@ mod web;
 pub use error::{ImageId, InvalidRequestReason, ShapeProblem, TextureLoadError, UnsupportedReason};
 pub use limits::{CompressionSupport, Limits};
 pub use load::{
-    AlphaMode, Format, ImageSource, Target, TexMap, TexMapR, TexMapRg, TexMapRgba, TextureData, TextureLoad,
-    TextureLoadDescriptor, Tiling, load,
+    AlphaMode, CompressedFormat, CompressedLoadDescriptor, CompressedTarget, Format, ImageSource, Target, TexMap,
+    TexMapR, TexMapRg, TexMapRgba, TextureData, TextureLoad, TextureLoadDescriptor, Tiling, load, load_compressed,
 };
 pub use probe::{BasisKind, ImageKind, TransferFunction};

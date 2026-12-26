@@ -1,4 +1,4 @@
-use super::ShapeProblem;
+use crate::error::ShapeProblem;
 
 /// How an image is divided into a 2D array's layers, a 3D texture's slices or a 2D sheet's tiles.
 ///

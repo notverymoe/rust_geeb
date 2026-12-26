@@ -21,8 +21,10 @@ use std::io::Cursor;
 
 use png::{BitDepth, ColorType, Decoder};
 
+use crate::error::ImageError;
+
 use super::{
-    ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, PixelEncoding, SampleType,
+    ChannelOrder, Channels, Encoding, ImageHeaderInfo, ImageKind, Orientation, PixelEncoding, SampleType,
     TransferFunction, exif,
 };
 

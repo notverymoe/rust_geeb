@@ -13,10 +13,12 @@ use std::sync::LazyLock;
 
 use half::{f16, slice::HalfFloatSliceExt};
 
-use super::{
-    ChannelOrder, Channels, Format, TexMap, TexMapRgba,
-    placement::{Line, Placement},
+use crate::{
+    load::{Format, TexMap, TexMapRgba},
+    probe::{ChannelOrder, Channels},
 };
+
+use super::placement::{Line, Placement};
 
 /// The type of the samples a decoder gives.
 ///

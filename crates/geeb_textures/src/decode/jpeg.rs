@@ -12,10 +12,16 @@ use zune_jpeg::{
     zune_core::{bytestream::ZCursor, colorspace::ColorSpace},
 };
 
-use crate::probe::jpeg::{image_error, options};
+use crate::{
+    error::ImageError,
+    load::Format,
+    probe::{
+        ChannelOrder, Channels,
+        fmt_jpeg::{image_error, options},
+    },
+};
 
 use super::{
-    ChannelOrder, Channels, Format, ImageError,
     placement::{Line, Placement},
     util::{PixelWriter, RowConverter, Samples},
 };

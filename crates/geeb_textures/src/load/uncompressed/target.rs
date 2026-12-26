@@ -1,6 +1,11 @@
 use std::fmt;
 
-use super::{ImageHeaderInfo, Limits, ShapeProblem, TextureShape, Tiling, UnsupportedReason};
+use crate::{
+    error::{ShapeProblem, UnsupportedReason},
+    limits::Limits,
+    load::{TextureShape, Tiling},
+    probe::ImageHeaderInfo,
+};
 
 /// The kind of texture an image is loaded for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

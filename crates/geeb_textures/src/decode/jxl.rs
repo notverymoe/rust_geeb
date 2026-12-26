@@ -10,13 +10,16 @@
 use geeb_core_jobs::yield_if_due;
 use jxl::api::{Endianness, Event, JxlColorType, JxlDataFormat, JxlDecoder, JxlOutputBuffer, JxlPixelFormat};
 
-use crate::probe::{
-    ImageHeaderInfo, SampleType,
-    jxl::{image_error, options},
+use crate::{
+    error::ImageError,
+    load::Format,
+    probe::{
+        ChannelOrder, Channels, ImageHeaderInfo, SampleType,
+        fmt_jxl::{image_error, options},
+    },
 };
 
 use super::{
-    ChannelOrder, Channels, Format, ImageError,
     placement::{Line, Placement},
     util::{PixelWriter, RowConverter, Samples},
 };

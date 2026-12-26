@@ -17,9 +17,10 @@ use std::io::Cursor;
 
 use image_webp::{DecodingError, WebPDecoder};
 
+use crate::error::ImageError;
+
 use super::{
-    ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, PixelEncoding, SampleType,
-    exif,
+    ChannelOrder, Channels, Encoding, ImageHeaderInfo, ImageKind, Orientation, PixelEncoding, SampleType, exif,
 };
 
 /// The longest side of a single image.

@@ -1,7 +1,11 @@
-use super::{
-    AlphaMode, Format, ImageSource, ImageSources, InvalidRequestReason, Limits, Target, TextureLoadError,
-    TransferFunction,
+use crate::{
+    error::{InvalidRequestReason, TextureLoadError},
+    limits::Limits,
+    load::{AlphaMode, ImageSource, ImageSources},
+    probe::TransferFunction,
 };
+
+use super::{Format, Target};
 
 /// What a [`load`](crate::load) is asked for.
 pub struct TextureLoadDescriptor<'a> {

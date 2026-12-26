@@ -14,10 +14,16 @@ use std::sync::LazyLock;
 
 use geeb_core_jobs::yield_if_due;
 
-use crate::probe::radiance::{Header, read_header};
+use crate::{
+    error::ImageError,
+    load::Format,
+    probe::{
+        ChannelOrder, Channels,
+        fmt_radiance::{Header, read_header},
+    },
+};
 
 use super::{
-    ChannelOrder, Channels, Format, ImageError,
     placement::{Line, Placement},
     util::{PixelWriter, RowConverter, Samples},
 };

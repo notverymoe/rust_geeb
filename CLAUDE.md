@@ -45,7 +45,8 @@ GEEB is built to one target, **Blackout**, a 3D demo cart ([`docs/target.md`](do
 - **Tests:** inline in `mod tests` while the file, tests included, stays under about 500 lines, and never past 1000; beyond that they go in a `tests.rs` beside the module. Claude does the placement in every crate, without asking, and adds no margin to those limits. Expect churn during alpha. Don't name the developer's compositor or platform in test code, except in a regression test for a bug found there.
 - **Lints:** clippy lints are enabled in `[workspace.lints]` and stay at `warn`; don't propose `deny` or `-D warnings`. Scope any `#[allow]` narrowly, with a reason. Unused workspace dependency warnings are expected while crates are created.
 - **No milestone or decision references in code** (comments, docs or messages). They change and break silently; name the concept instead.
-- **Imports:** prefer `super::`, with a parent module importing what its children share. `crate::module::Thing` is fine too, but never `crate::Thing`: the crate root's re-exports are for other crates.
+- **Imports:** treat each top-level module as a root. Use absolute `crate::module::Thing` paths across top-level modules and for anything deeply nested. `super::` is only for what the direct parent itself defines or re-exports, never for something it merely imports, except in a `tests` module. Never `crate::Thing`: the crate root's re-exports are for other crates.
+- **Inherent impls** stay in the module that defines the type. Elsewhere, write a free function, or a method on a type that module does define.
 - **Visibility:** `pub(crate)`, not `pub(super)`. Older crates still have some; leave it unless asked.
 - **No SPDX headers.** Logging goes through `log`; only `geeb` depends on `tracing`, to bridge winit.
 

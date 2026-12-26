@@ -31,9 +31,11 @@ use ktx2::{
     dfd::{Basic, Block, DataFormatFlags},
 };
 
+use crate::error::ImageError;
+
 use super::{
-    BasisKind, ChannelOrder, Channels, Encoding, ImageError, ImageHeaderInfo, ImageKind, Orientation, PixelEncoding,
-    SampleType, Supercompression, TransferFunction,
+    BasisKind, ChannelOrder, Channels, Encoding, ImageHeaderInfo, ImageKind, Orientation, PixelEncoding, SampleType,
+    Supercompression, TransferFunction,
 };
 
 pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {

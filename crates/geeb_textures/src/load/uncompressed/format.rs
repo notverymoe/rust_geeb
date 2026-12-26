@@ -1,4 +1,8 @@
-use super::{Channels, TexMap, TexMapR, TexMapRg, TexMapRgba, TextureLoadError};
+use crate::{
+    error::TextureLoadError,
+    load::{TexMap, TexMapR, TexMapRg, TexMapRgba},
+    probe::Channels,
+};
 
 /// The format of the texture to make, with the channel of an image that fills each of its channels.
 ///
@@ -136,17 +140,3 @@ mod tests {
         }
     }
 }
-
-// TODO currently exists as design reference
-// #[derive(Debug, Clone, Copy)]
-// pub(crate) enum FormatCompressed {
-//     R,
-
-//     Rg,
-
-//     Rgb,
-//     RgbSrgb,
-
-//     Rgba,
-//     RgbaSrgb,
-// }

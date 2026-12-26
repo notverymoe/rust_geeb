@@ -2,7 +2,9 @@
 
 use std::fmt;
 
-use super::TransferFunction;
+use super::{TransferFunction, fmt_exr, fmt_jpeg, fmt_jxl, fmt_ktx2, fmt_png, fmt_radiance, fmt_webp};
+
+use crate::error::{ImageError, UnsupportedReason};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ImageHeaderInfo {
@@ -34,6 +36,31 @@ pub(crate) struct ImageHeaderInfo {
     /// About how many bytes a decode takes on top of the file and the texture. It's a row or a block where the format is
     /// read in those, however large the image, and all of the image where it isn't.
     pub transient_bytes: u64,
+}
+
+impl ImageHeaderInfo {
+    pub(crate) fn probe(data: &[u8]) -> Result<Self, ImageError> {
+        // Matches based on the expected start of each file, so-called
+        // "magic" numbers. Ordered from highest complexity/length to
+        // lowest. Currently doesn't matter, but if we end up with formats
+        // with the same first few bytes, it'll help resolve the most likely.
+        // At some point we may need extra information like the extension,
+        // mime type or to exclude and retry. This works for the current plan.
+        match data {
+            // Most confidence
+            [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => fmt_webp::probe(data),
+            [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, ..] => fmt_png::probe(data),
+            [0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A, ..] => fmt_ktx2::probe(data),
+            [0x00, 0x00, 0x00, 0x0C, 0x4A, 0x58, 0x4C, 0x20, 0x0D, 0x0A, 0x87, 0x0A, ..] => fmt_jxl::probe(data),
+            [b'#', b'?', b'R', b'A', b'D', b'I', b'A', b'N', b'C', b'E', ..] => fmt_radiance::probe(data),
+            [b'#', b'?', b'R', b'G', b'B', b'E', ..] => fmt_radiance::probe(data),
+            [0x76, 0x2F, 0x31, 0x01, ..] => fmt_exr::probe(data),
+            [0xFF, 0xD8, 0xFF, ..] => fmt_jpeg::probe(data),
+            [0xFF, 0x0A, ..] => fmt_jxl::probe(data),
+            _ => Err(ImageError::Unsupported(UnsupportedReason::Unrecognized(data[..data.len().min(16)].to_vec()))),
+            // Least confidence
+        }
+    }
 }
 
 /// An image's file format.

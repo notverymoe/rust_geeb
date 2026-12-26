@@ -4,7 +4,7 @@ use std::{borrow::Cow, fmt};
 
 use geeb_core_files::{FilesError, path::PathBuf};
 
-use super::{
+use crate::{
     load::{AlphaMode, Target},
     probe::{BasisKind, ImageKind, TransferFunction},
 };

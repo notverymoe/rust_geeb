@@ -20,44 +20,24 @@
 mod header;
 mod transfer;
 
-pub use header::{BasisKind, ImageKind};
 pub(crate) use header::{
     ChannelOrder, Channels, Encoding, ImageHeaderInfo, Orientation, PixelEncoding, SampleType, Supercompression,
 };
+
+pub use header::{BasisKind, ImageKind};
 pub use transfer::TransferFunction;
 
-use super::error::{ImageError, UnsupportedReason};
-
-impl ImageHeaderInfo {
-    pub(crate) fn probe(data: &[u8]) -> Result<Self, ImageError> {
-        // Matches based on the expected start of each file, so-called
-        // "magic" numbers. Ordered from highest complexity/length to
-        // lowest. Currently doesn't matter, but if we end up with formats
-        // with the same first few bytes, it'll help resolve the most likely.
-        // At some point we may need extra information like the extension,
-        // mime type or to exclude and retry. This works for the current plan.
-        match data {
-            // Most confidence
-            [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => webp::probe(data),
-            [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, ..] => png::probe(data),
-            [0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A, ..] => ktx2::probe(data),
-            [0x00, 0x00, 0x00, 0x0C, 0x4A, 0x58, 0x4C, 0x20, 0x0D, 0x0A, 0x87, 0x0A, ..] => jxl::probe(data),
-            [b'#', b'?', b'R', b'A', b'D', b'I', b'A', b'N', b'C', b'E', ..] => radiance::probe(data),
-            [b'#', b'?', b'R', b'G', b'B', b'E', ..] => radiance::probe(data),
-            [0x76, 0x2F, 0x31, 0x01, ..] => exr::probe(data),
-            [0xFF, 0xD8, 0xFF, ..] => jpeg::probe(data),
-            [0xFF, 0x0A, ..] => jxl::probe(data),
-            _ => Err(ImageError::Unsupported(UnsupportedReason::Unrecognized(data[..data.len().min(16)].to_vec()))),
-            // Least confidence
-        }
-    }
-}
-
-#[allow(unused_macros, reason = "unsupported_impl is used when feature are disabled")]
-macro_rules! unsupported_impl {
+macro_rules! feature_module_or_stub {
     ($ident:ident, $kind:ident, $feature:literal) => {
-        mod $ident {
-            use super::*;
+        #[cfg(feature = $feature)]
+        pub(crate) mod $ident;
+
+        #[cfg(not(feature = $feature))]
+        pub(crate) mod $ident {
+            use crate::error::{ImageError, UnsupportedReason};
+
+            use super::{ImageHeaderInfo, ImageKind};
+
             pub(crate) const fn probe(_data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
                 Err(ImageError::Unsupported(UnsupportedReason::FeatureDisabled {
                     kind: ImageKind::$kind,
@@ -71,47 +51,13 @@ macro_rules! unsupported_impl {
 #[cfg(any(feature = "jpeg", feature = "png", feature = "webp"))]
 mod exif;
 
-#[cfg(feature = "webp")]
-pub(crate) mod webp;
-
-#[cfg(not(feature = "webp"))]
-unsupported_impl!(webp, WebP, "webp");
-
-#[cfg(feature = "png")]
-mod png;
-
-#[cfg(not(feature = "png"))]
-unsupported_impl!(png, Png, "png");
-
-#[cfg(feature = "jxl")]
-pub(crate) mod jxl;
-
-#[cfg(not(feature = "jxl"))]
-unsupported_impl!(jxl, JpegXl, "jxl");
-
-#[cfg(feature = "ktx2")]
-pub(crate) mod ktx2;
-
-#[cfg(not(feature = "ktx2"))]
-unsupported_impl!(ktx2, Ktx2, "ktx2");
-
-#[cfg(feature = "exr")]
-pub(crate) mod exr;
-
-#[cfg(not(feature = "exr"))]
-unsupported_impl!(exr, OpenExr, "exr");
-
-#[cfg(feature = "jpeg")]
-pub(crate) mod jpeg;
-
-#[cfg(not(feature = "jpeg"))]
-unsupported_impl!(jpeg, Jpeg, "jpeg");
-
-#[cfg(feature = "radiance")]
-pub(crate) mod radiance;
-
-#[cfg(not(feature = "radiance"))]
-unsupported_impl!(radiance, Radiance, "radiance");
+feature_module_or_stub!(fmt_webp, WebP, "webp");
+feature_module_or_stub!(fmt_png, Png, "png");
+feature_module_or_stub!(fmt_jxl, JpegXl, "jxl");
+feature_module_or_stub!(fmt_ktx2, Ktx2, "ktx2");
+feature_module_or_stub!(fmt_exr, OpenExr, "exr");
+feature_module_or_stub!(fmt_jpeg, Jpeg, "jpeg");
+feature_module_or_stub!(fmt_radiance, Radiance, "radiance");
 
 #[cfg(test)]
 pub(crate) mod testing;
@@ -119,6 +65,7 @@ pub(crate) mod testing;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::{ImageError, UnsupportedReason};
 
     #[test]
     fn each_signature_reaches_its_format_even_when_its_feature_is_off() {

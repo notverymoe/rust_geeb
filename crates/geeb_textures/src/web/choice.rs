@@ -84,7 +84,7 @@ fn is_whole_jxl(mut file: &[u8]) -> bool {
     use jxl::api::{Event, JxlDecoder};
 
     // Each frame starts with the sizes of its parts, so the decoder can step over them without decoding any.
-    let mut options = crate::probe::jxl::options();
+    let mut options = crate::probe::fmt_jxl::options();
     options.scan_frames_only = true;
     let mut decoder = JxlDecoder::new(options);
     loop {

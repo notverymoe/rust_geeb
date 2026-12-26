@@ -4,10 +4,12 @@
 //! A load never converts between the two, since dividing by a low alpha loses colour, and at an alpha of 0 there's
 //! nothing left to recover.
 
-use super::{
-    ImageError, ImageHeaderInfo, ImageSources, InvalidRequestReason, TexMap, TexMapRgba, TextureLoadError,
-    UnsupportedReason,
+use crate::{
+    error::{ImageError, InvalidRequestReason, TextureLoadError, UnsupportedReason},
+    probe::ImageHeaderInfo,
 };
+
+use super::{ImageSources, TexMap, TexMapRgba};
 
 /// Whether a texture's colour is already multiplied by its alpha.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

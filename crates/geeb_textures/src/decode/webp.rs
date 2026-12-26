@@ -5,10 +5,13 @@ use std::io::Cursor;
 use geeb_core_jobs::yield_if_due;
 use image_webp::WebPDecoder;
 
-use crate::probe::webp::image_error;
+use crate::{
+    error::ImageError,
+    load::Format,
+    probe::{ChannelOrder, Channels, fmt_webp::image_error},
+};
 
 use super::{
-    ChannelOrder, Channels, Format, ImageError,
     placement::{Line, Placement},
     util::{PixelWriter, RowConverter, Samples},
 };

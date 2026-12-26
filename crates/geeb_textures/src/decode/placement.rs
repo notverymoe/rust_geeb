@@ -12,7 +12,7 @@
 
 use std::{iter, ops::Range};
 
-use super::Orientation;
+use crate::probe::Orientation;
 
 /// Which of an image's pixels a decoded row starts at, and how far apart they are.
 #[derive(Debug, Clone, Copy)]

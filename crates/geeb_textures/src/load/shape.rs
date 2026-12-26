@@ -1,7 +1,10 @@
-use super::{
-    Encoding, Format, ImageError, ImageHeaderInfo, ImageSources, Limits, PixelEncoding, Target, TextureLoadError,
-    UnsupportedReason,
+use crate::{
+    error::{ImageError, TextureLoadError, UnsupportedReason},
+    limits::Limits,
+    probe::{Encoding, ImageHeaderInfo, PixelEncoding},
 };
+
+use super::{Format, ImageSources, Target};
 
 /// The size of the texture a load makes, known before anything is decoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,9 +129,9 @@ fn check_same_size(image: &ImageHeaderInfo, first: &ImageHeaderInfo) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::load::{ImageSource, TexMapR, TexMapRgba, Tiling};
     use crate::{
         limits::CompressionSupport,
-        load::{ImageSource, TexMapR, TexMapRgba, Tiling},
         probe::{ChannelOrder, Orientation, SampleType, testing::IMAGE},
     };
 

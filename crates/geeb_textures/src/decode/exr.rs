@@ -14,15 +14,15 @@ use geeb_core_jobs::yield_if_due;
 use half::f16;
 
 use crate::{
-    load::shape::TextureShape,
+    error::ImageError,
+    load::{Format, TextureShape},
     probe::{
-        ImageHeaderInfo,
-        exr::{image_error, sample_place},
+        ChannelOrder, ImageHeaderInfo,
+        fmt_exr::{image_error, sample_place},
     },
 };
 
 use super::{
-    ChannelOrder, Format, ImageError,
     placement::{Line, Placement},
     util::{PixelWriter, RowConverter, Samples},
 };

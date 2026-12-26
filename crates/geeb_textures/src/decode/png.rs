@@ -7,8 +7,13 @@ use std::io::{BufRead, Seek};
 
 use geeb_core_jobs::yield_if_due;
 
+use crate::{
+    error::ImageError,
+    load::Format,
+    probe::{ChannelOrder, Channels},
+};
+
 use super::{
-    ChannelOrder, Channels, Format, ImageError,
     placement::{Line, Placement},
     util::{PixelWriter, RowConverter, Samples},
 };

@@ -1,20 +1,5 @@
 //! Turns an image's file into pixels. Each format has a module.
 
-#[cfg(any(
-    feature = "exr",
-    feature = "jpeg",
-    feature = "jxl",
-    feature = "ktx2",
-    feature = "png",
-    feature = "radiance",
-    feature = "webp"
-))]
-use super::error::ImageError;
-use super::{
-    load::{Format, TexMap, TexMapRgba},
-    probe::{ChannelOrder, Channels, Orientation},
-};
-
 #[cfg(feature = "radiance")]
 pub(crate) mod radiance;
 
