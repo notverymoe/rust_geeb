@@ -70,9 +70,13 @@ const BEHIND_FACTOR: f64 = 0.5;
 /// as in hitch compensation.
 const DRAIN_FACTOR: f64 = 0.05;
 
+/// How long a wait has to be, in typical intervals, to reset hitch
+/// compensation's lateness.
+const RESET_FACTOR: f64 = 0.05;
+
 /// How long a wait has to be, in typical intervals, for the loop to count
-/// as waiting, as hitch compensation's pacing gate and lateness reset count it.
-const WAITING_FACTOR: f64 = 0.05;
+/// as waiting, as hitch compensation's pacing gate counts it.
+const WAITING_FACTOR: f64 = 0.5;
 
 /// How many runs each disruption's line in the summary shows, beyond its
 /// own frames.
@@ -265,7 +269,7 @@ pub(crate) fn analyse(samples: &[Sample]) -> Vec<Derived> {
                     let excess =
                         |so_far: Duration| (so_far + interval).saturating_sub(average + average.mul_f64(DRAIN_FACTOR));
                     drift = excess(drift);
-                    let waited = sample.wait().is_some_and(|wait| wait >= average.mul_f64(WAITING_FACTOR));
+                    let waited = sample.wait().is_some_and(|wait| wait >= average.mul_f64(RESET_FACTOR));
                     late = if waited { Duration::ZERO } else { excess(late) };
 
                     let behind = slow || drift > average.mul_f64(BEHIND_FACTOR);

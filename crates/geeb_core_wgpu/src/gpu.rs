@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
-use crate::SurfaceConfigurationError;
+use crate::{SurfaceConfigurationError, settings::FeatureSettings};
 
 /// An error from requesting the GPU, creating a surface, or using a lost device.
 #[derive(Debug, Error)]
@@ -16,7 +16,8 @@ pub enum GpuError {
     RequestAdapterError(#[from] wgpu::RequestAdapterError),
 
     /// The adapter was found, but opening a device on it failed, for
-    /// example because it doesn't support the requested limits.
+    /// example because it doesn't support the requested limits, or a feature
+    /// the cart requires.
     #[error("couldn't create a suitable GPU device")]
     RequestDeviceError(#[from] wgpu::RequestDeviceError),
 
@@ -59,7 +60,11 @@ pub(crate) fn create_instance(display: Box<dyn wgpu::wgt::WgpuHasDisplayHandle>)
 /// borrowed. The returned future borrows nothing (it captures no lifetimes),
 /// so it can be spawned on a single-threaded executor. When driven to
 /// completion, it waits for the adapter and then opens a device with the
-/// WebGPU specification's default limits and no optional features.
+/// WebGPU specification's default limits.
+///
+/// The device gets every one of `features`' required features, and whichever of
+/// its optional ones the adapter has. Asking a device for a feature its adapter
+/// lacks fails the whole request, so the optional ones are checked first.
 ///
 /// A high-performance adapter is preferred, but any adapter that can present
 /// to the surface is accepted. That includes a software adapter, when
@@ -75,10 +80,11 @@ pub(crate) fn create_instance(display: Box<dyn wgpu::wgt::WgpuHasDisplayHandle>)
 ///
 /// The future resolves to [`GpuError::RequestAdapterError`] if no compatible
 /// adapter is available, or [`GpuError::RequestDeviceError`] if the device
-/// can't be opened.
+/// can't be opened, such as when the adapter lacks a required feature.
 pub(crate) fn request_gpu(
     instance: &wgpu::Instance,
     surface: &wgpu::Surface<'_>,
+    features: &FeatureSettings,
 ) -> impl Future<Output = Result<GpuState, GpuError>> + use<> {
     // Starts the adapter request while the surface is borrowed. The future
     // wgpu returns doesn't hold that borrow. If we put it in the await block
@@ -90,8 +96,12 @@ pub(crate) fn request_gpu(
         apply_limit_buckets: false,
     });
 
-    async {
+    let required_features = features.required;
+    let optional_features = features.optional;
+
+    async move {
         let adapter = adapter.await?;
+        let required_features = (required_features | (optional_features & adapter.features().features_webgpu)).into();
 
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
@@ -99,7 +109,7 @@ pub(crate) fn request_gpu(
                 required_limits: wgpu::Limits::defaults(),
                 memory_hints: wgpu::MemoryHints::Performance,
                 trace: wgpu::Trace::Off,
-                required_features: wgpu::Features::empty(),
+                required_features,
                 experimental_features: wgpu::ExperimentalFeatures::default(),
                 default_queue: wgpu::QueueDescriptor { label: Some("GEEB WGPU Queue") },
             })

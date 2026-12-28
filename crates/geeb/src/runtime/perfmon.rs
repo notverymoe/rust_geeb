@@ -18,7 +18,7 @@ use crate::time::{Duration, Timestamp};
 /// fallback ticks don't.
 ///
 /// The window holds the intervals that ended within
-/// [`CartConfig::period_frame_time_avg`](crate::config::CartConfig::period_frame_time_avg)
+/// [`TimingSettings::period_frame_time_avg`](crate::config::TimingSettings::period_frame_time_avg)
 /// of the latest frame. The interval that crosses the window's start counts
 /// whole, so a hitch longer than the period still shows, as the only interval.
 ///

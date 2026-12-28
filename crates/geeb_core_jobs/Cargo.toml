@@ -1,0 +1,42 @@
+[package]
+name = "geeb-core-jobs"
+description = "GEEB's jobs: async work that runs while the cart carries on, on worker threads natively and between frames on web."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+
+[dependencies]
+log = { workspace = true }
+async-task = { workspace = true }
+web-time = { workspace = true }
+
+# Native: workers run one shared executor; futures-lite blocks each worker on
+# it and catches a job's panic.
+[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies]
+async-executor = { workspace = true }
+futures-lite = { workspace = true }
+
+# Web: each `Jobs` drains its queue from its own `MessageChannel`, for a share
+# of each frame and at least a minimum, and in the browser's idle time, and
+# reads the document's visibility to pace itself in a hidden tab.
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+wasm-bindgen = { workspace = true }
+web-time = { workspace = true }
+web-sys = { workspace = true, features = [
+    "MessageChannel",
+    "MessagePort",
+    "IdleDeadline",
+    "Window",
+    "Document",
+    "VisibilityState",
+] }
+
+# Runs the web runner's tests in a browser.
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dev-dependencies]
+wasm-bindgen-test = { workspace = true }
+
+[lints]
+workspace = true

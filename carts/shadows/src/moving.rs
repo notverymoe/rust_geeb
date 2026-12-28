@@ -1,8 +1,8 @@
 //! The moving light, a stress test: it follows a path through the scene,
-//! circling the room or patrolling the mall (`scene::moving_light`), with a
-//! box holding every brush, so each tick it moves, every brush's shadow
-//! volume is rebuilt and written into its own slot. The cost is logged
-//! every [`REPORT_PERIOD`].
+//! circling the room or patrolling the mall (`scene::moving_light`). Each
+//! tick it moves, the shadow volume of every brush its reach takes in is
+//! rebuilt and written into its own slot. The cost is logged every
+//! [`REPORT_PERIOD`].
 
 use crate::scene;
 use crate::shadow::PointLight;
@@ -10,6 +10,10 @@ use geeb::time::{Duration, Instant};
 
 /// How fast the light moves along its path, in radians a second.
 const ORBIT_SPEED: f64 = 0.4;
+
+/// How many laps every scene's path repeats after. The room's light bobs 2.3
+/// times a lap, so it takes ten to come back to where it started.
+pub(crate) const LAPS: f64 = 10.0;
 
 /// How often the rebuild cost is logged.
 const REPORT_PERIOD: Duration = Duration::from_secs(2);
@@ -47,7 +51,7 @@ impl MovingLight {
         if dt <= 0.0 {
             return false;
         }
-        self.phase = (self.phase + ORBIT_SPEED * dt).rem_euclid(std::f64::consts::TAU);
+        self.phase = (self.phase + ORBIT_SPEED * dt).rem_euclid(LAPS * std::f64::consts::TAU);
         true
     }
 

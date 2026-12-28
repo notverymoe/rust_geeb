@@ -69,7 +69,7 @@ impl Log for GeebLogger {
     }
 
     fn log(&self, record: &Record<'_>) {
-        // `log::max_level()` is set to the more verbose of the two levels, so
+        // `log::max_level()` is set to the most verbose of the three levels, so
         // records for the other targets still have to be filtered here.
         if !self.enabled(record.metadata()) {
             return;

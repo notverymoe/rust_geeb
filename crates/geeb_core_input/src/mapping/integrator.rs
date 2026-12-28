@@ -335,8 +335,9 @@ mod tests {
     }
 
     #[test]
-    fn motion_is_spent_even_with_no_mode() {
+    fn motion_is_spent_in_a_mode_that_ignores_it() {
         let mut rig = Rig::new();
+        rig.integrator.request_mode(ModularMode::Stick);
         rig.move_mouse(100.0, 100.0);
         rig.tick();
 

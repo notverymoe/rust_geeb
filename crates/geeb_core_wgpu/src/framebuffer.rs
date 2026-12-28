@@ -134,9 +134,9 @@ pub(crate) fn size_for(sizing: FramebufferSizing, surface: (u32, u32), dim_limit
         FramebufferSizing::Fixed { width, height } => (width.get(), height.get()),
         FramebufferSizing::Window { render_scale } => {
             let scale = if render_scale.is_finite() && render_scale > 0.0 { f64::from(render_scale) } else { 1.0 };
-            // Rounded in f64, and saturating on the casts, so no scale or
-            // surface can overflow before the clamp.
-            let scaled = |pixels: u32| ((f64::from(pixels) * scale).round() as u64).max(1);
+            // Rounded in f64, and held to `u32`, so no scale or surface can
+            // overflow the clamp.
+            let scaled = |pixels: u32| ((f64::from(pixels) * scale).round() as u64).clamp(1, u64::from(u32::MAX));
             aspect_clamp_max_dim(u64::from(dim_limit), scaled(surface.0), scaled(surface.1))
         }
     }
@@ -221,6 +221,15 @@ mod tests {
     fn window_clamps_to_the_limit_keeping_the_aspect() {
         assert_eq!(size_for(window(2.0), (3840, 2160), LIMIT), (7680, 4320));
         assert_eq!(size_for(window(3.0), (3840, 2160), LIMIT), (8192, 4608));
+    }
+
+    /// However large the scale, the size is one the device takes.
+    #[test]
+    fn absurd_scales_stay_within_the_limit() {
+        for scale in [1.0e7, 1.0e13, f32::MAX] {
+            let (width, height) = size_for(window(scale), (1920, 1080), LIMIT);
+            assert!((1..=LIMIT).contains(&width) && (1..=LIMIT).contains(&height), "{scale}: {width}×{height}");
+        }
     }
 
     #[test]

@@ -75,7 +75,7 @@ impl GilrsBackend {
     }
 
     /// Returns whether any pad is connected, as of the events returned so
-    /// far.
+    /// far. Pads already there at startup count from the start.
     #[must_use]
     pub fn has_connected_pad(&self) -> bool {
         self.connected.values().any(|&connected| connected)

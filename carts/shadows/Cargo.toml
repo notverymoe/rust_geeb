@@ -10,7 +10,11 @@ publish = false
 geeb = { workspace = true, features = ["capture"] }
 glam = { workspace = true }
 log = { workspace = true }
-png = { workspace = true }
+geeb-textures = { workspace = true, features = ["png"] }
+
+[dev-dependencies]
+# Blocks on the material's async loading in its tests.
+pollster = { workspace = true }
 
 [lints]
 workspace = true

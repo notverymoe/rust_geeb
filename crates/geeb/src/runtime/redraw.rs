@@ -39,9 +39,6 @@ impl<T: Cart + 'static> Runtime<T> {
         #[cfg(feature = "capture")]
         self.poll_captures();
 
-        #[cfg(feature = "diagnostics")]
-        self.apply_pending_surface();
-
         let mut surface_lost = false;
         let presented = match self.wgpu.acquire() {
             Ok(Acquire::Frame(frame)) => {
@@ -68,6 +65,7 @@ impl<T: Cart + 'static> Runtime<T> {
                     &self.frame_timing,
                     &mut self.input_manager,
                     &self.files,
+                    &mut self.jobs,
                 ) else {
                     return false;
                 };
@@ -157,6 +155,7 @@ impl<T: Cart + 'static> Runtime<T> {
             &self.frame_timing,
             &mut self.input_manager,
             &self.files,
+            &mut self.jobs,
         ) else {
             return;
         };

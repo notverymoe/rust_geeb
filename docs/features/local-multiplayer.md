@@ -4,7 +4,7 @@
 
 ## Motivation
 
-Today every device drives player 1. That's right for a single-player game such as Blackout, but local co-op needs devices split between players. The shmup's co-op (S4) builds on this.
+Today every device drives player 0. That's right for a single-player game such as Blackout, but local co-op needs devices split between players. The shmup's co-op (S4) builds on this.
 
 ## Proposal
 
@@ -13,7 +13,7 @@ The design is in [input.md](../design/input.md) ("Hotplug" and "Open").
 - **Device-to-player assignment.** Each player's mapping already filters by a set of devices: the keyboard and mouse as one device, and pads by ID. A mapping with no set takes every device. The mechanism exists; what's open is who sets the sets, and when (the cart, GEEB on a first press, or both).
 - **Hotplug claims:**
   - A pad that drops out keeps its player. Everything it held is released, and the claim stays until the pad returns or the cart releases the player.
-  - A reconnect matches the old ID first, but only if the model agrees or either model is unknown, since on web a different pad taking a freed index inherits its ID. Failing that, it matches any pad of the same vendor and product, which covers a switch between USB and Bluetooth and web's shifting indices.
+  - A reconnect matches the old ID first, but only if the model agrees or either model is unknown, since on web a different pad taking a freed index inherits its ID. There gilrs reports the old pad's model as well ([gilrs.md](../apis/gilrs.md)), so it needs the browser's own `id`, or a fix in gilrs. Failing that, it matches any pad of the same vendor and product, which covers a switch between USB and Bluetooth and web's shifting indices.
   - The snapshot carries the player's pad status (none, connected or disconnected), with a controller event for each change.
 - **A second keyboard player:** a mirrored right-hand map (IJKL as the stick, no numpad), core controls only. Best effort, given keyboard rollover.
 

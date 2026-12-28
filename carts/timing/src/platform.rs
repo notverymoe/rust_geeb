@@ -4,8 +4,9 @@
 //! Each platform module provides the same four items: [`FrameClock`], which
 //! reads the browser's frame times; [`NAME`], for the file name; `stamp`,
 //! the wall-clock time in seconds, also for the file name; and `save`, which
-//! puts the samples where they can be collected. GEEB has no file system of
-//! its own yet, so native writes with `std::fs`, and web downloads a file.
+//! puts the samples where they can be collected, which `geeb`'s files don't
+//! reach: native writes into `target/timing/` with `std::fs`, and web
+//! downloads a file.
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod native;

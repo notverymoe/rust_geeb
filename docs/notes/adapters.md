@@ -10,7 +10,7 @@
 
 ## Limits and features
 
-- **The request is the WebGPU defaults,** with no features. Every adapter, Chrome's software fallback included, meets them.
+- **The request was the WebGPU defaults,** with no features. It asks for texture compression since, and which others are widely available is in [gpu-features.md](gpu-features.md). Every adapter, Chrome's software fallback included, meets them.
 - **Native is hardware; web is policy:**
   - Chrome reports a tier: 4 bind groups, 30 vertex attributes, 28 inter-stage variables.
   - Firefox passes the hardware through, capped at 64 per stage and 2 GiB buffers.

@@ -7,12 +7,13 @@
 - **GEEB owns two things:** the virtual framebuffer and the present. Everything else belongs to the cart: passes, order, depth targets, MSAA targets and any compositing. There are no framebuffer layers.
 - **Utilities are add-ons** that record into passes the cart owns ([crates.md](../crates.md)).
 - **Shaders:** write `@interpolate(flat)` on integer varyings, which naga no longer adds as of wgpu 30.
-- **Limits:** the WebGPU defaults, and no optional features. Carts can't request more: the defaults are what every target can be relied on to give.
+- **Limits:** the WebGPU defaults, which every target can be relied on to give. Carts can't raise them.
+- **Optional features:** `CartConfig::graphics` has a `FeatureSettings`, with a required set and an optional one. A missing required feature is fatal; optional ones are turned on where the adapter has them, and the device says which. Only features WebGPU has can be asked for. The default is texture compression (BC, ETC2 and ASTC), all optional, since every adapter has BC or both of the others ([textures.md](textures.md)). GEEB warns if the device ends up with neither, unless its `expect-compressed-textures` feature is off. Which others are widely available is in [gpu-features.md](../notes/gpu-features.md).
 - **The native window** is borderless fullscreen by default, and 1280×720 logical when windowed.
 
 ## The framebuffer
 
-- **Two sizings,** chosen by `CartConfig::framebuffer` and changed at runtime with `CartCtx::request_framebuffer_sizing`:
+- **Two sizings,** chosen by `GraphicsSettings::framebuffer` and changed at runtime with `CartCtx::request_framebuffer_sizing`:
   - **Fixed, 640×360 by default,** integer-scaled and letterboxed. 360 scales evenly to 720p, 1080p, 1440p and 2160p.
   - **Window,** `render_scale` × the surface size, rounded, at least 1 pixel, and clamped with both axes together like the surface. The aspect always matches the window, so it fills the surface with a plain bilinear scale and no letterbox. It's for 3D carts trying resolutions above or below the window's.
 - **`Rgba16Float`, display-referred linear light:** 1.0 is paper white, values above it are HDR headroom, and the primaries are BT.709. Wider gamut is reachable as negative components.
@@ -29,7 +30,7 @@
 
 - **It runs after `draw`, in the same submit,** scaling the framebuffer onto the surface.
 - **SDR:** an 8-bit surface with the `Srgb` colour space. The surface's format list decides who encodes: an `*Srgb` format wherever one is offered (native), otherwise the present shader encodes (the web canvas).
-- **`PresentTarget`** is an exhaustive enum of the view format and who encodes, so a new encoding fails to compile until the present handles it. Only surface configuration creates one.
+- **`PresentTarget`** holds the view format and who encodes, a `PresentEncoding`. That's an exhaustive enum, so a new encoding fails to compile until the present handles it. Only surface configuration creates one.
 - **One configuration builder** produces every surface configuration. Resizes apply at the next acquire, so several cost one reconfigure.
 - **No overlay.** On web, errors and the "click or press a key to start" gate are DOM elements over the canvas *(not built: errors in B4, the gate in B9)*.
 - **Surface results:**
@@ -68,3 +69,15 @@ Platform facts (colour-space order and why, the C table, metadata values, driver
 - It targets the output headroom, with one function for SDR and HDR. A cart can always write its own pass instead, reading the headroom.
 - **The curve:** B7 ships one simple curve, as authored below its knee; the other candidates are compared later on Blackout's lit scene ([tonemapping.md](../notes/tonemapping.md)).
 - **Eye adaptation (later):** a compute log-luminance histogram on workgroup atomics (the web has no subgroups), read back asynchronously. The cart turns it into exposure.
+
+## Direct mode *(not built; B7)*
+
+- **Two modes:** composited, through the framebuffer as now, or direct, where the cart writes the surface itself. A cart chooses one in `CartConfig` and can switch at runtime, as with the framebuffer's sizing, with an event before the next `tick`.
+- **Why:** a cart that renders into a cheaper target such as `Rgb10a2Unorm`, tonemaps, and then runs output passes such as CMAA2 would otherwise pay an `Rgba16Float` write and an encode pass, and its output passes would see linear float rather than the encoded image.
+- **What `draw` gets:** the surface's view with its `PresentTarget`. Its `PresentEncoding` is exhaustive, so a new encoding fails to compile in the cart's own `match`. GEEB skips the present and allocates no framebuffer.
+- **The cart takes on** the encoding (a shader encode on web's canvas; scRGB and PQ once HDR lands), scaling, letterboxing and resizes. Add-ons that assume the framebuffer apply only to composited mode.
+- **Direct mode requires `COPY_SRC` on the surface,** because frame capture reads the surface itself there. GEEB configures direct surfaces with it, and a surface without it makes a surface capture fail with an error.
+  - DX12 always offers it.
+  - Vulkan offers it when the driver reports `TRANSFER_SRC`.
+  - wgpu 31's web backend reports only `RENDER_ATTACHMENT`, but passes the requested usage to the canvas.
+  - **Open:** Android drivers, whether both browsers accept it, and capturing an HDR surface, which isn't sRGB.

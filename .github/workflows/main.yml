@@ -57,6 +57,28 @@ jobs:
             done
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # The tests that only a browser can run, for the web side of the job runner.
+  web-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      # The test runner comes with the CLI, which has to be the exact version of
+      # the `wasm-bindgen` crate.
+      - name: Install wasm-bindgen's test runner
+        run: |
+          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p}' Cargo.lock)
+          cargo install --locked wasm-bindgen-cli --version "$version"
+      # The runner's image has Chrome, and its driver in `CHROMEWEBDRIVER`.
+      - name: Run the tests in Chrome
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: |
+          export CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver"
+          cargo test -p geeb-core-jobs --lib --target wasm32-unknown-unknown --locked
+
   fmt:
     runs-on: ubuntu-latest
     steps:

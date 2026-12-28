@@ -10,6 +10,12 @@
 //!
 //! # Features
 //!
+//! - `expect-compressed-textures`, on by default: warns at startup if the
+//!   device has no compressed texture formats, which usually means the cart's
+//!   [`FeatureSettings`](config::FeatureSettings) replaced the defaults. Turn
+//!   it off if the cart does without them on purpose.
+//! - `capture`: adds [`CartCtx`]'s `request_capture`, which saves a frame as a
+//!   PNG.
 //! - `diagnostics`: adds the `diagnostics` module, whose requests make GEEB
 //!   destroy and recreate the surface, simulate surface results and lose the
 //!   device on purpose, so a diagnostic cart can test the runtime's recovery.
@@ -61,9 +67,11 @@ pub mod input {
 pub mod files {
     pub use geeb_core_files::{
         DirBaseNative, DirBaseWeb, Files, FilesError, FilesNativeSettings, FilesResult, FilesSettings,
-        FilesWebSettings, InvalidPathReason, NVRAM_CAP, NvramError, PlatformError, path, poll_once,
+        FilesWebSettings, InvalidPathReason, NVRAM_CAP, NvramError, PlatformError, path,
     };
 }
+
+pub mod jobs;
 
 pub use runtime::perfmon::PerfMon;
 

@@ -8,7 +8,7 @@
 //! It deliberately has no windowing dependency. The runtime (`geeb`)
 //! translates its window's keyboard, mouse and focus events into
 //! [`BackendEvent`](backend::BackendEvent)s, polls the gamepad
-//! backend itself, and hands everything to the manager in any order. Other
+//! backend itself, and hands everything to the manager in arrival order. Other
 //! backends, such as Android's, produce the same raw events without
 //! depending on `geeb`.
 //!
@@ -22,10 +22,6 @@
 //!    before it.
 //! 3. Each tick, the same stage integrates that state into a
 //!    [`Controller`].
-//!
-//! Only the first layer is in use so far: the manager receives raw events
-//! and logs them. The mapping stage is built and tested, but isn't wired
-//! into the manager yet.
 
 #![forbid(unsafe_code)]
 // Temp options during development

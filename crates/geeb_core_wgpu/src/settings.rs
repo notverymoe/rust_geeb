@@ -1,6 +1,58 @@
-//! Presentation settings supplied by the cart.
+//! Settings supplied by the cart: the GPU features to ask for, the
+//! framebuffer's size, and how frames are presented.
 
 use std::num::NonZeroU32;
+
+/// The optional WebGPU features to ask for when the device is opened. None can
+/// be added later.
+///
+/// Only features WebGPU has can be asked for, so a cart doesn't come to depend
+/// on one that only exists natively. The exception is `IMMEDIATES`: wgpu doesn't
+/// support it on web yet, and GEEB leaves its size limit at 0, so asking for it
+/// gives nothing.
+///
+/// The default asks for the BC, ETC2 and ASTC texture compression formats, all
+/// optional. Every WebGPU adapter has BC, or both ETC2 and ASTC, so a cart that
+/// asks for all three always gets some. To add to them, use
+/// [`with_additional`](Self::with_additional) on the default, since setting the
+/// fields replaces them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FeatureSettings {
+    /// Features the cart can't run without. If the adapter lacks any of them,
+    /// no device is opened, which is a fatal error.
+    ///
+    /// Defaults to none. Each one here can turn players away, so prefer
+    /// `optional` for anything the cart has a fallback for.
+    pub required: wgpu::FeaturesWebGPU,
+
+    /// Features to turn on if the adapter has them, and to go without if not.
+    ///
+    /// Check [`wgpu::Device::features`] for the ones that were turned on
+    /// before using any. Defaults to the texture compression formats.
+    pub optional: wgpu::FeaturesWebGPU,
+}
+
+impl FeatureSettings {
+    /// Asks for these features as well as the ones already here.
+    ///
+    /// A feature that's in both is required.
+    #[must_use]
+    pub fn with_additional(self, required: wgpu::FeaturesWebGPU, optional: wgpu::FeaturesWebGPU) -> Self {
+        Self { required: self.required | required, optional: self.optional | optional }
+    }
+}
+
+impl Default for FeatureSettings {
+    /// Requires nothing, and asks for every texture compression format.
+    fn default() -> Self {
+        Self {
+            required: wgpu::FeaturesWebGPU::empty(),
+            optional: wgpu::FeaturesWebGPU::TEXTURE_COMPRESSION_BC
+                | wgpu::FeaturesWebGPU::TEXTURE_COMPRESSION_ETC2
+                | wgpu::FeaturesWebGPU::TEXTURE_COMPRESSION_ASTC,
+        }
+    }
+}
 
 /// How big the virtual framebuffer is, and how the present scales it onto
 /// the surface.

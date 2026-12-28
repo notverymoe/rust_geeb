@@ -66,13 +66,26 @@ impl Tracker {
     /// Releases everything `device` holds, with edges, and forgets its
     /// state. Its next input starts from rest.
     pub fn remove_device(&mut self, device: DeviceId) {
-        let keys: Vec<_> = self.sources.keys().filter(|k| k.device_id() == device).copied().collect();
-        for k in keys {
-            let Some(mut source) = self.sources.remove(&k) else { continue };
-            let (below, above) = source.release();
-            self.apply([below, above].into_iter().flatten());
-        }
-        if matches!(device, DeviceId::KeyboardAndMouse) {
+        self.remove_devices(|other| other == device);
+    }
+
+    /// Releases everything held by the devices `leaves` picks, with edges,
+    /// and forgets their state. Their next input starts from rest.
+    ///
+    /// Everything is released at once, so letting go of one of two opposite
+    /// directions never reads as a press of the other.
+    pub fn remove_devices(&mut self, leaves: impl Fn(DeviceId) -> bool) {
+        let mut edges = Vec::new();
+        self.sources.retain(|key, source| {
+            let stays = !leaves(key.device_id());
+            if !stays {
+                let (below, above) = source.release();
+                edges.extend([below, above].into_iter().flatten());
+            }
+            stays
+        });
+        self.apply(edges);
+        if leaves(DeviceId::KeyboardAndMouse) {
             self.motion = DVec2::ZERO;
         }
     }
@@ -88,11 +101,6 @@ impl Tracker {
         for input in ControllerInput::ALL {
             self.settle(input);
         }
-    }
-
-    /// Every device with a source being tracked, once for each source.
-    pub fn devices(&self) -> impl Iterator<Item = DeviceId> + '_ {
-        self.sources.keys().map(|key| key.device_id())
     }
 
     /// `input`'s digital state, with its edge counts reset for the next tick

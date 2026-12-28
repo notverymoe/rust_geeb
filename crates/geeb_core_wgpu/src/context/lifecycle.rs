@@ -55,7 +55,7 @@ impl WgpuCtx {
             GpuSlot::Unrequested => {
                 log::trace!("requesting the GPU");
                 self.gpu = GpuSlot::Pending;
-                Some(request_gpu(&self.instance, &surface))
+                Some(request_gpu(&self.instance, &surface, &self.features))
             }
             GpuSlot::Pending | GpuSlot::Ready(_) => None,
             GpuSlot::Lost(message) => {

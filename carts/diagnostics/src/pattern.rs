@@ -34,8 +34,9 @@
 //! In the bilinear fallback at exactly half size (a 320×180 surface), each
 //! pixel's sample sits midway between four texels, so every pixel should
 //! read 188, the encoding of linear 0.5, because the present filters in
-//! linear light before it encodes. A uniform 128 would mean the blend
-//! happened on encoded values. Just under full size there's barely any
+//! linear light before it encodes. The outermost ones are darker, since they
+//! blend with the grey frame. A uniform 128 would mean the blend happened on
+//! encoded values. Just under full size there's barely any
 //! blending, and the squares stay close to black and white.
 //!
 //! # Encoding block
@@ -147,7 +148,7 @@ impl Pattern {
             "pattern: patches read 0, 128, 255, 255 (128 reading 55: not encoded; 188: encoded twice); \
              ramp steps of 17; dark gradient codes 0 to 64, about 8 columns each; \
              white border one scale step wide on all four sides; \
-             checkerboard squares one scale step each, all 188 at 320x180"
+             checkerboard squares one scale step each, 188 inside the outer ring at 320x180"
         );
 
         Self { texture, checker, border_row, border_column }

@@ -7,7 +7,8 @@
 //! this cart's `README.md`; `guide.md` explains them from the ground up, for
 //! someone learning shadow volumes.
 //!
-//! Controls, in GEEB's default layout (keyboard and mouse, then pad):
+//! Controls, in GEEB's default layout (keyboard and mouse, then pad), as
+//! the cart also logs them at startup (`controls.rs`):
 //!
 //! - Look: the mouse, or the right stick.
 //! - Fly along the view and strafe: WASD, or the left stick.
@@ -18,13 +19,11 @@
 //! - Speed up and down: 1 and 3, or the d-pad's up and down.
 //! - Jump to the next or previous viewpoint: 2 and 4, or the d-pad's right
 //!   and left.
-//! - Toggle the edge overlay: F, or the top face button.
+//! - Strike lightning: Tab and F, or Select and the top face button.
 //! - Pause or restart the moving light and the movers: Space, or the
 //!   bottom face button.
-//! - Strike lightning: R, or the left face button.
 //! - Cycle the debug views (off, volumes, stencil counts): C, or the right
 //!   face button.
-//! - Cycle the framebuffer sizings: Tab, or Select.
 //! - Log the frame time every 2 seconds, or stop: backquote, or Start.
 //! - Log the camera pose, for frame capture: V or the middle mouse button,
 //!   or the right stick's click.
@@ -32,8 +31,14 @@
 //!   button or X, or the right trigger. Natively they're saved as files, and on
 //!   web they're downloaded.
 //!
-//! The moving light is a stress test: its box holds the whole scene, so
-//! every tick it moves, every brush's shadow volume is rebuilt and written
+//! The layout matches the `shadows_hybrid` cart's, whose flashlight (F) and
+//! trash piles (R) this cart doesn't have. Tab, or Select, is held for the
+//! second action on a button. What's set once a run comes from the
+//! environment: `SHADOWS_EDGES`, set to anything, draws the edge overlay,
+//! and `SHADOWS_SIZING` sizes the framebuffer (`sizing_from_env`).
+//!
+//! The moving light is a stress test: every tick it moves, the shadow volume
+//! of every brush in its reach, nearly all the room's, is rebuilt and written
 //! into its own slot of the volume buffer (`moving.rs`). The lightning
 //! (`lightning.rs`) shines through a barred window, to test thin casters.
 //! A door and a lift (`movers.rs`) rebuild their own volumes for every
@@ -56,10 +61,10 @@
 //! 8. `moving.rs`: the moving light and its rebuild cost. `lightning.rs`:
 //!    the lightning's flashes. `movers.rs`: the door and the lift.
 //!    `capture.rs` and `bench.rs`: scripted frame capture and benchmarking
-//!    of viewpoints, natively.
+//!    of viewpoints, natively. `controls.rs`: the controls, as logged.
 //! 9. `renderer.rs`: the wgpu side. Every GPU object is built there, with
 //!    its important options documented, so this file reads as the
-//!    algorithm alone.
+//!    algorithm alone. `gpu_timer.rs`: how long its passes take.
 //! 10. `scene.wgsl`: shaders.
 //! 11. `scene.rs` and `mall.rs`: the two scenes, `SHADOWS_SCENE` choosing.
 //!     Each piece of the room is there to show one behaviour.
@@ -84,6 +89,8 @@ mod bench;
 mod camera;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
+mod controls;
+mod gpu_timer;
 mod hull;
 mod lightning;
 mod mall;
@@ -100,14 +107,18 @@ mod tjunction;
 use camera::FlyCamera;
 use geeb::{
     CaptureTarget, Cart, CartCtx, CartEvent, PreparedCart,
-    config::{CartConfig, FramebufferSizing, WindowSettings},
+    config::{CartConfig, FeatureSettings, FramebufferSizing, GraphicsSettings, WindowSettings},
     geeb_main,
+    input::Digital,
+    jobs::{JobHandle, RecvError},
     time::{Duration, Instant},
     wgpu,
 };
 use glam::{DVec3, Mat4, Vec2, Vec3};
+use gpu_timer::GpuTimer;
 use hull::ConvexHull;
 use lightning::Lightning;
+use material::Maps;
 use movers::Mover;
 use moving::MovingLight;
 use renderer::{Counting, Renderer};
@@ -117,21 +128,32 @@ use surface::SurfaceMesh;
 /// How often the frame time is logged, while that's on.
 const FRAME_TIME_PERIOD: Duration = Duration::from_secs(2);
 
-/// The framebuffer sizes the cart cycles through: GEEB's default, then the
-/// window's size at increasing scales. It starts at [`START_SIZING`].
-fn sizings() -> [FramebufferSizing; 5] {
-    [
-        FramebufferSizing::default(),
-        FramebufferSizing::Window { render_scale: 0.5 },
-        FramebufferSizing::Window { render_scale: 1.0 },
-        FramebufferSizing::Window { render_scale: 1.5 },
-        FramebufferSizing::Window { render_scale: 2.0 },
-    ]
+/// The framebuffer sizing `SHADOWS_SIZING` asks for: `fixed`, GEEB's
+/// default 640×360, or a render scale, the window's size times it. Without
+/// it, render scale 1, the display's own resolution.
+///
+/// `prepare` reads it, before GEEB installs its logger, so a value it can't
+/// use goes to standard error itself.
+fn sizing_from_env() -> FramebufferSizing {
+    let window = |render_scale| FramebufferSizing::Window { render_scale };
+    match std::env::var("SHADOWS_SIZING").as_deref() {
+        Err(_) => window(1.0),
+        Ok("fixed") => FramebufferSizing::default(),
+        Ok(value) => match value.parse::<f32>() {
+            Ok(scale) if scale.is_finite() && scale > 0.0 => window(scale),
+            _ => {
+                eprintln!("shadows: SHADOWS_SIZING {value:?} isn't fixed or a positive render scale");
+                window(1.0)
+            }
+        },
+    }
 }
 
-/// The index into [`sizings`] the cart starts at: the window's own size,
-/// render scale 1, so the scene is drawn at the display's resolution.
-const START_SIZING: usize = 2;
+/// Returns whether a button was pressed this tick with the chord modifier,
+/// Tab or Select, held.
+const fn chorded(button: Digital, modifier: Digital) -> bool {
+    button.presses > 0 && modifier.down
+}
 
 /// What the frame shows in place of, or over, the lit scene.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -156,9 +178,9 @@ impl DebugView {
 }
 
 /// Shadow-volume triangles drawn, summed over the frames since the last
-/// frame-time log. Fill is what volumes really cost, and the GPU can't be
-/// timed here (timestamp queries are an optional feature), but triangles
-/// track the volumes' size and number.
+/// frame-time log. Fill is what volumes really cost, which the GPU timings
+/// show where the device has them; triangles track the volumes' size and
+/// number.
 #[derive(Default)]
 struct VolumeTally {
     frames: u64,
@@ -176,7 +198,8 @@ struct Shadows {
     /// The static lights, then the lightning, then the moving light, each
     /// fitted to `bounds` (`PointLight::fitted`).
     lights: Vec<PointLight>,
-    /// The bounds of every brush, wherever it moves, as `(min, max)`.
+    /// The bounds of the enclosure and of every brush, wherever it moves, as
+    /// `(min, max)`.
     bounds: (DVec3, DVec3),
     /// Per light, per brush: the brush's shadow volume, `None` where it
     /// casts nothing into the light's box.
@@ -186,17 +209,19 @@ struct Shadows {
     paused: bool,
     lightning: Lightning,
     renderer: Renderer,
+    /// The material's maps, while they load.
+    maps: Option<JobHandle<Result<Maps, String>>>,
     camera: FlyCamera,
     /// Index into the scene's viewpoints of the last viewpoint jumped to.
     viewpoint: usize,
-    /// Whether the edge overlay is drawn.
+    /// Whether the edge overlay is drawn, from `SHADOWS_EDGES`.
     edges: bool,
     view: DebugView,
-    /// Index into [`sizings`] of the framebuffer sizing asked for last.
-    sizing: usize,
     /// When the frame time was last logged, or `None` while it isn't.
     frame_time_logged: Option<Instant>,
     volume_tally: VolumeTally,
+    /// Times the GPU while frame times are logged or benchmarked.
+    gpu_timer: GpuTimer,
     /// How many volumes used z-fail in the last frame, across all lights,
     /// so changes can be logged.
     z_fail_count: usize,
@@ -219,10 +244,10 @@ impl Cart for Shadows {
         let framebuffer = match (&capture, &bench) {
             (Some(_), _) => capture::FRAMEBUFFER,
             (None, Some(bench)) => bench.framebuffer,
-            (None, None) => sizings()[START_SIZING],
+            (None, None) => sizing_from_env(),
         };
         #[cfg(target_arch = "wasm32")]
-        let framebuffer = sizings()[START_SIZING];
+        let framebuffer = sizing_from_env();
 
         let config = CartConfig {
             window: WindowSettings {
@@ -230,7 +255,13 @@ impl Cart for Shadows {
                 fullscreen: false,
                 ..WindowSettings::default()
             },
-            framebuffer,
+            graphics: GraphicsSettings {
+                // Optional: without it, the GPU just isn't timed.
+                features: FeatureSettings::default()
+                    .with_additional(wgpu::FeaturesWebGPU::empty(), wgpu::FeaturesWebGPU::TIMESTAMP_QUERY),
+                framebuffer,
+                ..GraphicsSettings::default()
+            },
             ..CartConfig::default()
         };
 
@@ -241,9 +272,12 @@ impl Cart for Shadows {
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(settings) = capture {
                     cart.start_capture(ctx, &settings);
+                    return Ok(cart);
                 } else if let Some(settings) = bench {
                     cart.bench = Some(bench::Bench::new(&settings, scene::active().viewpoints().len()));
+                    return Ok(cart);
                 }
+                controls::log();
                 Ok(cart)
             }),
             config,
@@ -269,6 +303,16 @@ impl Cart for Shadows {
     }
 
     fn tick(&mut self, ctx: &mut CartCtx<'_>, dt: Duration) {
+        self.gpu_timer.tick();
+        self.finish_loading(ctx);
+
+        // Captures and benchmarks are of the whole scene, so they wait for its
+        // material.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.maps.is_some() && (self.capture.is_some() || self.bench.is_some()) {
+            return;
+        }
+
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(capture) = &mut self.capture {
             match capture.tick(viewpoint_name) {
@@ -293,7 +337,14 @@ impl Cart for Shadows {
         // movers moving and the lightning dark, for steady frames.
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(bench) = &mut self.bench {
-            match bench.tick(Instant::now(), viewpoint_name) {
+            let now = Instant::now();
+            let finished = bench.finishing(now);
+            let step = bench.tick(now, viewpoint_name);
+            if let Some(name) = finished {
+                self.gpu_timer.report(&format!("bench {name}"));
+            }
+            self.gpu_timer.set_on(bench.is_measuring(now));
+            match step {
                 bench::Step::Jump(index) => {
                     if let Some((_, camera)) = scene::active().viewpoints().into_iter().nth(index) {
                         self.camera.jump_to(camera);
@@ -310,10 +361,6 @@ impl Cart for Shadows {
             return;
         };
         self.camera.fly(&controller, dt.as_secs_f64());
-
-        if controller.face.north.presses > 0 {
-            self.edges = !self.edges;
-        }
 
         let jumps = i64::from(controller.dir.east.presses) - i64::from(controller.dir.west.presses);
         if jumps != 0 {
@@ -332,7 +379,7 @@ impl Cart for Shadows {
             self.advance_motion(ctx.queue(), dt);
         }
 
-        if controller.face.west.presses > 0 {
+        if chorded(controller.face.north, controller.menu) {
             self.lightning.strike();
         }
         if self.lightning.advance(dt.as_secs_f64()) {
@@ -351,13 +398,6 @@ impl Cart for Shadows {
             ctx.request_capture(CaptureTarget::Surface, "surface");
         }
 
-        if controller.menu.presses > 0 {
-            let sizings = sizings();
-            self.sizing = (self.sizing + 1) % sizings.len();
-            log::info!("shadows: asking for framebuffer sizing {:?}", sizings[self.sizing]);
-            ctx.request_framebuffer_sizing(sizings[self.sizing]);
-        }
-
         if controller.pause.presses > 0 {
             self.frame_time_logged = match self.frame_time_logged {
                 Some(_) => None,
@@ -365,6 +405,7 @@ impl Cart for Shadows {
             };
             let state = if self.frame_time_logged.is_some() { "on" } else { "off" };
             log::info!("shadows: frame time logging {state}");
+            self.gpu_timer.set_on(self.frame_time_logged.is_some());
             self.volume_tally = VolumeTally::default();
         }
         if let Some(logged) = self.frame_time_logged
@@ -385,6 +426,7 @@ impl Cart for Shadows {
                     per_frame(tally.moving),
                 );
             }
+            self.gpu_timer.report("last frames");
             self.frame_time_logged = Some(Instant::now());
         }
     }
@@ -398,7 +440,7 @@ impl Cart for Shadows {
         let near_bounds = near_pyramid.bounds();
 
         let queue = ctx.queue();
-        let mut frame = self.renderer.begin_frame(queue, ctx.encoder(), framebuffer, view_proj);
+        let mut frame = self.renderer.begin_frame(queue, ctx.encoder(), &mut self.gpu_timer, framebuffer, view_proj);
         frame.base_pass();
 
         let mut z_fail_count = 0;
@@ -569,6 +611,13 @@ impl Shadows {
             }
         }
 
+        // A pass for each light, then the base pass, the debug volumes, the
+        // edges and the resolve.
+        let gpu_timer = GpuTimer::new(ctx.device(), ctx.queue(), lights.len() + 4);
+        if !gpu_timer.is_available() {
+            log::info!("shadows: this device has no timestamp queries, so the GPU isn't timed");
+        }
+
         let (_, camera) = scene::active().viewpoints().swap_remove(0);
         Self {
             brushes,
@@ -580,19 +629,38 @@ impl Shadows {
             paused: false,
             lightning,
             renderer,
+            maps: Some(material::load(ctx)),
             camera,
             viewpoint: 0,
-            edges: true,
+            edges: std::env::var_os("SHADOWS_EDGES").is_some(),
             view: DebugView::Off,
-            sizing: START_SIZING,
             frame_time_logged: None,
             volume_tally: VolumeTally::default(),
+            gpu_timer,
             z_fail_count: 0,
             #[cfg(not(target_arch = "wasm32"))]
             capture: None,
             #[cfg(not(target_arch = "wasm32"))]
             bench: None,
         }
+    }
+
+    /// Puts the material's maps on once they're loaded. If they can't be, logs
+    /// why and keeps the flat ones.
+    fn finish_loading(&mut self, ctx: &CartCtx<'_>) {
+        let Some(job) = &mut self.maps else { return };
+        match job.try_recv(ctx.tick()) {
+            Err(RecvError::NotReady) => return,
+            Ok(Ok(maps)) => {
+                self.renderer.set_maps(ctx.device(), ctx.queue(), &maps);
+                log::info!("shadows: material loaded");
+            }
+            Ok(Err(error)) => log::error!("shadows: the material can't be loaded: {error}"),
+            Err(RecvError::Empty | RecvError::Cancelled) => {
+                log::error!("shadows: the material can't be loaded: its job gave no result");
+            }
+        }
+        self.maps = None;
     }
 
     /// Moves the movers and the moving light on by `dt`.

@@ -1,7 +1,7 @@
 //! Where the framebuffer goes on the surface: the integer-scaled letterbox,
 //! or the bilinear fallback on a surface smaller than the framebuffer.
 //!
-//! Pure, so it's tested in `present/tests.rs` without a device.
+//! Pure, so its tests, in `present`, need no device.
 
 /// Places the framebuffer on the surface: returns the viewport as
 /// `(x, y, width, height)` in surface pixels, for a `dst_w` × `dst_h`

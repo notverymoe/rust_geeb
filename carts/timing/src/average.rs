@@ -3,9 +3,9 @@
 //!
 //! The replay rebuilds GEEB's sliding window from the samples. Each run that
 //! acquired adds its frame time. A fallback tick empties the window when it
-//! came at least half of `max_dt` after the last present returned, or before
-//! any present, since nothing was drawing; a sooner one follows a hitch and
-//! leaves it. The window's average after each run is compared with the one
+//! came at least a period, and two `max_dt`s, after the last present
+//! returned, or before any present, since nothing was drawing; a sooner one
+//! follows a hitch or a slow frame and leaves it. The window's average after each run is compared with the one
 //! GEEB reported during that run.
 //!
 //! A frame's time is the reading GEEB itself uses: the acquire's on native,
@@ -141,7 +141,7 @@ impl Ticks {
             }
             LastPresent::At(returned) => {
                 let gap = sample.entry.saturating_sub(returned);
-                if gap >= MAX_DT / 2 {
+                if gap >= AVERAGE_PERIOD.max(MAX_DT * 2) {
                     window.reset();
                     self.emptied += 1;
                     self.shortest_idle = Some(self.shortest_idle.map_or(gap, |shortest| shortest.min(gap)));
@@ -286,8 +286,8 @@ mod tests {
         assert_eq!(lines.len(), 2);
     }
 
-    /// A fallback tick 1 ms after the last present follows a hitch and keeps the
-    /// window. One 199 ms after it is idle, and empties it.
+    /// Fallback ticks 1 ms and 199 ms after the last present follow a hitch and
+    /// keep the window. One a full period after it is idle, and empties it.
     #[test]
     fn hitch_tick_keeps_the_window_and_idle_tick_empties_it() {
         let mut samples = steady();
@@ -295,13 +295,14 @@ mod tests {
         // 1070 drops 0 to 48 and keeps 64 as the window's start: 1006 ms over 60
         // intervals.
         samples.push(redraw(1070, Some(1009), Some(ms(1006) / 60)));
-        samples.push(tick(1270, None));
-        samples.push(redraw(1300, Some(1071), None));
+        samples.push(tick(1270, Some(ms(1006) / 60)));
+        samples.push(tick(2071, None));
+        samples.push(redraw(2100, Some(1071), None));
 
         let lines = summarise(&samples);
-        assert!(lines[0].contains("68 of 68 runs agree"), "{lines:?}");
-        assert!(lines[1].contains("1 emptied it") && lines[1].contains("1 kept it"), "{lines:?}");
-        assert!(lines[1].contains("shortest gap from the last present 199.000 ms"), "{lines:?}");
+        assert!(lines[0].contains("69 of 69 runs agree"), "{lines:?}");
+        assert!(lines[1].contains("1 emptied it") && lines[1].contains("2 kept it"), "{lines:?}");
+        assert!(lines[1].contains("shortest gap from the last present 1000.000 ms"), "{lines:?}");
     }
 
     /// A run whose reported average differs from the replay's is listed.

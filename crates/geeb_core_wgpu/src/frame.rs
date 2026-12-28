@@ -49,8 +49,8 @@ pub enum Acquire<'a> {
     /// lost, arriving before the device-lost callback's message has reached
     /// the runtime. Handle any pending device-lost message before recreating
     /// the surface. Otherwise the recreated surface is lost again, and the
-    /// loss is reported as [`AcquireError::SurfaceLostRepeatedly`] instead of
-    /// [`AcquireError::DeviceLost`].
+    /// loss is reported as [`AcquireError::SurfaceLostRepeatedly`](crate::AcquireError::SurfaceLostRepeatedly) instead of
+    /// [`AcquireError::DeviceLost`](crate::AcquireError::DeviceLost).
     SurfaceLost,
 
     /// A texture was acquired and can be rendered into and presented.

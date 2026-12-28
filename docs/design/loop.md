@@ -1,6 +1,6 @@
 # Main loop and the cart
 
-**Status:** built (milestones 1, 2, B0, and B1's tooling), except items marked *(not built)*. The code has the exact signatures.
+**Status:** built (milestones 1, 2 and B0, B1's tooling, and B3's `Tick`), except items marked *(not built)*. The code has the exact signatures.
 
 ## The cart
 
@@ -16,6 +16,9 @@
 - **A redraw acquires first,** then runs `tick` and `draw`. A failed acquire runs nothing: a `Timeout` requests another redraw, and otherwise the fallback tick covers.
 - **The fallback tick** (`ControlFlow::WaitUntil`) is due `max_dt` after the last run of any kind. It covers no surface, minimised windows (Wayland stops frame callbacks) and hidden tabs (about 1 Hz). It sets `undrawn_tick`, so the next redraw that acquires only draws.
 - **Ticks are at least `min_dt` apart** (default 1 ms, zero allowed). A redraw sooner only draws, and the next tick's `dt` covers the gap.
+- **`Tick`** is a tick's number, from `CartCtx::tick`: `Copy`, ordered, and made only by GEEB, so a cart can keep it as a compact key. It advances before every tick, fallback ticks included, and not on redraws that only draw. A job's handle takes it to tell whether its result may show ([files.md](files.md), "Load jobs"), so a stale one can only delay a result.
+- **There's no second tick after `draw`** to pick up what jobs finished meanwhile, since results never show in the tick they were spawned in.
+- **A frame starts for the jobs** before the cart runs in it, since on web they get what the cart leaves.
 - **Uploads can happen in any callback.** GEEB submits after each callback; events delivered together may share one submit. Submits go ahead even when empty, because that's what flushes `write_buffer` staging. `draw`'s submit carries the present.
 - **Control requests** (exit, framebuffer sizing and the like) are applied after the callback returns.
 - **Redraws continue while the window is covered.** winit doesn't report occlusion on Wayland, Windows or Android, and KWin keeps sending frame callbacks to covered windows. It costs power, not correctness.
@@ -32,9 +35,9 @@
   - Fingerprinting resistance (`privacy.resistFingerprinting`) and its coarser clock aren't designed for: players who play games online don't use it.
 - **Frame latency:** `PresentSettings::maximum_frame_latency`, default 2, clamped to 1 or 2 (a hint the backend can narrow further; per-backend ranges in [wgpu.md](../apis/wgpu.md)). It made no difference on Wayland, where frame callbacks pace the loop; Windows is where 1 and 2 should differ. It has no effect on web.
 - **Frame statistics:** `CartCtx::perf_mon(&self) -> &PerfMon`, in every build, reporting only.
-  - `PerfMon::average_frame_time(&self) -> Option<Duration>`: the average over a sliding window of `CartConfig::period_frame_time_avg` (default 1 s), from the same stamps as `dt`. Each redraw that acquires is recorded before the cart runs, draw-only ones included; fallback ticks aren't.
+  - `PerfMon::average_frame_time(&self) -> Option<Duration>`: the average over a sliding window of `TimingSettings::period_frame_time_avg` (default 1 s), from the same stamps as `dt`. Each redraw that acquires is recorded before the cart runs, draw-only ones included; fallback ticks aren't.
   - The interval crossing the window's start counts whole, so a hitch longer than the period still shows.
-  - A fallback tick at least half of `max_dt` after the last present returned (or before any present) means nothing was drawing, so it empties the window; a sooner one follows a hitch and keeps it. Both sides of that check are `Timestamp`s, so on web it isn't thrown by the timeline's lag.
+  - A fallback tick a full period after the last present returned, and at least two `max_dt`s, means nothing was drawing, so it empties the window, as does one before any present; a sooner one follows a hitch or a slow frame and keeps it. Both sides of that check are `Timestamp`s, so on web it isn't thrown by the timeline's lag.
   - The average is `None` until a full period has passed, at startup and after an idle stretch.
   - The lows come later, as more methods, over a longer window: a 1% low over one second at 60 Hz is under one frame.
   - Checked exact against the timing cart's replay on native and in Firefox (2026-12-03).
@@ -77,8 +80,8 @@ Also behind `diagnostics`, for any run.
 ## The cart context
 
 - One `CartCtx<'a>` serves every callback. Fields are borrowed and getters return `&'a`, so a cart can hold the device and framebuffer while the encoder is borrowed.
-- **Now:** the device, the queue, an encoder per callback (submitted by GEEB), the framebuffer, control requests (exit, framebuffer sizing, the right analog's mode, captures), the frame statistics, the cart's files ([files.md](files.md)), and input: each player's controller and the game's focus ([input.md](input.md)). Behind `diagnostics`: per-frame timing (under `dt` above) and raw input ("Debug aids").
-- **Joining later:** load jobs (B3), saves (B4), audio (B9).
+- **Now:** the device, the queue, an encoder per callback (submitted by GEEB), the framebuffer, control requests (exit, framebuffer sizing, the right analog's mode, captures), the frame statistics, the cart's files and load jobs ([files.md](files.md)), the current `Tick`, and input: each player's controller and the game's focus ([input.md](input.md)). Behind `diagnostics`: per-frame timing (under `dt` above) and raw input ("Debug aids").
+- **Joining later:** saves (B4), audio (B9).
 - A method whose meaning depends on the callback says so in a "Meaningful in:" doc line, not in its types.
 
 ## Events

@@ -123,7 +123,7 @@ pub(crate) fn viewpoints() -> Vec<(&'static str, FlyCamera)> {
             FlyCamera::looking_at(DVec3::new(22.5, -1.0, 6.5), DVec3::new(17.0, 1.4, 2.5), 45_f64.to_radians()),
         ),
         // The barred window and the floor before it, where a flash throws
-        // the bars' shadows. Strike with R.
+        // the bars' shadows. Strike with Tab and F.
         ("window", FlyCamera::looking_at(DVec3::new(-1.0, -3.0, 4.5), DVec3::new(0.0, 9.0, 1.5), 65_f64.to_radians())),
         // The door, and the floor east of it, where the corridor light comes
         // through the doorway. Closed, the door's shadow and the north
@@ -192,7 +192,7 @@ pub(crate) fn brushes() -> Vec<ConvexHull> {
     brushes.push(ConvexHull::authored_box(DVec3::new(4.0, -10.0, 4.5), DVec3::new(11.0, -2.0, 5.0)));
 
     // A tall column just past the canopy's edge. The fixture under the
-    // canopy must not light its upper half.
+    // canopy must not light the part above it.
     brushes.push(ConvexHull::authored_box(DVec3::new(11.3, -7.0, 0.0), DVec3::new(11.9, -6.0, 6.0)));
 
     // Two interpenetrating cubes: one axis-aligned, one turned 45 degrees
@@ -373,8 +373,9 @@ fn brick_wall() -> Vec<ConvexHull> {
 
 /// The moving light at `phase` radians along its path.
 ///
-/// Its box holds the whole scene, so every brush casts into it and every
-/// volume is rebuilt each time it moves: the worst case. It circles under
+/// Its box holds the whole scene, and is cut only to the light's reach, so
+/// nearly every brush casts into it and is rebuilt each time it moves: the
+/// worst case. It circles under
 /// the canopy and around the cubes, close enough to the wall to light the
 /// bricks, bobbing between z = 2.5 and 4. The path is clear of every brush:
 /// above the cubes and the low box, below the canopy, and around the column,
@@ -397,8 +398,7 @@ pub(crate) fn moving_light(phase: f64) -> PointLight {
 /// through the bars.
 ///
 /// Its box covers the room and the space behind the wall, and its reach is
-/// set well past the box, so the light barely falls off across the room, as
-/// light from far away would.
+/// set well past the box, so that it still lights the far side of the room.
 pub(crate) const fn lightning() -> PointLight {
     PointLight {
         position: DVec3::new(1.0, 20.0, 7.0),
@@ -599,6 +599,15 @@ mod tests {
         }
     }
 
+    /// The moving light comes back to where it started, rather than jumping
+    /// there when its phase wraps.
+    #[test]
+    fn the_moving_lights_path_closes() {
+        let whole = crate::moving::LAPS * std::f64::consts::TAU;
+        let gap = moving_light(whole).position.distance(moving_light(0.0).position);
+        assert!(gap < 1e-9, "the path ends {gap} from its start");
+    }
+
     /// No light is ever in a brush, where that brush would stop casting,
     /// movers included wherever they are, and every light stays in its box.
     /// The moving light also stays at least 10 cm from every brush, though
@@ -609,7 +618,10 @@ mod tests {
     fn lights_stay_clear() {
         let brushes = brushes_and_mover_paths();
         let fixed = lights().into_iter().chain([lightning()]).map(|light| (light, 1e-3));
-        for (light, margin) in fixed.chain(moving_path().map(|light| (light, 0.1))) {
+        // The bob differs each lap until the path repeats, so every lap counts.
+        let whole = crate::moving::LAPS * std::f64::consts::TAU;
+        let moving = (0..20_000).map(|i| moving_light(f64::from(i) * whole / 20_000.0));
+        for (light, margin) in fixed.chain(moving.map(|light| (light, 0.1))) {
             assert!(light.position.cmpgt(light.box_min).all() && light.position.cmplt(light.box_max).all());
             for brush in &brushes {
                 let outside = brush.faces.iter().any(|face| face.plane.signed_distance(light.position) > margin);
@@ -671,9 +683,10 @@ mod tests {
         }
     }
 
-    /// As `every_volume_is_closed`, from the lights as the cart uses them,
-    /// fitted to the scene. Their boxes are the volumes' back caps, and the
-    /// lightning ends up outside its own.
+    /// As `every_volume_is_closed`, from the lights fitted to the brushes, as
+    /// the cart fits them to the brushes and the enclosure. Their boxes are
+    /// the volumes' back caps, and without the enclosure, the lightning ends
+    /// up outside its own.
     #[test]
     fn fitted_volumes_are_closed() {
         let brushes = brushes_and_mover_paths();

@@ -3,8 +3,7 @@
 //! cart exits. Native only, set up through environment variables:
 //!
 //! - `SHADOWS_CAPTURE`: any value turns capture on, with a fixed framebuffer
-//!   of 960×540, the headless example's size, so the two can be compared.
-//!   GEEB writes the files into `GEEB_CAPTURE_DIR`, or `captures` in the
+//!   of 960×540, so captures from any machine can be compared. GEEB writes the files into `GEEB_CAPTURE_DIR`, or `captures` in the
 //!   working directory.
 //! - `SHADOWS_VIEWPOINTS`: which viewpoints to capture, numbered from 1 and
 //!   separated by commas. All of them by default.
@@ -26,7 +25,7 @@ use std::{collections::VecDeque, env, num::NonZeroU32};
 use crate::camera::FlyCamera;
 use geeb::{CaptureTarget, CartCtx, config::FramebufferSizing};
 
-/// The framebuffer while capturing: fixed at the headless example's size.
+/// The framebuffer while capturing: fixed, so captures can be compared.
 pub(crate) const FRAMEBUFFER: FramebufferSizing = FramebufferSizing::Fixed {
     width: NonZeroU32::new(960).expect("non-zero"),
     height: NonZeroU32::new(540).expect("non-zero"),
@@ -46,14 +45,17 @@ pub(crate) struct Settings {
 
 impl Settings {
     /// The settings, or `None` if `SHADOWS_CAPTURE` isn't set. A value that
-    /// doesn't parse is logged and ignored.
+    /// doesn't parse is reported and ignored.
+    ///
+    /// The cart's `prepare` reads these, before GEEB installs its logger, so
+    /// problems go to standard error themselves.
     pub(crate) fn from_env() -> Option<Self> {
         env::var_os("SHADOWS_CAPTURE")?;
         let viewpoints = env::var("SHADOWS_VIEWPOINTS").ok().map(|list| parse_viewpoints(&list));
         let camera = env::var("SHADOWS_CAMERA").ok().and_then(|pose| {
             let camera = FlyCamera::from_pose(&pose);
             if camera.is_none() {
-                log::warn!("shadows: SHADOWS_CAMERA isn't a pose: {pose:?}");
+                eprintln!("shadows: SHADOWS_CAMERA isn't a pose: {pose:?}");
             }
             camera
         });
@@ -68,13 +70,13 @@ impl Settings {
 }
 
 /// Viewpoint indices from 0, from a list of numbers from 1 separated by
-/// commas. Anything that isn't a positive number is logged and skipped.
+/// commas. Anything that isn't a positive number is reported and skipped.
 pub(crate) fn parse_viewpoints(list: &str) -> Vec<usize> {
     list.split(',')
         .filter_map(|number| match number.trim().parse::<usize>() {
             Ok(n) if n > 0 => Some(n - 1),
             _ => {
-                log::warn!("shadows: no viewpoint {number:?}");
+                eprintln!("shadows: no viewpoint {number:?}");
                 None
             }
         })
@@ -86,7 +88,7 @@ fn seconds(name: &str) -> Option<f64> {
     let value = env::var(name).ok()?;
     let parsed = parse_seconds(&value);
     if parsed.is_none() {
-        log::warn!("shadows: {name} isn't a number of seconds: {value:?}");
+        eprintln!("shadows: {name} isn't a number of seconds: {value:?}");
     }
     parsed
 }

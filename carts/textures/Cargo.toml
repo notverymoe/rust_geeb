@@ -1,0 +1,19 @@
+[package]
+name = "textures"
+description = "Loads images of every format through geeb-textures, timing each load and showing the texture it makes."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Captures every texture as it's shown, then exits, to check them without a person at the screen.
+capture = ["geeb/capture"]
+
+[dependencies]
+geeb = { workspace = true }
+geeb-textures = { workspace = true, features = ["png", "jpeg", "webp", "jxl", "exr", "radiance", "ktx2", "basisu"] }
+log = { workspace = true }
+
+[lints]
+workspace = true

@@ -111,10 +111,7 @@ impl PlayerMapping {
     /// with edges, as [`remove_device`](Self::remove_device) does.
     pub fn set_filter(&mut self, filter: Option<HashSet<DeviceId>>) {
         self.filter.set(filter);
-        let leaving: HashSet<DeviceId> = self.tracker.devices().filter(|&device| !self.filter.takes(device)).collect();
-        for device in leaving {
-            self.remove_device(device);
-        }
+        self.tracker.remove_devices(|device| !self.filter.takes(device));
     }
 
     /// Adds `device` to the filter. With no filter, every device is already
@@ -397,6 +394,36 @@ mod tests {
             (0, 0, 0),
             "pad 1 is filtered from then on"
         );
+    }
+
+    #[test]
+    fn setting_a_filter_drops_the_mouses_motion() {
+        let mut state = focused();
+        move_mouse(&mut state, 30.0, 0.0);
+        state.set_filter(Some(HashSet::from([PAD_0])));
+        assert_eq!(state.tracker.motion(), DVec2::ZERO, "though it held nothing");
+    }
+
+    #[test]
+    fn devices_leaving_with_opposite_directions_tap_neither() {
+        let mut state = focused();
+        state.on_event(&stick_x(-1.0, 0));
+        state.on_event(&stick_x(1.0, 1));
+        // The west was let go when the east cancelled it.
+        state.set_filter(Some(HashSet::new()));
+        assert_eq!(state.tracker.counts(ControllerInput::LAnalogStickWest), (0, 1, 1));
+        assert_eq!(state.tracker.counts(ControllerInput::LAnalogStickEast), (0, 0, 0));
+    }
+
+    #[test]
+    fn a_pad_unplugged_with_opposite_directions_held_taps_neither() {
+        let mut state = focused();
+        for input in [GamepadInput::DPadLeft, GamepadInput::DPadRight] {
+            state.on_event(&BackendEvent::gamepad_input_key(input, true, GamepadId::new(0)));
+        }
+        state.on_event(&disconnect(0));
+        assert_eq!(state.tracker.counts(ControllerInput::DirWest), (0, 1, 1));
+        assert_eq!(state.tracker.counts(ControllerInput::DirEast), (0, 0, 0));
     }
 
     #[test]

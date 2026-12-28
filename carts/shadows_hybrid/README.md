@@ -1,59 +1,93 @@
 # shadows_hybrid
 
-Stencil shadow volumes for convex brushes, built where each kind is cheapest, with deferred shading: the design the shadow-volume experiments point to ([notes](../../docs/notes/shadow-volumes.md)). Run it with `cargo run -p shadows_hybrid`, or `scripts/web/serve.sh shadows_hybrid`. The scene, `SHADOWS_SCENE`, controls, debug views, capture and benchmarking (`SHADOWS_BENCH`) are the original's ([shadows](../shadows/README.md)).
+Stencil shadow volumes for convex brushes, each volume built where it's cheapest, with deferred shading, and trash piles that cast by marching a distance field instead. It's the design the shadow-volume experiments point to ([notes](../../docs/notes/shadow-volumes.md)):
 
-## Volumes
+- **Still volumes,** a still brush's for a still light, are convex hulls clipped to the light's box, built on the CPU once at load and kept. Each still brush has a job that builds its own, and the lamps come on once they're all done, since a light without its volumes would shine through walls.
+- **Moving volumes,** every mover's for every light and every brush's for a moving light, are extruded by a compute shader every frame, so moving costs the CPU nothing but a write.
+- **Shading is deferred:** surfaces are drawn once into a G-buffer, and each light is shaded from it under its own stencil count, through its box, adding up in a 4-byte BT.2020 target. Lights whose boxes are hidden are skipped.
+- **Trash piles** are smooth heaps the player takes apart and adds to. Each pixel's shadow from them is found by marching each pile's field, baked into a 3D texture, toward the light.
 
-- **Still:** a still brush's volume for a still light is a convex hull clipped to the light's box, built on the CPU once at load and kept, as in [shadows](../shadows/README.md). Clipping keeps its fill down, and it never changes. Each frame the CPU picks z-pass or z-fail for it against the near-plane pyramid, and it's drawn from its own slot.
-- **Moving:** every mover's volume for every light, and every brush's for the moving light, extruded by a compute shader every frame (below, "Extrusion"). Moving costs the CPU only a write of the mover or the light. These volumes aren't clipped to the light's box: their back caps stop just past it, but their sides spill out around it, so they cost more fill, though only for what moves. The compute shader picks z-pass or z-fail itself.
+Run it with `cargo run -p shadows_hybrid`, or on the web with `scripts/web/serve.sh shadows_hybrid`. `SHADOWS_SCENE=piles` shows the trash piles, and `SHADOWS_SCENE=mall` a mall of 48 lamps. Web has no environment, so set it while building there: `SHADOWS_SCENE=mall scripts/web/serve.sh shadows_hybrid`.
 
-## Extrusion
+New to it? The [guide](guide.md) walks through the design in the order the code reads. It builds on the [shadows](../shadows/README.md) cart and its [guide](../shadows/guide.md), which teach stencil shadow volumes from scratch.
 
-One workgroup builds one brush's volume for one light (`volumes.wgsl`), in four steps with a barrier between each, so every part reads the same lit flags and the volume is closed by how it's indexed:
+It requires two WebGPU features: `timestamp-query`, to time its passes, and `rg11b10ufloat-renderable`, for the lights' accumulation. A device without either is a fatal error.
 
-1. **Lit faces:** a face is lit if the light is in front of its plane by more than `LIT_MARGIN`, a few f32 steps, so a light lying in a face's plane leaves it unlit however the dot product rounds.
-2. **Far corners and claims:** each unlit face's corners are pushed away from the light, each along its vertex's direction, onto the plane parallel to the face at the light box's extent along its normal, which has the whole box on the light's side; a face already past the box keeps its corners. A corner whose direction barely approaches that plane, so it would land more than 256 times its distance from the light away, goes to infinity (`w` = 0) instead. That's decided per corner, so a back cap can mix the two; it stays closed, as every triangle reads the same far vertex for a corner. Every part then claims its indices: a lit face is a front cap, fanned from its centre as surfaces are; an unlit face's far corners are its back cap; a silhouette edge, between a lit and an unlit face, is a side; an edge between two unlit faces is a stitch between their back caps, which have separate far corners, plus two degenerate spokes along its ends' rays.
-3. **Reserve:** the volume goes to z-fail if its brush's bounds, grown by the most the side tilt can widen it, aren't wholly outside one plane of the region where a volume could break z-pass (`z_fail_region` in `shadow.rs`): the hull of the light, the eye and the near rectangle, plus a plane behind the light. One invocation reserves the workgroup's indices in the light's draw with an atomic add.
-4. **Indices,** wound counter-clockwise from outside.
+## Controls
 
-Each silhouette vertex's direction is turned out by the miter of its two silhouette edges' side normals, `SIDE_TILT` per unit distance, at most `MITER_LIMIT` times that, so neighbouring volumes overlap instead of meeting on a shared plane, as the CPU's turned side planes do.
+GEEB's default layout, keyboard and mouse first, then pad. Holding Tab, or Select, gives a button its second action. The cart logs this table at startup (`src/controls.rs`), and [shadows](../shadows/README.md) shares the layout, less the flashlight and the trash balls.
 
-The dispatch covers every brush for every light; a workgroup returns at once, before any barrier, if its brush lies outside the light's box or if both stand still. Each light's index buffer regions hold only what it can build: every brush's most for the moving light, the movers' alone for a still one. A light's still and moving volumes count into the same stencil, in one pass: still caps and sides from their slots, then the four indirect draws the compute pass filled.
+| Action | Keyboard and mouse | Pad |
+| --- | --- | --- |
+| Look | Mouse | Right stick |
+| Fly along the view, strafe | WASD | Left stick |
+| Sink, rise | Q, E | Left, right shoulder |
+| Boost | Left Shift | Left stick click |
+| Slow turning and flying, held | Right mouse button, or Z | Left trigger, as far as pulled |
+| Speed up, down | 1 and 3 | D-pad up, down |
+| Next, previous viewpoint | 2, 4 | D-pad right, left |
+| Flashlight on and off | F | Top face button |
+| Strike lightning | Tab and F | Select and top face button |
+| Pause the moving light and the movers | Space | Bottom face button |
+| Pick up a trash ball, or let it go | R | Left face button |
+| Cycle debug views | C | Right face button |
+| Log the frame time and GPU time per pass | Backquote | Start |
+| Log the camera pose, for `SHADOWS_CAMERA` | V, or middle mouse button | Right stick click |
+| Capture the framebuffer and the surface | Left mouse button, or X | Right trigger |
 
-## Shading
+Click the window to grab the pointer. Each scene's viewpoints are set up to show one behaviour each. A picked-up ball is held ahead of the view; let go, it falls straight down onto the floor or a pile, and joins that pile, or starts one of its own.
 
-1. **G-buffer pass:** every surface once, with the carpet's colour and normal maps sampled here and only here. Depth, albedo (`Rgba8UnormSrgb`), the bent normal (`Rgb10a2Unorm`), and the ambient term straight into the frame.
-2. **Per light, inside the screen rectangle its box covers:** count its volumes into a fresh stencil, in a pass with no colour target; then a fullscreen triangle reads the G-buffer and adds the light where the count is zero. Depth and stencil are attached read-only, so depth can be sampled in the same pass, and the stencil test rejects shadowed pixels before the shader runs. Each pixel's world position is rebuilt from its depth through the inverse of the camera's transform.
+## Environment
 
-A fullscreen pass lights each pixel once, so the forward cart's guard against two coplanar faces both adding the light isn't needed. Masks, four lights shaded per pass through an RGBA8 shadow mask, are left out: they lost to one light per pass at every size measured.
+Read once at startup (`src/settings.rs`).
 
-There's no MSAA: a multisampled G-buffer multiplies its memory and bandwidth by the sample count, and lighting it properly means shading per sample. A render scale above 1 (Tab) supersamples instead.
+| Variable | Values | |
+| --- | --- | --- |
+| `SHADOWS_SCENE` | `room`, `mall`, `piles` | The scene: the test room by default. |
+| `SHADOWS_SIZING` | `fixed`, or a render scale | GEEB's fixed 640×360, or the window's size times the scale; the window's size without it. A scale above 1 supersamples. |
+| `SHADOWS_EDGES` | anything | Draws the edge overlay: every brush polygon's sides, with a break at every corner, the T-junction step's included. |
+| `SHADOWS_FLASHLIGHT` | anything | Starts with the flashlight on. |
+| `SHADOWS_PILE_RES` | `full`, `half` | Finds pile shadows at full resolution, or at half, upsampled by nearest depth. |
+| `SHADOWS_PILE_VIEW` | `steps`, `classes`, `capped` | Shows the pile test's march in place of the lit scene: its steps as a heat ramp; how each pixel was decided, dark outside every pile's bounds, yellow marched, magenta out of steps; or only the pixels out of steps. Views add up over lights. Only at full resolution. |
+| `SHADOWS_PILE_REBAKE` | anything | Bakes every pile's field every frame, to time it. |
 
-Where the device can render `Rg11b10Ufloat` (the optional `RG11B10UFLOAT_RENDERABLE` feature), the lights add up in a target of that format, in linear BT.2020, and one pass adds it into the frame, back in BT.709. The format is unsigned and the frame holds wide gamut as negative BT.709 components, which BT.2020 doesn't need. Each light is shaded in BT.709 and converted on its way out, so shading doesn't depend on where the lights add up. GEEB requests no optional features, so in practice the lights add into the frame.
+Natively, two tools take over from the controls and exit when done (`src/tools/`):
 
-## Reading order
+- **Frame capture,** `SHADOWS_CAPTURE` set to anything: each viewpoint saved as a 960×540 PNG into `GEEB_CAPTURE_DIR`, or `captures`. `SHADOWS_VIEWPOINTS` picks them, numbered from 1 and separated by commas; `SHADOWS_CAMERA` captures a pose the pose control logged, alone unless `SHADOWS_VIEWPOINTS` is set too; `SHADOWS_VIEW` is `volumes` or `counts` for a debug view; `SHADOWS_ADVANCE` moves the moving light and the movers on that many seconds first; `SHADOWS_STRIKE` holds the lightning that many seconds into a strike.
+- **Benchmarking,** `SHADOWS_BENCH` set to seconds per viewpoint: each viewpoint held, after a 2 s warm-up, and its frame times and GPU time per pass logged. `SHADOWS_BENCH_SIZE` sets the framebuffer, as `WIDTHxHEIGHT`, 3840×2160 by default; `SHADOWS_VIEWPOINTS` picks viewpoints as for capture.
 
-Read the [shadows](../shadows/README.md) cart and its [guide](../shadows/guide.md) first: the still volumes, the counting and every robustness rule are theirs. Then:
+## Debug views
 
-1. `src/main.rs`: which pairs are still and which move, the level build, then the frame step by step.
-2. `src/volumes.wgsl`: the extrusion, a workgroup per brush and light. `src/volumes.rs`: its buffers and dispatch, and `src/volumes/tests.rs`, which read the built volumes back and check them.
-3. `src/shadow.rs`: the still volumes, and the z-fail region both builders use.
-4. `src/renderer.rs`: the passes, and both kinds of volume counting into one stencil.
-5. `src/scene.wgsl` and `src/deferred.wgsl`: the G-buffer, and shading from it.
+C cycles through them:
+
+1. **Off:** the lit scene.
+2. **Volumes:** every light's volumes added over the scene with no depth test, green where counted z-pass and red z-fail, the still and the moving alike. Brightness is how many volume faces cover a pixel: what counting them costs in fill.
+3. **Counts:** each light's stencil count as a heatmap, in place of its light. A point every light reaches reads zero; a stripe or speck that differs from its surroundings is a volume that's open, doubled, or losing a depth tie.
+
+## Layout
+
+`src/main.rs` holds the crate's overview; every module opens with what it's for and how it works.
+
+| Module | |
+| --- | --- |
+| `cart` | What GEEB calls: the level build (`level.rs`), each tick, each frame (`draw.rs`), picking up and dropping balls (`trash.rs`). |
+| `controls`, `settings` | The buttons, logged at startup, and the environment. |
+| `scenes` | The test room, the mall, the piles room, and the movers. |
+| `geometry` | Convex hulls given by planes, and the surfaces drawn from them: faces, T-junctions closed, UVs. |
+| `lights` | Point lights in boxes; the lightning, the moving light and the flashlight. |
+| `volumes` | The still volumes, built on the CPU (`still.rs`) by jobs (`build.rs`), and the moving ones, extruded on the GPU (`extrude/`), with tests that run the compute shader and read its volumes back. |
+| `piles` | A pile's sheet field (`pile.rs`), its mesh by surface nets (`mesh.rs`), and the balls (`ball.rs`). |
+| `renderer` | Everything on the GPU: buffers, the frame's passes, targets, pipelines, occlusion culling, the piles' baked fields, the material and pass timing; the shaders are `scene.wgsl` and `deferred.wgsl`. |
+| `camera` | The fly camera, its projection and its near-plane pyramid. |
+| `tools` | Frame capture and benchmarking, natively. |
+
+The carpet's textures, in `data/`, are the same files as the [shadows](../shadows/README.md) cart's, and load the same way: in a job, with every surface wearing their average until it's done.
 
 ## Measured
 
-GPU timestamps per step, in a bench build that asks for the timestamp features and `RG11B10UFLOAT_RENDERABLE`; the textured mall at a fixed 3840×2160, hall / ground floor, 2026-12-14:
+On the development machine's NVIDIA GPU, at 3840×2160 ([notes](../../docs/notes/shadow-volumes.md), with the tables, the trash piles' rejected approaches included):
 
-| | frame | GPU | build | count | shade |
-| --- | --- | --- | --- | --- | --- |
-| hybrid, `Rg11b10Ufloat` | 13.7 / 16.7 ms | 10.4 / 12.9 | 0.06 | 5.6 / 7.7 | 3.2 / 4.1, + 0.16 adding |
-| hybrid, frame | 13.8 / 16.6 | 10.4 / 12.8 | 0.06 | 5.7 / 7.8 | 3.2 / 4.1 |
-| all-CPU volumes, frame | 15.1 / 17.5 | 10.2 / 12.4 | | 5.1 / 7.2 | 3.6 / 4.3 |
-| all-CPU volumes, `srgb8` | 14.5 / 16.7 | 9.5 / 11.6 | | 4.9 / 7.1 | 2.9 / 3.4, + 0.16 adding |
-
-- **Frames are 0.9–1.3 ms shorter than the all-CPU cart's,** both adding into the frame: the CPU no longer rebuilds every brush's volume for the moving light each tick.
-- **Counting costs 0.6 ms more:** the moving light's volumes spill past its box. That's the trade for a CPU that does nothing when things move.
-- **`Rg11b10Ufloat` accumulation saved nothing here,** on NVIDIA: shading took the same time as blending into the `Rgba16Float` frame, so the extra pass makes it a little slower overall. Its images agree with the frame's to within 0.5% almost everywhere, so the path is correct; whether it pays depends on the GPU. `srgb8` did save 18–20%, so the saving comes from blending 8-bit unorm, not from halving the bytes.
-
-The all-CPU rows are this renderer over the CPU's volumes for everything, measured in a cart since removed, in a later run than the notes' figures for the same setup, which they differ from by up to 0.3 ms. The hybrid's images were checked against that cart and an all-GPU one, also removed, on every viewpoint of both scenes, at rest and with everything moved on 3 seconds: they match the all-CPU cart's where the hybrid's volumes are CPU-built, and the all-GPU cart's where they're GPU-built, to within 60 pixels, all along shadow edges.
+- **Counting volumes is 55–70% of GPU time** in the mall, once shading goes through each light's box. That cut shading from 2.7–7.7 ms to 0.8–1.3 ms, with identical images.
+- **Occlusion culling** is native only, as wgpu doesn't support its queries on web yet. It saves only the hidden lights' counting, up to 1.6 ms where half the mall's lamps are hidden; the queries cost about 0.1 ms.
+- **Moving everything on the GPU** made frames 0.9–1.3 ms shorter than rebuilding on the CPU, for 0.6 ms more counting, as moving volumes aren't clipped to the light's box.
+- **Trash pile shadows** take shading from 0.5–0.8 ms to 2.6–3.6 ms with three lights reaching four piles; baking a changed pile's field costs about 0.35 ms. At half resolution, before the step cap rose from 48 to 128, they took 2.2–2.5 ms, mask included, against 2.4–3.3 at full.

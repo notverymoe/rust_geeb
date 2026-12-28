@@ -1,8 +1,10 @@
-//! How GEEB runs a cart: timing, presentation and window settings.
+//! How GEEB runs a cart, as groups of settings: timing, graphics, the window,
+//! files and jobs.
 
 use std::num::NonZeroU32;
 
 use geeb_core_files::FilesSettings;
+use geeb_core_jobs::JobsSettings;
 use winit::window::WindowAttributes;
 
 use crate::time::Duration;
@@ -10,12 +12,60 @@ use crate::time::Duration;
 #[cfg(feature = "diagnostics")]
 use crate::runtime::diagnostics::StartupDiagnostics;
 
-pub use geeb_core_wgpu::{FramebufferSizing, PresentSettings};
+pub use geeb_core_wgpu::{FeatureSettings, FramebufferSizing, PresentSettings};
 
 /// How GEEB runs a cart, returned from [`Cart::prepare`](crate::Cart::prepare)
 /// as part of [`PreparedCart`](crate::PreparedCart).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct CartConfig {
+    /// How often the cart ticks, and how frame times are averaged.
+    pub timing: TimingSettings,
+
+    /// The GPU features to ask for, the framebuffer and the present.
+    pub graphics: GraphicsSettings,
+
+    /// The window GEEB creates.
+    pub window: WindowSettings,
+
+    /// Where the cart's files live on each platform: `/data/`, `/save/`
+    /// and, natively, the capture directory. The defaults suit most carts;
+    /// `GEEB_DATA_DIR`, `GEEB_SAVE_DIR` and `GEEB_CAPTURE_DIR` override them.
+    pub files: FilesSettings,
+
+    /// How jobs run: natively, how many worker threads; on web, the least
+    /// time jobs get each frame, however full the cart's are. The defaults
+    /// suit most carts.
+    pub jobs: JobsSettings,
+
+    /// Scenarios to run while the GPU request is pending.
+    #[cfg(feature = "diagnostics")]
+    pub diagnostics: StartupDiagnostics,
+}
+
+/// What the cart asks of the GPU, and how its drawing reaches the window: the
+/// framebuffer it draws to, and the present that shows it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GraphicsSettings {
+    /// The optional GPU features to ask for. Defaults to the texture
+    /// compression formats, whichever the device has.
+    ///
+    /// They're fixed once the GPU is ready. The device from
+    /// [`CartCtx::device`](crate::CartCtx::device) says which were turned on.
+    pub features: FeatureSettings,
+
+    /// How GEEB presents to the window's surface.
+    pub presentation: PresentSettings,
+
+    /// How big the virtual framebuffer starts, and how it's scaled onto the
+    /// window. Defaults to a fixed 640×360, integer-scaled. A cart can change
+    /// it later with
+    /// [`CartCtx::request_framebuffer_sizing`](crate::CartCtx::request_framebuffer_sizing).
+    pub framebuffer: FramebufferSizing,
+}
+
+/// How often GEEB ticks the cart, and how it averages frame times.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimingSettings {
     /// The largest `dt` a tick sees, and the fallback tick's interval: when
     /// no run has started for this long, GEEB ticks the cart anyway.
     /// Defaults to 53 ms. A value below `min_dt` is raised to it.
@@ -46,45 +96,14 @@ pub struct CartConfig {
     /// average is `None` for this long after startup and after every idle
     /// stretch, such as a hidden window.
     pub period_frame_time_avg: Duration,
-
-    /// How GEEB presents to the window's surface.
-    pub presentation: PresentSettings,
-
-    /// How big the virtual framebuffer starts, and how it's scaled onto the
-    /// window. Defaults to a fixed 640×360, integer-scaled. A cart can change
-    /// it later with
-    /// [`CartCtx::request_framebuffer_sizing`](crate::CartCtx::request_framebuffer_sizing).
-    pub framebuffer: FramebufferSizing,
-
-    /// The window GEEB creates.
-    pub window: WindowSettings,
-
-    /// Where the cart's files live on each platform: `/data/`, `/save/`
-    /// and, natively, the capture directory. The defaults suit most carts;
-    /// `GEEB_DATA_DIR`, `GEEB_SAVE_DIR` and `GEEB_CAPTURE_DIR` override them.
-    pub files: FilesSettings,
-
-    /// Scenarios to run while the GPU request is pending.
-    #[cfg(feature = "diagnostics")]
-    pub diagnostics: StartupDiagnostics,
 }
 
-impl Default for CartConfig {
+impl Default for TimingSettings {
     fn default() -> Self {
         Self {
             max_dt: Duration::from_millis(53),
             min_dt: Duration::from_millis(1),
             period_frame_time_avg: Duration::from_secs(1),
-
-            presentation: PresentSettings::default(),
-            framebuffer: FramebufferSizing::default(),
-
-            window: WindowSettings::default(),
-
-            files: FilesSettings::default(),
-
-            #[cfg(feature = "diagnostics")]
-            diagnostics: StartupDiagnostics::default(),
         }
     }
 }

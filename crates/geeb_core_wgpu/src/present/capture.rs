@@ -10,6 +10,7 @@
 use std::sync::{Arc, OnceLock};
 
 use super::{PresentEncoding, PresentTarget, Presenter, calculate_viewport, pipeline::PresentPipeline};
+use crate::context::aspect_clamp_max_dim;
 
 /// The capture texture's format: sRGB, so the hardware clamps and encodes
 /// on write, as the present does on an sRGB surface. It's the same on every
@@ -107,7 +108,8 @@ impl Presenter {
     /// The framebuffer is captured as it stands when the encoder runs, so
     /// record this after the work it should show. `surface` is the surface's
     /// size in physical pixels, used for [`CaptureTarget::Surface`]; a zero
-    /// side counts as 1.
+    /// side counts as 1, and one over the device's limit is brought down as
+    /// the surface's own size is.
     #[expect(clippy::missing_panics_doc, reason = "update_binding always leaves a binding, so it can't panic")]
     pub fn record_capture(
         &mut self,
@@ -125,7 +127,7 @@ impl Presenter {
         let framebuffer = self.framebuffer.texture();
         let (width, height) = match target {
             CaptureTarget::Framebuffer => (framebuffer.width(), framebuffer.height()),
-            CaptureTarget::Surface => (surface.0.max(1), surface.1.max(1)),
+            CaptureTarget::Surface => surface_size(surface, device.limits().max_texture_dimension_2d),
         };
         let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -202,6 +204,12 @@ impl Presenter {
     }
 }
 
+/// Returns the size a surface of `width` × `height` physical pixels is
+/// configured at, on a device whose `max_texture_dimension_2d` is `limit`.
+fn surface_size((width, height): (u32, u32), limit: u32) -> (u32, u32) {
+    aspect_clamp_max_dim(limit.into(), width.into(), height.into())
+}
+
 /// Returns the length in bytes of a row of `width` pixels, and that length
 /// padded to wgpu's copy alignment, as the row sits in the readback buffer.
 const fn row_bytes(width: u32) -> (u32, u32) {
@@ -217,7 +225,15 @@ fn unpad_rows(padded: &[u8], padded_row: usize, row: usize) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{row_bytes, unpad_rows};
+    use super::{row_bytes, surface_size, unpad_rows};
+
+    /// A window across several monitors can be larger than any texture.
+    #[test]
+    fn a_surface_past_the_limit_is_captured_at_the_size_its_configured_at() {
+        assert_eq!(surface_size((2560, 1440), 8192), (2560, 1440));
+        assert_eq!(surface_size((11520, 2160), 8192), (8192, 1536));
+        assert_eq!(surface_size((0, 0), 8192), (1, 1));
+    }
 
     #[test]
     fn a_row_is_four_bytes_a_pixel_padded_to_256() {

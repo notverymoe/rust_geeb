@@ -20,10 +20,10 @@ const TARGET_ENCODING_SRGB_SW: u32 = 1;
 /// The cart's framebuffer.
 @group(0) @binding(0) var framebuffer: texture_2d<f32>;
 
-/// Nearest when magnifying and linear when minifying, clamped to the edge.
-/// The framebuffer has one mip level, so upscaling is nearest, which is
-/// pixel-exact at integer scales, and downscaling below its size is the
-/// bilinear fallback.
+/// Clamped to the edge. For a fixed framebuffer it's nearest when magnifying
+/// and linear when minifying: there's one mip level, so upscaling is nearest,
+/// which is pixel-exact at integer scales, and downscaling below its size is
+/// the bilinear fallback. For a window-sized one it's linear both ways.
 @group(0) @binding(1) var framebuffer_sampler: sampler;
 
 /// The full-screen triangle's vertex, with its framebuffer coordinate.

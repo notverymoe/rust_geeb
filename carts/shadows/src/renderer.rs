@@ -13,7 +13,8 @@
 
 use std::ops::Range;
 
-use crate::material::Material;
+use crate::gpu_timer::{GpuTimer, Step};
+use crate::material::{Maps, Material};
 use crate::shadow::{PointLight, ShadowVolume};
 use crate::surface::{SurfaceMesh, Vertex};
 use geeb::wgpu::{self, util::DeviceExt};
@@ -22,14 +23,14 @@ use glam::Mat4;
 /// Depth with 8-bit stencil, and reversed Z: near maps to 1 and infinity to
 /// 0, so every depth test is `Greater`, not `Less`.
 ///
-/// GEEB requests no optional features, so `Depth32FloatStencil8` is out of
-/// reach; this is the depth-stencil format every adapter has. Its depth is
+/// `Depth32FloatStencil8` is an optional feature, which this cart doesn't ask
+/// for; this is the depth-stencil format every adapter has. Its depth is
 /// at least 24 bits, and which kind is the implementation's choice: 24-bit
 /// fixed point on some GPUs, 32-bit float on others. Reversed Z only evens
 /// out depth error with float depth; with fixed point the error grows with
-/// the square of distance, as it would without it, which at this scene's
-/// scale stays far below a millimetre, the overlap neighbouring shadow
-/// volumes get a metre past their edges.
+/// the square of distance, as it would without it: 0.2 mm at 17 m, 0.65 at
+/// 33, across the room, and 2 at 60, the mall's length. Neighbouring shadow
+/// volumes overlap by a millimetre a metre past their edges.
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
 
 /// Samples per pixel for the frame and depth-stencil targets; 1
@@ -359,6 +360,11 @@ impl Renderer {
         queue.write_buffer(&self.light_buffers[index], 0, &light_uniform(light));
     }
 
+    /// Gives every surface the material's `maps`, once they're loaded.
+    pub(crate) fn set_maps(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, maps: &Maps) {
+        self.material.set_maps(device, queue, maps);
+    }
+
     /// Rebuilds everything that depends on the framebuffer, after GEEB
     /// replaced it: the targets matching its size, and the pipelines
     /// matching its format.
@@ -369,18 +375,20 @@ impl Renderer {
     }
 
     /// Begins a frame seen through `view_proj`, recorded into `encoder` and
-    /// drawn into `framebuffer`.
+    /// drawn into `framebuffer`, with `timer` timing its passes.
     pub(crate) fn begin_frame<'a>(
         &'a self,
         queue: &wgpu::Queue,
         encoder: &'a mut wgpu::CommandEncoder,
+        timer: &'a mut GpuTimer,
         framebuffer: &'a wgpu::TextureView,
         view_proj: Mat4,
     ) -> Frame<'a> {
         // wgpu: queue writes land before the encoder that follows them is
         // submitted, so every pass of this frame sees the new transform.
         queue.write_buffer(&self.camera, 0, &float_bytes(view_proj.to_cols_array()));
-        Frame { renderer: self, encoder, framebuffer }
+        timer.begin();
+        Frame { renderer: self, encoder, timer, framebuffer }
     }
 }
 
@@ -388,6 +396,7 @@ impl Renderer {
 pub(crate) struct Frame<'a> {
     renderer: &'a Renderer,
     encoder: &'a mut wgpu::CommandEncoder,
+    timer: &'a mut GpuTimer,
     framebuffer: &'a wgpu::TextureView,
 }
 
@@ -399,21 +408,21 @@ impl Frame<'_> {
     /// The multisampled frame isn't needed after the resolve, as the next
     /// frame's base pass clears it, so it's discarded.
     pub(crate) fn finish(self) {
-        let r = self.renderer;
-        let Some(multisampled) = &r.targets.multisampled else {
-            return;
-        };
-        // wgpu: an empty pass resolves at its end like any other.
-        self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("resolve"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: multisampled,
-                depth_slice: None,
-                resolve_target: Some(self.framebuffer),
-                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard },
-            })],
-            ..Default::default()
-        });
+        if let Some(multisampled) = &self.renderer.targets.multisampled {
+            // wgpu: an empty pass resolves at its end like any other.
+            self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("resolve"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: multisampled,
+                    depth_slice: None,
+                    resolve_target: Some(self.framebuffer),
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard },
+                })],
+                timestamp_writes: self.timer.render(Step::Resolve),
+                ..Default::default()
+            });
+        }
+        self.timer.finish(self.encoder);
     }
 
     /// Draws every surface once: depth for the whole frame, plus ambient.
@@ -431,6 +440,7 @@ impl Frame<'_> {
                 // clears it for itself.
                 stencil_ops: None,
             }),
+            timestamp_writes: self.timer.render(Step::Base),
             ..Default::default()
         });
         pass.set_pipeline(&r.pipelines.base);
@@ -459,6 +469,7 @@ impl Frame<'_> {
                 // nothing reads it after the pass.
                 stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0), store: wgpu::StoreOp::Discard }),
             }),
+            timestamp_writes: self.timer.render(Step::Lights),
             ..Default::default()
         });
         let [x, y, width, height] = scissor;
@@ -481,6 +492,7 @@ impl Frame<'_> {
         let mut pass = self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("debug volumes"),
             color_attachments: &[Some(r.targets.frame_attachment(self.framebuffer, wgpu::LoadOp::Load))],
+            timestamp_writes: self.timer.render(Step::Overlay),
             ..Default::default()
         });
         pass.set_bind_group(0, &r.camera_group, &[]);
@@ -517,6 +529,7 @@ impl Frame<'_> {
                 depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
                 stencil_ops: None,
             }),
+            timestamp_writes: self.timer.render(Step::Overlay),
             ..Default::default()
         });
         pass.set_pipeline(&r.pipelines.edges);
