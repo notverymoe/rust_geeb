@@ -16,15 +16,20 @@ geeb = { version = "0.1.0", path = "crates/geeb" }
 geeb-core-wgpu = { version = "0.1.0", path = "crates/geeb_core_wgpu" }
 geeb-core-input = { version = "0.1.0", path = "crates/geeb_core_input" }
 geeb-core-files = { version = "0.1.0", path = "crates/geeb_core_files" }
+geeb-core-jobs = { version = "0.1.0", path = "crates/geeb_core_jobs" }
+geeb-textures = { version = "0.1.0", path = "crates/geeb_textures", default-features = false }
 
-# Logging. GEEB logs through `log`. The `tracing` entry exists only so
-# `geeb` can turn on tracing's log bridge for winit's events.
+bitflags = { version = "2.13.2", default-features = false }
+
+# Logging and errors. GEEB logs through `log`. The `tracing` entry exists
+# only so `geeb` can turn on tracing's log bridge for winit's events.
 log = { version = "0.4.35", default-features = false }
 tracing = { version = "0.1.44", default-features = false, features = ["std", "log"] }
 thiserror = { version = "2.0.21", default-features = false, features = ["std"] }
 
 # Math. Kept on 0.34 so GEEB and Kira share one copy.
-glam = { version = "0.34.3", default-features = false, features = ["std", "all-types"] }
+# `debug-glam-assert` catches bad arguments, such as directions that aren't normalised, in builds with debug assertions.
+glam = { version = "0.34.3", default-features = false, features = ["std", "all-types", "debug-glam-assert"] }
 
 # Platform and rendering.
 winit = { version = "=0.31.0-beta.5", default-features = false, features = ["x11", "wayland", "wayland-dlopen"] }
@@ -38,11 +43,36 @@ kira = { version = "0.12.6", default-features = false, features = ["cpal", "ogg"
 gilrs = { version = "0.11.2", default-features = false, features = ["wgi"] }
 keyboard-types = { version = "0.8.3", default-features = false }
 
-# Asset decoding.
-png = { version = "0.18.1", default-features = false }
-basisu = { version = "=0.1.0", default-features = false, features = ["std", "zstd"] }
-gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
+# Files. relative-path is the VFS's path type; directories finds the
+# native data and save folders.
 relative-path = { version = "2.1.0", default-features = false, features = ["std", "alloc"] }
+directories = { version = "6.0.0", default-features = false }
+
+# Jobs. async-task 4.8.0 and async-executor 1.14.1 are floors for soundness
+# fixes in earlier releases; async-executor alone would accept async-task 4.4.
+# Rayon runs batch jobs natively only.
+async-task = { version = "4.8.0", default-features = false, features = ["std"] }
+async-executor = { version = "1.14.1", default-features = false }
+futures-lite = { version = "2.7.0", default-features = false, features = ["std"] }
+rayon = { version = "1.12.0", default-features = false }
+
+# Asset decoding.
+# 16-bit floats. `std` lets it find the CPU's conversion instructions.
+half = { version = "2.7.1", default-features = false, features = ["std"] }
+png = { version = "0.18.1", default-features = false }
+basisu = { version = "=0.1.1", default-features = false, features = ["std"] }
+gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
+image-webp = { version = "0.2.5", default-features = false }
+# The SIMD features nearly halve decode times.
+jxl = { version = "0.8.0", default-features = false, features = ["all-simd"] }
+exr = { version = "1.74.3", default-features = false }
+zune-jpeg = { version = "0.5.17", default-features = false, features = ["std", "x86", "neon"] }
+ktx2 = { version = "0.5.0", default-features = false }
+# KTX2's two kinds of packing. ruzstd 0.9.1 is a floor: before it, a tiny
+# file could make it allocate gigabytes.
+ruzstd = { version = "0.9.1", default-features = false, features = ["std", "hash"] }
+# zlib-rs is flate2's fastest backend in Rust, and png shares it for encoding.
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs", "runtime_detection"] }
 
 # Diagnostics only: the input script's format, RON read through serde.
 serde = { version = "1.0.230", default-features = false, features = ["std", "derive"] }
@@ -50,9 +80,9 @@ ron = { version = "0.12.3", default-features = false, features = ["std"] }
 
 # Native only. Drives the async GPU request to completion.
 pollster = { version = "1.0", default-features = false }
-directories = { version = "6.0.0", default-features = false }
 
-# Web only. wasm-bindgen is pinned exactly because wasm-bindgen-cli must match it.
+# Web only. wasm-bindgen is pinned exactly because wasm-bindgen-cli must match
+# it. web-time stands in for `std::time`, which panics on wasm.
 wasm-bindgen = { version = "=0.2.130" }
 wasm-bindgen-futures = { version = "0.4.80" }
 web-sys = { version = "0.3.107", default-features = false }
@@ -63,10 +93,10 @@ web-time = { version = "1.1.0" }
 # Fixes awaiting a release, each pinned to a commit and allowed in deny.toml.
 # Remove an entry once a release includes its fix.
 [patch.crates-io]
-# winit master plus the fix for chorded mouse buttons on web (winit PR #4884).
-# Its crates still carry the pinned version, so the patch applies; winit's
-# own sub-crates resolve from the same checkout.
-winit = { git = "https://github.com/Jetttyy777/winit", rev = "2d58a7f595e300b3521fb77302972539681af594" }
+# winit's master where it merged the fix for chorded mouse buttons on web
+# (winit PR #4884). Its crates still carry the pinned version, so the patch
+# applies; winit's own sub-crates resolve from the same checkout.
+winit = { git = "https://github.com/rust-windowing/winit", rev = "3bb3fa2dc18eb589812903a0e84d69d49cf4c449" }
 
 [workspace.lints.rust]
 missing_docs = "warn"
@@ -131,7 +161,6 @@ opt-level = 3
 
 [profile.wasm-release]
 inherits = "release"
-opt-level = "z"
 lto = "fat"
 codegen-units = 1
 panic = "abort"

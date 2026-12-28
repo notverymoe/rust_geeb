@@ -8,6 +8,8 @@ GEEB is closer to Love2D than to PICO-8. Input and the filesystem are deliberate
 
 It's also deliberately less approachable than Love2D, aimed at experienced Rust developers. Anything beyond the utilities goes through raw wgpu, and loading is async Rust. In exchange, carts get rendering they can compose freely, and a typed language with real tooling.
 
+Besides games, it suits graphics demos in the demoscene spirit: a cart that exists to show off its rendering, shared as a link that runs in the browser. The rendering is the point, not music visualisation. This doesn't widen scope: Blackout still decides what gets built, but cheap wins for demos are taken when they come up.
+
 ## Principles
 
 1. **Good enough beats perfect.** Prefer the simple design that ships over the optimal one that stalls.
@@ -22,6 +24,7 @@ It's also deliberately less approachable than Love2D, aimed at experienced Rust 
 ## Standing decisions
 
 - **Graphics:** wgpu, re-exported as `geeb::wgpu`, so carts use the matching version; wgpu majors are GEEB breaking changes. Carts get the device, queue and encoders directly, with no GEEB abstraction over wgpu. The WebGPU default limits, everywhere. Fifo, and never assume a refresh rate.
+- **No native-only GPU features:** a wgpu feature, format or limit that doesn't work on web is left out, not kept as an optional native extra. That means WebGPU has it and wgpu's web backend maps it. So 16-bit normalised formats and ASTC HDR are out. HDR output (B5, B6) is the planned exception.
 - **Vulkan is the only native backend,** Android included: no DX12, and no DXC to ship. Machines without a working Vulkan driver get a startup error.
 - **Windowing:** winit, pinned to an exact 0.31 beta.
 - **Math:** glam, on the version Kira depends on, so there's one copy.
@@ -29,7 +32,7 @@ It's also deliberately less approachable than Love2D, aimed at experienced Rust 
 - **Audio:** Kira, behind a thin GEEB API that never re-exports Kira's types, designed around what games need, so the backend could be swapped. Ogg Vorbis only (Symphonia has no Opus decoder).
 - **Input:** one fixed controller, fed equally by pads, keyboard and mouse; carts read the controller and never define actions. Designed at B1 ([input.md](input.md)).
 - **Assets:** async load jobs producing CPU data; carts upload in any callback ([files.md](files.md)).
-- **Images:** PNG first. KTX2 with Basis Universal later, as an add-on, with its loading path fuzzed.
+- **Images:** an add-on, `geeb-textures`, with each format behind its own feature, and PNG, WebP and KTX2, Basis included, on by default ([textures.md](textures.md)). KTX2's loading path has been run over randomly damaged files ([basisu.md](../apis/basisu.md)).
 - **Threading:** carts are single-threaded from their own point of view, but may thread their own work.
 - **Packaging:** a single executable, with assets in adjacent folders.
 - **Out of scope:** hot reloading (it creates state that can't be reasoned about), and an editor or fantasy-console layer (a separate future project).

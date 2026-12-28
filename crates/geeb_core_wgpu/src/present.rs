@@ -242,7 +242,8 @@ impl Presenter {
     }
 
     /// Records the present pass into `encoder`: it clears the frame's texture
-    /// to black and draws the framebuffer over the whole of it.
+    /// to black and draws the framebuffer into its viewport, which leaves
+    /// black bars where a fixed size doesn't fill it.
     ///
     /// Record this after the cart's work, in the same submit, so the present
     /// sees everything the cart drew. Call [`prepare`](Self::prepare) with the

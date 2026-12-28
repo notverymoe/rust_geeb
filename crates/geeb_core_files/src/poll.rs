@@ -8,10 +8,11 @@ use std::{
 /// Polls `future` once, without blocking, and returns its output if it's
 /// ready.
 ///
-/// Until GEEB has an executor, a cart keeps a read's future, pinned in a
-/// `Box`, and calls this every tick: it returns `None` while the read is in
-/// progress, and the result on the first tick after it finishes. The poll's
-/// waker does nothing, since the next tick polls again anyway.
+/// It's for `geeb`'s captures, which run outside any job: it keeps a write's
+/// future, pinned in a `Box`, and calls this before every run. That returns
+/// `None` while the write is in progress, and the result once it's finished.
+/// The poll's waker does nothing, since the next run polls again anyway.
+/// Carts await their files in jobs instead.
 ///
 /// Once this has returned `Some`, drop the future rather than polling it
 /// again: most futures panic if polled after finishing.

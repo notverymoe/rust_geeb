@@ -6,8 +6,39 @@
 //! turns left, which is the direction Tilt's positive x asks for. Pitch is
 //! the elevation above the XY plane. Moving forward follows the view, pitch
 //! included, as a noclip camera does; rising and sinking follow world Z.
+//! GEEB hands the right stick's movement over already as an angle for the
+//! tick (its `Tilt`), so turning needs no scaling by the frame's time.
+//!
+//! # From the world to the screen
+//!
+//! A camera is a transform, `view_proj`, taking world positions to *clip
+//! space*: the view moves the world so the eye sits at the origin looking
+//! down an axis, and the *perspective projection* divides by distance, so
+//! far things shrink. After the divide, x and y give the place on screen,
+//! and z gives the *depth*, a number from 0 to 1 the GPU stores per pixel
+//! in the *depth buffer*. Each new fragment is compared with the depth
+//! already there (the *depth test*), so a surface behind another is hidden
+//! whatever order they're drawn in. Shadow volumes count on that same
+//! comparison (`volumes`).
+//!
+//! Two choices shape the depth here:
+//!
+//! - **Reversed Z:** near maps to 1 and far to 0, so "in front" is
+//!   `Greater`, not `Less`, in every depth test of the cart. Float depth
+//!   is finest near 0, and reversing puts that precision where
+//!   perspective spends the least: far away.
+//! - **An infinite far plane:** nothing is ever too far to draw. The GPU's
+//!   shadow volumes have corners at infinity, which land at depth 0 rather
+//!   than being clipped away.
+//!
+//! The *near plane* can't be at the eye, as depth there would divide by
+//! zero, so it sits 0.1 m ahead, and anything nearer is cut away. A shadow
+//! volume the near plane cuts, or one around the eye, would count wrongly
+//! with z-pass, so the camera also gives the corners of its near-plane
+//! rectangle and the pyramid from the eye to them, for the cart to test
+//! volumes against.
 
-use crate::hull::{ConvexHull, Plane};
+use crate::geometry::hull::{ConvexHull, Plane};
 use geeb::input::Controller;
 use glam::{DVec3, Mat4};
 
@@ -72,7 +103,8 @@ impl FlyCamera {
     }
 
     /// A camera with the view `pose` describes, as [`pose`](Self::pose)
-    /// writes it, or `None` if it doesn't parse.
+    /// writes it, or `None` if it doesn't parse or its field of view isn't
+    /// from 1° to 179°.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn from_pose(pose: &str) -> Option<Self> {
         let numbers: Vec<f64> =
@@ -80,6 +112,9 @@ impl FlyCamera {
         let &[x, y, z, yaw, pitch, fov] = numbers.as_slice() else {
             return None;
         };
+        if !(1.0..=179.0).contains(&fov) {
+            return None;
+        }
         Some(Self {
             eye: DVec3::new(x, y, z),
             yaw: yaw.to_radians().rem_euclid(std::f64::consts::TAU),
@@ -177,7 +212,7 @@ impl FlyCamera {
     /// span the pyramid a shadow volume must stay out of for z-pass to count
     /// it correctly: the CPU tests the still volumes against
     /// [`near_pyramid`](Self::near_pyramid), and the GPU the moving ones
-    /// against the region they give `z_fail_region` in `shadow.rs`.
+    /// against the region they give `z_fail_region` in `volumes/still.rs`.
     pub(crate) fn near_corners(&self, aspect: f64) -> [DVec3; 4] {
         let forward = self.forward();
         let right = forward.cross(DVec3::Z).normalize();
@@ -253,5 +288,16 @@ mod tests {
         let beyond = ConvexHull::from_box(past - tiny, past + tiny);
         assert!(pyramid.intersects(&at_eye));
         assert!(!pyramid.intersects(&beyond));
+    }
+
+    /// A pose with a field of view no projection could use is refused, rather
+    /// than failing once it's drawn with.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_pose_needs_a_usable_field_of_view() {
+        assert!(FlyCamera::from_pose("0,0,1,0,0,60").is_some());
+        for fov in ["0", "-60", "180"] {
+            assert!(FlyCamera::from_pose(&format!("0,0,1,0,0,{fov}")).is_none(), "{fov}");
+        }
     }
 }

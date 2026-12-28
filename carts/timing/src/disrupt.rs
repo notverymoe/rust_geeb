@@ -52,7 +52,7 @@ impl Disruption {
     }
 
     /// Names it for the samples file and the summary: `slow:1.60`,
-    /// `spread:1.25x3` or `block:70ms`.
+    /// `spread:1.25x3` or `block:73ms`.
     pub(crate) fn name(self) -> String {
         match self {
             Self::Slow(periods) => format!("slow:{periods:.2}"),

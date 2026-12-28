@@ -72,7 +72,7 @@ pub struct PreparedCart<T: Cart> {
     /// Creates the cart once the GPU is ready.
     pub init: Box<CartInit<T>>,
 
-    /// The window, presentation and timing settings.
+    /// How GEEB runs the cart.
     pub config: CartConfig,
 
     /// Called with the first fatal error, if set.
@@ -109,14 +109,14 @@ pub trait Cart: Sized {
     ///
     /// GEEB calls this on each redraw that acquired a surface texture, then
     /// calls [`draw`](Self::draw). When no run has started for
-    /// [`max_dt`](crate::config::CartConfig::max_dt), such as while the
+    /// [`max_dt`](crate::config::TimingSettings::max_dt), such as while the
     /// window is minimised or the tab is hidden, GEEB calls it from the
     /// fallback tick instead, without a `draw`.
     ///
     /// A redraw skips `tick` and only draws in two cases: right after a
     /// fallback tick, so it draws that tick's update rather than running
     /// another, and when it starts less than
-    /// [`min_dt`](crate::config::CartConfig::min_dt) after the previous tick.
+    /// [`min_dt`](crate::config::TimingSettings::min_dt) after the previous tick.
     /// The skipped time isn't lost: the next `dt` covers it.
     ///
     /// `dt` is the time since the previous `tick`, between `min_dt` and

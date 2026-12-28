@@ -8,7 +8,8 @@
 # a cargo profile (default `dev`; `wasm-release` for size measurements). The
 # cart's `data/` folder, if it has one, is served at `data/`.
 # Extra cargo features can be passed in `FEATURES`. `SERVE=0` builds into
-# `target/web` without serving, as `scripts/package.sh` does. `ISOLATE=1`
+# `target/web` without serving, as `scripts/package.sh` does. If
+# `CARGO_TARGET_DIR` is set, it replaces `target` throughout. `ISOLATE=1`
 # serves with the COOP and COEP headers that make the page cross-origin
 # isolated, which browsers reward with finer timers, and which wasm threads
 # need.
@@ -19,6 +20,7 @@
 set -eu
 cart="${1:-diagnostics}"
 profile="${2:-dev}"
+target="${CARGO_TARGET_DIR:-target}"
 
 # Build the wasm module.
 cargo build -p "$cart" --target wasm32-unknown-unknown --profile "$profile" \
@@ -28,18 +30,19 @@ cargo build -p "$cart" --target wasm32-unknown-unknown --profile "$profile" \
 dir=$([ "$profile" = dev ] && echo debug || echo "$profile")
 
 # Create the binding code. Cargo names the binary after the package.
-wasm-bindgen --target web --no-typescript --out-dir target/web --out-name geeb \
-    "target/wasm32-unknown-unknown/$dir/$cart.wasm"
+wasm-bindgen --target web --no-typescript --out-dir "$target/web" --out-name geeb \
+    "$target/wasm32-unknown-unknown/$dir/$cart.wasm"
 
 # Deploy, then serve unless SERVE=0.
-cp scripts/web/index.html target/web/
+cp scripts/web/index.html "$target/web/"
 
 # Link the cart's data folder, if it has one, where the page fetches `/data/`
-# from. It's a link rather than a copy, so edits to the data show on a reload.
+# from. It's a link rather than a copy, so edits to the data show on a reload,
+# and it's absolute because the target directory can be outside the repository.
 # Every cart builds into `target/web`, so the last cart's link goes first.
-rm -rf target/web/data
+rm -rf "$target/web/data"
 if [ -d "carts/$cart/data" ]; then
-    ln -s "../../carts/$cart/data" target/web/data
+    ln -s "$PWD/carts/$cart/data" "$target/web/data"
 fi
 
 [ "${SERVE:-1}" = 0 ] && exit 0
@@ -53,7 +56,7 @@ fi
 # With ISOLATE=1, the page loads nothing from another origin, so
 # `require-corp` blocks nothing, and 127.0.0.1 counts as a secure context, so
 # isolation works over plain HTTP.
-ISOLATE="${ISOLATE:-0}" python3 - <<'EOF'
+ISOLATE="${ISOLATE:-0}" WEB_DIR="$target/web" python3 - <<'EOF'
 import functools, http.server, os
 
 isolate = os.environ["ISOLATE"] == "1"
@@ -66,7 +69,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
         super().end_headers()
 
-handler = functools.partial(Handler, directory="target/web")
+handler = functools.partial(Handler, directory=os.environ["WEB_DIR"])
 print("Serving" + (" cross-origin isolated" if isolate else "") + " on http://127.0.0.1:8000")
 http.server.ThreadingHTTPServer(("127.0.0.1", 8000), handler).serve_forever()
 EOF

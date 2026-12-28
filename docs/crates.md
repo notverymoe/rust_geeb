@@ -18,15 +18,13 @@ Names are hyphenated and carry the kind. The kind prefix is terse; the name afte
   - **`geeb-core-wgpu`:** the GPU, the framebuffer, the present and frame capture's readback.
   - **`geeb-core-input`:** the controller, its mapping, and the input backends.
   - **`geeb-core-files`:** the VFS, NVRAM, and writing captures; its own identity type, which `geeb` fills from `geeb_main!`, so it depends on no other GEEB crate ([files.md](design/files.md)).
+  - **`geeb-core-jobs`:** jobs, their handles and `Tick`, over worker threads natively and the main thread on web. The context jobs are given is generic, which `geeb` fills with the cart's files, so it depends on no other GEEB crate ([files.md](design/files.md), "The executor").
   - Each core crate that needs a shared type, such as the cart's identity, keeps its own copy, filled in by `geeb`, rather than sharing a types crate.
 - **`geeb-unsafe-*`:** the only crates that may contain `unsafe`, each small and named for what it does (HDR metadata, Android input). They omit `forbid(unsafe_code)`, add `#![warn(clippy::multiple_unsafe_ops_per_block)]`, and put a `// SAFETY:` comment on every block. CI's `forbid-unsafe` job should use the prefix to exempt them, once the first one exists (today it checks every crate root). The prefix is long on purpose: an audit boundary should be hard to miss.
 - **Add-ons:** everything optional, with names in full. Format add-ons such as PNG decoding run inside load jobs.
   - **`geeb-util-*`:** the simple ones, small helpers that record into the cart's passes or wrap one thing thinly, such as sprites, texture upload, mesh upload, a depth target and tonemapping.
   - **`geeb-*`:** the larger ones, with their own formats or state, such as glTF, fonts, animation and collision.
-  - They depend on wgpu and plain data rather than `geeb`, unless they need a GEEB integration. They never depend on `geeb-core-*` (a CI check for this comes with the first add-on).
+  - They depend on wgpu, plain data and the `geeb-core-*` crates they need, such as `geeb-core-jobs` for yielding, rather than `geeb`, unless they need a GEEB integration. No `geeb-core-*` crate depends on an add-on (a CI check for this is still to come).
   - They may assume they run inside GEEB: a linear `Rgba16Float` framebuffer, with 1.0 as paper white.
   - There's no umbrella 2D or rendering crate. Each add-on stays small.
-
-## Open
-
-- **Which tier PNG decoding goes in:** decided during B3's job system. PNG encoding already sits in `geeb`, behind the `capture` feature.
+  - **`geeb-textures`,** the first: image decoding and compressed textures, used from load jobs. It depends on `geeb-core-files` and `geeb-core-jobs`. The cart names the format it wants, or for compressed textures the channels, and the data comes back with the format it was given ([textures.md](design/textures.md)). PNG encoding stays in `geeb`, behind the `capture` feature.

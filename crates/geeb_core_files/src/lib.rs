@@ -6,11 +6,14 @@
 //! `fetch`, the origin's private file system and `localStorage` on web), the
 //! path rules, exact case natively, ordering and atomic writes. It also writes
 //! captures for `geeb`, outside the VFS. It runs no executor: its futures
-//! need no particular one, and until GEEB has jobs, carts poll them with
-//! [`poll_once`]. It depends on no other GEEB crate; `geeb` fills in its
+//! need no particular one, so carts await them in GEEB's jobs, and `geeb`
+//! polls its own captures with [`poll_once`]. It depends on no other GEEB
+//! crate; `geeb` fills in its
 //! [`FilesIdentity`] from `geeb_main!`.
 
 #![forbid(unsafe_code)]
+
+use std::sync::{Arc, Weak};
 
 /// VFS paths, such as `/data/textures/door.png`: `relative-path`'s types,
 /// re-exported so carts don't depend on it themselves.
@@ -97,8 +100,8 @@ pub struct FilesSettings {
 ///
 /// Files are asynchronous, reads and writes alike, since on web they can only
 /// be. The returned futures own everything they need, so they're `Send` and
-/// `'static` and can move into a job; until there's one, poll them each tick
-/// with [`poll_once`]. Path errors are found before a future is built, and
+/// `'static` and can move into a job, or be polled each tick with
+/// [`poll_once`]. Path errors are found before a future is built, and
 /// come out of its first poll without any I/O.
 ///
 /// NVRAM is synchronous, so a cart can save it in a checkpoint and know
@@ -109,10 +112,36 @@ pub struct FilesSettings {
 /// Each method forwards to the backend the target compiles. Both backends
 /// must offer every method with a matching signature, or this stops
 /// compiling on the target whose backend drifted.
+///
+/// The backend is shared, so [`downgrade`](Self::downgrade) can lend it to
+/// jobs without letting them keep it alive: natively, the I/O thread stops,
+/// after the writes already queued, once the owner drops its `Files`.
 #[derive(Debug)]
 pub struct Files {
     /// The backend for the target being compiled.
-    backend: Backend,
+    backend: Arc<Backend>,
+}
+
+/// A handle to [`Files`] that doesn't keep them alive, for lending them to
+/// jobs. [`upgrade`](Self::upgrade) gives the files while their owner still
+/// has them.
+#[derive(Debug, Clone)]
+pub struct WeakFiles {
+    /// The shared backend, held weakly.
+    backend: Weak<Backend>,
+}
+
+impl WeakFiles {
+    /// Returns the files, or `None` once their owner has dropped them, such
+    /// as at exit.
+    ///
+    /// Use the files to start reads and writes, then let them go: holding
+    /// them keeps the files open past their owner, and natively that delays
+    /// the I/O thread's stop.
+    #[must_use]
+    pub fn upgrade(&self) -> Option<Files> {
+        self.backend.upgrade().map(|backend| Files { backend })
+    }
 }
 
 impl Files {
@@ -135,7 +164,13 @@ impl Files {
             .map_err(FilesStartError::Thread)?;
         #[cfg(all(target_family = "wasm", target_os = "unknown"))]
         let backend = Backend::new(web::resolve::ResolvedWeb::from_settings(identity, &settings));
-        Ok(Self { backend })
+        Ok(Self { backend: Arc::new(backend) })
+    }
+
+    /// Returns a handle that reaches these files without keeping them alive.
+    #[must_use]
+    pub fn downgrade(&self) -> WeakFiles {
+        WeakFiles { backend: Arc::downgrade(&self.backend) }
     }
 
     /// Reads the whole file at `path`, in either mount.

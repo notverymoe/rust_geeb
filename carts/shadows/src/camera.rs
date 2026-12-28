@@ -72,7 +72,8 @@ impl FlyCamera {
     }
 
     /// A camera with the view `pose` describes, as [`pose`](Self::pose)
-    /// writes it, or `None` if it doesn't parse.
+    /// writes it, or `None` if it doesn't parse or its field of view isn't
+    /// from 1° to 179°.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn from_pose(pose: &str) -> Option<Self> {
         let numbers: Vec<f64> =
@@ -80,6 +81,9 @@ impl FlyCamera {
         let &[x, y, z, yaw, pitch, fov] = numbers.as_slice() else {
             return None;
         };
+        if !(1.0..=179.0).contains(&fov) {
+            return None;
+        }
         Some(Self {
             eye: DVec3::new(x, y, z),
             yaw: yaw.to_radians().rem_euclid(std::f64::consts::TAU),
@@ -238,5 +242,16 @@ mod tests {
         let beyond = ConvexHull::from_box(past - tiny, past + tiny);
         assert!(pyramid.intersects(&at_eye));
         assert!(!pyramid.intersects(&beyond));
+    }
+
+    /// A pose with a field of view no projection could use is refused, rather
+    /// than failing once it's drawn with.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_pose_needs_a_usable_field_of_view() {
+        assert!(FlyCamera::from_pose("0,0,1,0,0,60").is_some());
+        for fov in ["0", "-60", "180"] {
+            assert!(FlyCamera::from_pose(&format!("0,0,1,0,0,{fov}")).is_none(), "{fov}");
+        }
     }
 }

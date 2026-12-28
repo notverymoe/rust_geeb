@@ -32,9 +32,10 @@ pub(crate) struct FrameClock {
     /// The callback, kept alive for as long as the cart runs.
     callback: Closure<dyn FnMut(f64)>,
 
-    /// The id of the callback's pending registration, cancelled on drop, so
-    /// the browser never calls the callback after it's freed.
-    pending: Cell<Option<i32>>,
+    /// The id of the callback's registration while it waits for a frame,
+    /// cancelled on drop, so the browser never calls the callback after it's
+    /// freed.
+    pending: Rc<Cell<Option<i32>>>,
 }
 
 impl Drop for FrameClock {
@@ -50,9 +51,15 @@ impl FrameClock {
     /// Creates the clock. The callback isn't registered until the first read.
     pub(crate) fn new() -> Self {
         let latest = Rc::new(Cell::new(None));
-        let sink = Rc::clone(&latest);
-        let callback: Closure<dyn FnMut(f64)> = Closure::new(move |timestamp: f64| sink.set(Some(timestamp)));
-        Self { latest, callback, pending: Cell::new(None) }
+        let pending = Rc::new(Cell::new(None));
+        let callback: Closure<dyn FnMut(f64)> = Closure::new({
+            let (latest, pending) = (Rc::clone(&latest), Rc::clone(&pending));
+            move |timestamp: f64| {
+                pending.set(None);
+                latest.set(Some(timestamp));
+            }
+        });
+        Self { latest, callback, pending }
     }
 
     /// Returns this frame's times, and registers the callback for the next
@@ -64,7 +71,11 @@ impl FrameClock {
         let window = web_sys::window();
         let timeline =
             window.as_ref().and_then(web_sys::Window::document).and_then(|document| document.timeline().current_time());
-        if let Some(window) = &window {
+        // In a hidden tab, fallback ticks read while no frame comes, and only
+        // one registration may wait: drop only knows of one to cancel.
+        if let Some(window) = &window
+            && self.pending.get().is_none()
+        {
             // A failed registration only leaves the next frame's timestamp
             // missing, which the summary counts.
             self.pending.set(window.request_animation_frame(self.callback.as_ref().unchecked_ref()).ok());

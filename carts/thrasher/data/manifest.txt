@@ -1,0 +1,8 @@
+/data/batch/0.txt
+/data/batch/1.txt
+/data/batch/2.txt
+/data/batch/3.txt
+/data/batch/4.txt
+/data/batch/5.txt
+/data/batch/6.txt
+/data/batch/7.txt

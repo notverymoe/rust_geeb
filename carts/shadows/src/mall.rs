@@ -1,8 +1,8 @@
 //! The mall: a scene of many lamps, chosen with `SHADOWS_SCENE=mall`.
 //!
 //! An abandoned shopping mall's central hall: four storeys, a void down the
-//! middle under an open skylight frame, and walkways on both sides in front
-//! of six shops a storey. Every shop has an empty display, with no glass,
+//! middle under an open skylight frame, and walkways on both sides, each in
+//! front of six shops a storey. Every shop has an empty display, with no glass,
 //! and a lamp behind it, so 48 lamps throw light out through the displays,
 //! onto the walkways, down into the void and across the hall. The railings
 //! along the walkways give hundreds of thin casters. The lightning flashes

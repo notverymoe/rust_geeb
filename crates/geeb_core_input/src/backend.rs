@@ -26,7 +26,8 @@ pub enum BackendEvent {
     ///
     /// Keys and buttons released while unfocused send no release, so
     /// anything held when focus is lost has to be treated as released.
-    /// Pads and raw mouse motion keep reporting while unfocused.
+    /// Pads keep reporting while unfocused, and so can raw mouse motion on
+    /// Wayland.
     Focus(bool),
 }
 
@@ -232,7 +233,8 @@ impl GamepadInput {
 /// It's the backend's own index for the pad. A pad that disconnects and
 /// comes back may get the same ID or another, and on web a different pad
 /// taking a freed slot inherits that slot's ID, so matching a returning pad
-/// needs its [`PadModel`] as well.
+/// needs its [`PadModel`] as well. On web even that isn't enough, since gilrs
+/// keeps reporting the slot's first model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize))]
 pub struct GamepadId(u32);

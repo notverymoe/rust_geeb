@@ -51,6 +51,9 @@ impl<T: Cart + 'static> Runtime<T> {
     /// Passes the GPU to the context if the request has finished. A failed
     /// request is fatal.
     ///
+    /// With the `expect-compressed-textures` feature, warns if the device has
+    /// neither set of compressed texture formats.
+    ///
     /// Does nothing once something has failed, since GEEB is exiting.
     pub(super) fn handle_wgpu_receive(&mut self) {
         if self.failed {
@@ -61,6 +64,24 @@ impl<T: Cart + 'static> Runtime<T> {
             Ok(Some((Ok(gpu), messages))) => {
                 if let Err(e) = self.wgpu.gpu_arrived(gpu, messages) {
                     self.report_fatal_err(&e);
+                }
+
+                // Every adapter has BC, or both ETC2 and ASTC, so having neither
+                // nearly always means the cart's settings replaced the defaults.
+                #[cfg(feature = "expect-compressed-textures")]
+                if let Some(gpu) = self.wgpu.gpu() {
+                    let has_bc =
+                        gpu.device().features().features_webgpu.contains(wgpu::FeaturesWebGPU::TEXTURE_COMPRESSION_BC);
+                    let has_astc = gpu.device().features().features_webgpu.contains(
+                        wgpu::FeaturesWebGPU::TEXTURE_COMPRESSION_ASTC | wgpu::FeaturesWebGPU::TEXTURE_COMPRESSION_ETC2,
+                    );
+                    if !has_bc && !has_astc {
+                        log::warn!(
+                            "No compressed texture formats are enabled, so textures will take more GPU memory. \
+                             To keep them, start from `FeatureSettings::default()` and use `with_additional`. \
+                             If this is intentional, turn off geeb's `expect-compressed-textures` feature."
+                        );
+                    }
                 }
             }
             Ok(Some((Err(err), _))) => {

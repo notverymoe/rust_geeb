@@ -54,8 +54,8 @@ impl PointLight {
     /// its passes are clipped to, the brushes that cast for it, and how far
     /// their volumes reach. Outside the scene there is nothing to light,
     /// and past the reach the light is zero, so the cut changes no pixel
-    /// and shrinks all three. The box may no longer hold the light, as the
-    /// lightning's doesn't: nothing needs it to.
+    /// and shrinks all three. The box may no longer hold the light, and
+    /// nothing needs it to.
     pub(crate) fn fitted(self, scene: (DVec3, DVec3)) -> Self {
         let reach = self.falloff_radius();
         Self {

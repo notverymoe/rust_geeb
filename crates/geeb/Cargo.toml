@@ -7,7 +7,10 @@ license.workspace = true
 publish = false
 
 [features]
-default = []
+default = ["expect-compressed-textures"]
+# Warns at startup if the device has no compressed texture formats, which usually
+# means a cart's FeatureSettings replaced the defaults by accident.
+expect-compressed-textures = []
 diagnostics = ["geeb-core-wgpu/diagnostics", "geeb-core-input/diagnostics", "dep:serde", "dep:ron"]
 # Frame capture to PNG: a file natively, a download on web. Off by default,
 # since it adds a PNG encoder to every build; carts that capture turn it on.
@@ -17,6 +20,8 @@ capture = ["geeb-core-wgpu/capture", "dep:png"]
 geeb-core-wgpu = { workspace = true }
 geeb-core-input = { workspace = true }
 geeb-core-files = { workspace = true }
+geeb-core-jobs = { workspace = true }
+
 png = { workspace = true, optional = true }
 
 wgpu = { workspace = true }

@@ -12,10 +12,11 @@
 //!
 //! The moving light and the movers keep moving, as what moves is part of
 //! what a frame costs. Frame times are the time between the cart's own
-//! draws, not GEEB's average, which empties itself when frames run longer
-//! than the fallback tick allows. They include waiting for the present, so
+//! draws, not GEEB's average, which only covers the last second and doesn't
+//! say which frame was slowest. They include waiting for the present, so
 //! for GPU-bound comparisons the GPU must be the bottleneck at the chosen
-//! size.
+//! size. Where the device has timestamp queries, the GPU's own time is logged
+//! too, step by step (`gpu_timer.rs`), and doesn't include that wait.
 
 use std::{collections::VecDeque, env, num::NonZeroU32};
 
@@ -44,18 +45,21 @@ pub(crate) struct Settings {
 
 impl Settings {
     /// The settings, or `None` if `SHADOWS_BENCH` isn't set or isn't a
-    /// positive number of seconds, which is logged.
+    /// positive number of seconds, which is reported.
+    ///
+    /// The cart's `prepare` reads these, before GEEB installs its logger, so
+    /// problems go to standard error themselves.
     pub(crate) fn from_env() -> Option<Self> {
         let value = env::var("SHADOWS_BENCH").ok()?;
         let hold = value.parse::<f64>().ok().filter(|s| s.is_finite() && *s > 0.0);
         let Some(hold) = hold else {
-            log::warn!("shadows: SHADOWS_BENCH isn't a positive number of seconds: {value:?}");
+            eprintln!("shadows: SHADOWS_BENCH isn't a positive number of seconds: {value:?}");
             return None;
         };
         let size = env::var("SHADOWS_BENCH_SIZE").ok().and_then(|size| {
             let parsed = parse_size(&size);
             if parsed.is_none() {
-                log::warn!("shadows: SHADOWS_BENCH_SIZE isn't WIDTHxHEIGHT: {size:?}");
+                eprintln!("shadows: SHADOWS_BENCH_SIZE isn't WIDTHxHEIGHT: {size:?}");
             }
             parsed
         });
@@ -154,6 +158,19 @@ impl Bench {
         }
     }
 
+    /// Returns whether a viewpoint is being measured at `now`, past its
+    /// warm-up.
+    pub(crate) fn is_measuring(&self, now: Instant) -> bool {
+        self.current.as_ref().is_some_and(|run| now.duration_since(run.started) >= WARM_UP)
+    }
+
+    /// Returns the current viewpoint's name if its time is up at `now`, so the
+    /// next [`tick`](Self::tick) reports it and moves on.
+    pub(crate) fn finishing(&self, now: Instant) -> Option<String> {
+        let run = self.current.as_ref()?;
+        (now.duration_since(run.started) >= WARM_UP + self.hold).then(|| run.name.clone())
+    }
+
     /// Notes a draw at `now`, if it's past the current viewpoint's warm-up.
     pub(crate) fn draw(&mut self, now: Instant) {
         if let Some(run) = &mut self.current
@@ -205,8 +222,12 @@ mod tests {
         for ms in [2000, 2010, 2030] {
             bench.draw(at(ms));
         }
+        assert!(!bench.is_measuring(at(1999)) && bench.is_measuring(at(2000)));
+        assert_eq!(bench.finishing(at(2999)), None);
         assert_eq!(bench.tick(at(2999), name), Step::Wait);
+        assert_eq!(bench.finishing(at(3000)).as_deref(), Some("1-view0"));
         assert_eq!(bench.tick(at(3000), name), Step::Jump(1));
+        assert!(!bench.is_measuring(at(3000)), "the next viewpoint isn't warmed up");
         assert_eq!(bench.tick(at(6000), name), Step::Done);
     }
 

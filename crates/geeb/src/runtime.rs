@@ -17,6 +17,7 @@
 
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
+use crate::jobs::{CartJobs, JobContext};
 use geeb_core_files::{Files, FilesIdentity};
 use winit::{
     application::ApplicationHandler,
@@ -136,6 +137,10 @@ pub(crate) struct Runtime<T: Cart> {
     /// reports of it.
     grab: PointerGrab,
 
+    /// The cart's jobs. Declared before the files, so it drops first: the
+    /// native workers stop before the files they lend jobs go.
+    jobs: CartJobs,
+
     /// The cart's files, which every callback reaches through its context,
     /// and which write captures.
     files: Files,
@@ -194,6 +199,7 @@ impl<T: Cart + 'static> Runtime<T> {
                 return Ok(());
             }
         };
+        let jobs = CartJobs::new("geeb", config.jobs, JobContext::new(&files));
 
         #[cfg_attr(not(feature = "diagnostics"), expect(unused_mut, reason = "only a script changes the manager"))]
         let mut input_manager = InputManager::default();
@@ -217,7 +223,7 @@ impl<T: Cart + 'static> Runtime<T> {
         let display = Box::new(event_loop.owned_display_handle());
 
         #[cfg_attr(not(feature = "diagnostics"), expect(unused_mut, reason = "only diagnostics fix the dt"))]
-        let mut cart = CartEngine::new(cart, config.min_dt, config.max_dt, config.framebuffer);
+        let mut cart = CartEngine::new(cart, config.timing.min_dt, config.timing.max_dt, config.graphics.framebuffer);
 
         #[cfg(feature = "diagnostics")]
         cart.set_fixed_dt(diagnostics::requested_fixed_dt());
@@ -241,17 +247,18 @@ impl<T: Cart + 'static> Runtime<T> {
             proxy,
 
             mailbox: WgpuMailbox::new(),
-            wgpu: WgpuCtx::new(display, config.presentation),
+            wgpu: WgpuCtx::new(display, config.graphics.presentation, config.graphics.features),
             window_settings: config.window,
             window: None,
 
             frame_timing: FrameTiming::default(),
-            perf_mon: PerfMon::new(config.period_frame_time_avg),
+            perf_mon: PerfMon::new(config.timing.period_frame_time_avg),
             last_present: None,
 
             grab: PointerGrab::default(),
 
             files,
+            jobs,
 
             #[cfg(feature = "capture")]
             captures: Vec::new(),
@@ -410,15 +417,16 @@ impl<T: Cart + 'static> Runtime<T> {
             // to a held key; for a key the mapping doesn't hold, either one
             // stands in for a press that never arrived:
             // - X11 and Windows can send a synthetic press for each key held
-            //   through a refocus, so the key is pressed again as focus
-            //   returns. X11 doesn't always send it; without it, the key
-            //   reads as up until pressed again.
+            //   through a refocus. It arrives before the grab can be back,
+            //   so the mapping drops it, and the key reads as up until its
+            //   next repeat or press.
             // - On X11, the first autorepeat after a refocus arrives without
             //   the repeat flag, so filtering repeats couldn't drop it anyway.
             // - Wayland sends nothing for a key held through a refocus, not
             //   even repeats, so the key reads as up until pressed again.
             WindowEvent::KeyboardInput {
                 device_id: _,
+                event_time: _,
                 event: KeyEvent { physical_key: PhysicalKey::Code(key), state, .. },
                 is_synthetic: _,
             } => {
@@ -442,6 +450,7 @@ impl<T: Cart + 'static> Runtime<T> {
             // aren't handled.
             WindowEvent::PointerButton {
                 device_id: _,
+                event_time: _,
                 state,
                 position: _,
                 primary: true,
@@ -535,7 +544,15 @@ impl<T: Cart + 'static> Runtime<T> {
             let size = w.surface_size();
             (size.width, size.height)
         });
-        match self.cart.init(gpu, surface, &self.perf_mon, &self.frame_timing, &mut self.input_manager, &self.files) {
+        match self.cart.init(
+            gpu,
+            surface,
+            &self.perf_mon,
+            &self.frame_timing,
+            &mut self.input_manager,
+            &self.files,
+            &mut self.jobs,
+        ) {
             Ok(requests) => {
                 self.handle_requests(event_loop, requests);
                 self.input_manager.mark_ready();
@@ -545,16 +562,12 @@ impl<T: Cart + 'static> Runtime<T> {
     }
 
     /// Applies the requests the cart made during one callback.
-    #[cfg_attr(
-        not(feature = "diagnostics"),
-        expect(clippy::unused_self, reason = "only the diagnostics feature's requests need the runtime")
-    )]
     fn handle_requests(&mut self, event_loop: &dyn ActiveEventLoop, requests: Requests) {
         for request in requests.into_iter() {
             match request {
                 RequestEvent::Exit => event_loop.exit(),
-                RequestEvent::ChangeRightStickMode(player, mode) => {
-                    self.input_manager.set_stick_mode(player, mode);
+                RequestEvent::ChangeRightStickMode(mode, player) => {
+                    self.input_manager.set_stick_mode(mode, player);
                 }
                 RequestEvent::SetFramebufferSizing(sizing) => {
                     self.cart.set_framebuffer_sizing(sizing);

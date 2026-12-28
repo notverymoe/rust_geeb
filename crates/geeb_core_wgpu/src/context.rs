@@ -17,7 +17,7 @@ use std::num::NonZeroU32;
 use crate::{
     PresentSettings,
     gpu::{GpuState, create_instance},
-    settings::clamp_maximum_frame_latency_to_guaranteed_range,
+    settings::{FeatureSettings, clamp_maximum_frame_latency_to_guaranteed_range},
 };
 
 mod acquire;
@@ -84,6 +84,9 @@ pub struct WgpuCtx {
     /// The cart's presentation settings, used whenever a surface is configured.
     settings: PresentSettings,
 
+    /// The features the cart asked for, used when the device is requested.
+    features: FeatureSettings,
+
     /// Whether a resize has arrived for the configured surface since it was
     /// last configured. [`resized`](Self::resized) sets it, and the next
     /// [`acquire`](Self::acquire) applies the size and clears it, so several
@@ -123,9 +126,14 @@ impl WgpuCtx {
     /// Creates the context with no surface and no GPU.
     ///
     /// `display` is the event loop's display handle, which the instance is
-    /// created with. Nothing is requested until the first surface is available.
+    /// created with. `settings` apply to every surface, and `features` to the
+    /// device. Nothing is requested until the first surface is available.
     #[must_use]
-    pub fn new(display: Box<dyn wgpu::wgt::WgpuHasDisplayHandle>, settings: PresentSettings) -> Self {
+    pub fn new(
+        display: Box<dyn wgpu::wgt::WgpuHasDisplayHandle>,
+        settings: PresentSettings,
+        features: FeatureSettings,
+    ) -> Self {
         let instance = create_instance(display);
         Self {
             instance,
@@ -136,6 +144,7 @@ impl WgpuCtx {
             surface: SurfaceSlot::None,
             size: None,
             settings,
+            features,
         }
     }
 }

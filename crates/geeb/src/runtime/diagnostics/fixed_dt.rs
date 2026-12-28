@@ -36,16 +36,21 @@ pub(crate) fn game_dt(
 ) -> Option<Duration> {
     let dt = measured.map(|dt| fixed.unwrap_or(dt));
     if let Some(dt) = dt {
-        *game_time += dt;
+        // A very slow rate's ticks add up quickly.
+        *game_time = game_time.saturating_add(dt);
     }
     dt
 }
 
 /// Returns the `dt` of a rate of `raw` hertz, or `None` if `raw` isn't a
-/// positive, finite number.
+/// positive, finite number, or its period is too long or short for a
+/// `Duration`.
 fn parse_fixed_hz(raw: &str) -> Option<Duration> {
     let hz: f64 = raw.trim().parse().ok()?;
-    (hz.is_finite() && hz > 0.0).then(|| Duration::from_secs_f64(hz.recip()))
+    if !hz.is_finite() || hz <= 0.0 {
+        return None;
+    }
+    Duration::try_from_secs_f64(hz.recip()).ok().filter(|dt| !dt.is_zero())
 }
 
 #[cfg(test)]
@@ -59,8 +64,8 @@ mod tests {
     }
 
     #[test]
-    fn anything_but_a_positive_finite_rate_is_rejected() {
-        for raw in ["0", "-60", "inf", "NaN", "sixty", ""] {
+    fn anything_but_a_usable_positive_rate_is_rejected() {
+        for raw in ["0", "-60", "inf", "NaN", "sixty", "", "1e-30", "1e-320", "1e30"] {
             assert_eq!(parse_fixed_hz(raw), None, "{raw:?}");
         }
     }

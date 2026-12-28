@@ -3,7 +3,7 @@
 //! These carry results from async work and wgpu callbacks back to the event
 //! loop. The sender stores the value and calls
 //! [`EventLoopProxy::wake_up`], and the runtime checks its mailboxes at the
-//! start of every handler.
+//! start of every handler that runs cart code.
 
 use std::sync::{Arc, Mutex, PoisonError};
 

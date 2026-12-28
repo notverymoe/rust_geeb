@@ -4,7 +4,7 @@
 
 ## Motivation
 
-GEEB now reads several variables: log levels, a fixed `dt`, the input script, the frame-time log and the capture directory. They're described in [loop.md](../design/loop.md) ("Errors and logging", "Scripted runs", "Debug aids" and "Frame capture"), but nothing at the command line says which exist, and some only exist with a feature.
+GEEB now reads several variables: log levels, a fixed `dt`, the input script, the frame-time log, and the data, save and capture directories. They're described in [loop.md](../design/loop.md) ("Errors and logging", "Scripted runs", "Debug aids" and "Frame capture") and [files.md](../design/files.md) ("Where the files live"), but nothing at the command line says which exist, and some only exist with a feature.
 
 ## Proposal
 

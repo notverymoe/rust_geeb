@@ -62,7 +62,7 @@
 //! | `interval_us` | `acquired_us` minus the previous drawing run's. |
 //! | `wait_us` | `acquired_us` minus `present_called_us`: how long the loop waited on the display or the GPU (hitch compensation's wait). |
 //! | `cart_us` | How long the cart's own callbacks took, busy-waits included. |
-//! | `event` | The disruption this run carried, if any: `slow:1.60` (one frame of 1.6 typical intervals), `spread:1.25x3:2/3` (the second of three frames of 1.25), `block:70ms`. |
+//! | `event` | The disruption this run carried, if any: `slow:1.60` (one frame of 1.6 typical intervals), `spread:1.25x3:2/3` (the second of three frames of 1.25), `block:73ms`. |
 //! | `timeline_ms` | Web only: `document.timeline.currentTime` during the run. |
 //! | `raf_ms` | Web only: the timestamp the cart's own `requestAnimationFrame` callback received for this frame. |
 //! | `typical_us` | The typical interval before this run. |
@@ -114,7 +114,7 @@ mod square;
 
 use geeb::{
     Cart, CartCtx, PreparedCart,
-    config::{CartConfig, PresentSettings, WindowSettings},
+    config::{CartConfig, GraphicsSettings, PresentSettings, TimingSettings, WindowSettings},
     diagnostics::{FrameCheckpoints, FrameTiming},
     geeb_main,
     time::{Duration, Instant},
@@ -276,10 +276,11 @@ impl Cart for TimingCart {
         PreparedCart {
             init: Box::new(|init| Ok(Self::new(init))),
             config: CartConfig {
-                min_dt: MIN_DT,
-                max_dt: MAX_DT,
-                period_frame_time_avg: AVERAGE_PERIOD,
-                presentation: PresentSettings { maximum_frame_latency: FRAME_LATENCY },
+                timing: TimingSettings { min_dt: MIN_DT, max_dt: MAX_DT, period_frame_time_avg: AVERAGE_PERIOD },
+                graphics: GraphicsSettings {
+                    presentation: PresentSettings { maximum_frame_latency: FRAME_LATENCY },
+                    ..GraphicsSettings::default()
+                },
                 window: WindowSettings {
                     title: "GEEB timing".to_owned(),
                     fullscreen: FULLSCREEN,
