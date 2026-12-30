@@ -386,85 +386,46 @@ impl MouseEvent {
 mod tests {
     use super::*;
 
-    /// The pad buttons a player presses to get back into the game.
-    const GRABBING_PAD_BUTTONS: [GamepadInput; 14] = [
-        GamepadInput::ActionSouth,
-        GamepadInput::ActionEast,
-        GamepadInput::ActionNorth,
-        GamepadInput::ActionWest,
-        GamepadInput::ActionC,
-        GamepadInput::ActionZ,
-        GamepadInput::Select,
-        GamepadInput::Start,
-        GamepadInput::LeftThumb,
-        GamepadInput::RightThumb,
-        GamepadInput::DPadUp,
-        GamepadInput::DPadDown,
-        GamepadInput::DPadLeft,
-        GamepadInput::DPadRight,
-    ];
-
-    /// The mouse's buttons.
-    const MOUSE_BUTTONS: [MouseInput; 5] =
-        [MouseInput::Left, MouseInput::Middle, MouseInput::Right, MouseInput::Back, MouseInput::Forward];
-
     fn pad(source: GamepadInput, state: f64) -> BackendEvent {
         BackendEvent::gamepad_input(source, state, GamepadId::new(0))
     }
 
+    /// The pad's face, menu and stick buttons and d-pad, and the mouse's
+    /// buttons, are what a player presses to get back into the game.
     #[test]
-    fn pad_button_presses_want_the_grab_and_releases_do_not() {
-        for button in GRABBING_PAD_BUTTONS {
+    fn button_presses_want_the_grab_and_releases_do_not() {
+        use GamepadInput::{
+            ActionC, ActionEast, ActionNorth, ActionSouth, ActionWest, ActionZ, DPadDown, DPadLeft, DPadRight, DPadUp,
+            LeftThumb, RightThumb, Select, Start,
+        };
+        let face = [ActionSouth, ActionEast, ActionNorth, ActionWest, ActionC, ActionZ];
+        let rest = [Select, Start, LeftThumb, RightThumb, DPadUp, DPadDown, DPadLeft, DPadRight];
+        for button in face.into_iter().chain(rest) {
             assert!(pad(button, 1.0).wants_grab(), "{button:?} pressed");
             assert!(!pad(button, 0.0).wants_grab(), "{button:?} released");
         }
-    }
-
-    #[test]
-    fn easily_bumped_and_owned_pad_inputs_never_want_the_grab() {
-        let never = [
-            GamepadInput::LeftShoulder,
-            GamepadInput::RightShoulder,
-            GamepadInput::LeftTrigger,
-            GamepadInput::RightTrigger,
-            GamepadInput::Mode,
-        ];
-        for input in never {
-            assert!(!pad(input, 1.0).wants_grab(), "{input:?} fully pressed");
-        }
-    }
-
-    #[test]
-    fn stick_motion_never_wants_the_grab() {
-        let axes =
-            [GamepadInput::LeftStickX, GamepadInput::LeftStickY, GamepadInput::RightStickX, GamepadInput::RightStickY];
-        for axis in axes {
-            for value in [-1.0, 0.3, 1.0] {
-                assert!(!pad(axis, value).wants_grab(), "{axis:?} at {value}");
-            }
-        }
-    }
-
-    #[test]
-    fn mouse_button_presses_want_the_grab_and_releases_do_not() {
-        for button in MOUSE_BUTTONS {
+        for button in [MouseInput::Left, MouseInput::Middle, MouseInput::Right, MouseInput::Back, MouseInput::Forward] {
             assert!(BackendEvent::mouse_input_key(button, true).wants_grab(), "{button:?} pressed");
             assert!(!BackendEvent::mouse_input_key(button, false).wants_grab(), "{button:?} released");
         }
     }
 
+    /// Easily bumped inputs, the system's own button, sticks and motion.
     #[test]
-    fn mouse_motion_and_scrolling_never_want_the_grab() {
-        let axes = [
-            MouseInput::MoveX,
-            MouseInput::MoveY,
-            MouseInput::ScrollLinesX,
-            MouseInput::ScrollLinesY,
-            MouseInput::ScrollPixelsX,
-            MouseInput::ScrollPixelsY,
-        ];
-        for axis in axes {
-            for value in [-120.0, -1.0, 1.0, 120.0] {
+    fn other_inputs_never_want_the_grab() {
+        use GamepadInput::{
+            LeftShoulder, LeftStickX, LeftStickY, LeftTrigger, Mode, RightShoulder, RightStickX, RightStickY,
+            RightTrigger,
+        };
+        use MouseInput::{MoveX, MoveY, ScrollLinesX, ScrollLinesY, ScrollPixelsX, ScrollPixelsY};
+        for value in [-120.0, -1.0, 0.3, 1.0, 120.0] {
+            for input in [LeftShoulder, RightShoulder, LeftTrigger, RightTrigger, Mode] {
+                assert!(!pad(input, value).wants_grab(), "{input:?} at {value}");
+            }
+            for axis in [LeftStickX, LeftStickY, RightStickX, RightStickY] {
+                assert!(!pad(axis, value).wants_grab(), "{axis:?} at {value}");
+            }
+            for axis in [MoveX, MoveY, ScrollLinesX, ScrollLinesY, ScrollPixelsX, ScrollPixelsY] {
                 assert!(!BackendEvent::mouse_input(axis, value).wants_grab(), "{axis:?} by {value}");
             }
         }

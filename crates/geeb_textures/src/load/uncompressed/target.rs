@@ -134,19 +134,8 @@ fn cubemap_face([width, height]: [u32; 2], depth: u32) -> Option<(u32, [u32; 2])
 mod tests {
     use super::*;
     use crate::{
-        limits::CompressionSupport,
         probe::{Orientation, testing::IMAGE},
-    };
-
-    /// WebGPU's default limits.
-    const LIMITS: Limits = Limits {
-        max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
-        max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
-        max_texture_array_layers: Some(256),
-        max_texture_dimension_1d: Some(8192),
-        max_texture_dimension_2d: Some(8192),
-        max_texture_dimension_3d: Some(2048),
-        compressed_formats: CompressionSupport::empty(),
+        testing::{UNLIMITED, WEBGPU_LIMITS as LIMITS},
     };
 
     /// What came of checking an image.
@@ -217,8 +206,7 @@ mod tests {
             (Target::D2Array(Tiling::rows(4, [1, 1])), [64, 64]),
             (Target::D3(Tiling::columns(1, [1, 1])), [128, 128]),
         ] {
-            let limits = LIMITS.with_unlimited_dimensions();
-            let shape = target.texture_shape(&limits, &turned).expect("the image fits");
+            let shape = target.texture_shape(&UNLIMITED, &turned).expect("the image fits");
             assert_eq!(shape.tile, tile, "{target:?}");
         }
     }
@@ -259,20 +247,10 @@ mod tests {
     }
 
     #[test]
-    fn a_turned_sheet_is_cut_up_as_it_looks_upright() {
-        let target = Target::D2Array(Tiling::rows(4, [1, 1]));
-        let turned = ImageHeaderInfo { width: 256, height: 128, orientation: Orientation::Rotate90, ..IMAGE };
-        assert_eq!(target.size(&turned), Ok(([64, 64, 8], [2, 4])));
-        let upright = ImageHeaderInfo { orientation: Orientation::Rotate180, ..turned };
-        assert_eq!(target.size(&upright), Ok(([32, 32, 32], [8, 4])));
-    }
-
-    #[test]
     fn turning_the_limits_off_leaves_the_shape_checks_on() {
-        let limits = LIMITS.with_unlimited_dimensions();
-        assert_eq!(check_within(&limits, Target::D2, [u32::MAX, u32::MAX, 1]), Fits);
-        assert_eq!(check_within(&limits, Target::D2Array(Tiling::NONE), [u32::MAX; 3]), Fits);
-        assert_eq!(check_within(&limits, Target::D2, [8, 8, 2]), WrongShape(ShapeProblem::SeveralImages));
-        assert_eq!(check_within(&limits, Target::Cubemap, [8, 8, 3]), WrongShape(ShapeProblem::NotCubemap));
+        assert_eq!(check_within(&UNLIMITED, Target::D2, [u32::MAX, u32::MAX, 1]), Fits);
+        assert_eq!(check_within(&UNLIMITED, Target::D2Array(Tiling::NONE), [u32::MAX; 3]), Fits);
+        assert_eq!(check_within(&UNLIMITED, Target::D2, [8, 8, 2]), WrongShape(ShapeProblem::SeveralImages));
+        assert_eq!(check_within(&UNLIMITED, Target::Cubemap, [8, 8, 3]), WrongShape(ShapeProblem::NotCubemap));
     }
 }

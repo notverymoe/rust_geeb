@@ -225,9 +225,12 @@ fn set(file: &mut [u8], start: usize, value: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ktx2::{
-        probe::probe,
-        testing::{ETC1S, File, RGBA8},
+    use crate::{
+        ktx2::{
+            probe::probe,
+            testing::{ETC1S, File, RGBA8},
+        },
+        testing::basis_file,
     };
 
     /// Returns a test file's start.
@@ -237,15 +240,15 @@ mod tests {
 
     /// The Basis test files that load.
     const FILES: [&[u8]; 9] = [
-        include_bytes!("../../test_data/basis/etc1s-alpha.ktx2"),
-        include_bytes!("../../test_data/basis/etc1s-array.ktx2"),
-        include_bytes!("../../test_data/basis/etc1s-cube.ktx2"),
-        include_bytes!("../../test_data/basis/etc1s-cube-array.ktx2"),
-        include_bytes!("../../test_data/basis/uastc-alpha.ktx2"),
-        include_bytes!("../../test_data/basis/uastc-cube-array.ktx2"),
-        include_bytes!("../../test_data/basis/uastc-hdr.ktx2"),
-        include_bytes!("../../test_data/basis/uastc-tall.ktx2"),
-        include_bytes!("../../test_data/basis/uastc-unpacked.ktx2"),
+        basis_file!("etc1s-alpha.ktx2"),
+        basis_file!("etc1s-array.ktx2"),
+        basis_file!("etc1s-cube.ktx2"),
+        basis_file!("etc1s-cube-array.ktx2"),
+        basis_file!("uastc-alpha.ktx2"),
+        basis_file!("uastc-cube-array.ktx2"),
+        basis_file!("uastc-hdr.ktx2"),
+        basis_file!("uastc-tall.ktx2"),
+        basis_file!("uastc-unpacked.ktx2"),
     ];
 
     #[test]
@@ -267,7 +270,7 @@ mod tests {
     #[test]
     fn a_probe_of_the_start_finds_what_one_of_the_file_does() {
         let is_animated = |file: &[u8]| start(file).and_then(|start| start.probe()).map(|header| header.is_animated);
-        assert!(is_animated(include_bytes!("../../test_data/basis/reject-video.ktx2")).is_ok_and(|animated| animated));
+        assert!(is_animated(basis_file!("reject-video.ktx2")).is_ok_and(|animated| animated));
         // A level of the wrong size, too many levels, a cubemap that isn't square, and a volume of Basis.
         for file in [
             File { short_level: Some(1), levels: 2, ..RGBA8 },

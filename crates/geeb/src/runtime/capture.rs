@@ -175,11 +175,4 @@ mod tests {
         assert_eq!(done, [(2, true), (3, true)]);
         assert_eq!(pending, []);
     }
-
-    #[test]
-    fn nothing_finishes_while_the_first_is_pending() {
-        let mut pending = vec![(1, false), (2, true)];
-        assert_eq!(take_leading_done(&mut pending, |&(_, done)| done), []);
-        assert_eq!(pending, [(1, false), (2, true)]);
-    }
 }

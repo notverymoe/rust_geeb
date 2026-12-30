@@ -134,23 +134,22 @@ fn prepare_pipeline<R: BufRead + Seek>(
 
 #[cfg(test)]
 mod tests {
-    use std::{io::Cursor, pin::pin};
+    use std::io::Cursor;
 
-    use geeb_core_files::poll_once;
     use half::f16;
+    use png::{BitDepth, ColorType};
 
     use super::*;
     use crate::{
         load::{TexMapR, TexMapRgba},
         probe::Orientation,
+        testing::{self, finish, png_with},
     };
 
     const R8: Format = Format::R8Unorm(TexMapR::R);
 
     #[test]
     fn an_image_has_the_same_most_bytes_on_every_platform() {
-        use png::{BitDepth, ColorType};
-
         // The bytes are a pixel's once it's unpacked: at least 8 bits a channel, a palette's colours rather than its
         // indices, and an alpha channel if there's a transparent colour.
         for (color, depth, has_trns, pixel_bytes) in [
@@ -197,33 +196,25 @@ mod tests {
 
     /// Decodes a flat, upright file of this size.
     fn decoded(file: &[u8], format: Format, size: [u32; 2]) -> Result<Vec<u8>, ImageError> {
-        let mut texture = vec![0; (size[0] * size[1] * format.pixel_bytes()) as usize];
-        let placement = Placement::new(Orientation::Upright, size, size, 1, format.pixel_bytes());
-        {
-            let mut decode = pin!(decode(&mut texture, Cursor::new(file), format, placement, 0));
-            // It yields whenever its time is up.
-            loop {
-                if let Some(result) = poll_once(decode.as_mut()) {
-                    break result?;
-                }
-            }
-        }
-        Ok(texture)
+        testing::decoded(size, format, async |texture, placement| {
+            decode(texture, Cursor::new(file), format, placement, 0).await
+        })
     }
 
     /// Returns a file with these rows of packed pixels.
-    fn file(size: [u32; 2], color: png::ColorType, depth: png::BitDepth, rows: &[u8]) -> Vec<u8> {
-        let mut file = Vec::new();
-        let mut encoder = png::Encoder::new(&mut file, size[0], size[1]);
-        encoder.set_color(color);
-        encoder.set_depth(depth);
-        if color == png::ColorType::Indexed {
-            encoder.set_palette(vec![10, 20, 30, 40, 50, 60]);
-        }
-        let mut writer = encoder.write_header().expect("the settings are valid");
-        writer.write_image_data(rows).expect("the pixels fit");
-        writer.finish().expect("the file is written");
-        file
+    fn file(size: [u32; 2], color: ColorType, depth: BitDepth, rows: &[u8]) -> Vec<u8> {
+        png_with(
+            size,
+            color,
+            depth,
+            rows,
+            |encoder| {
+                if color == ColorType::Indexed {
+                    encoder.set_palette(vec![10, 20, 30, 40, 50, 60]);
+                }
+            },
+            &[],
+        )
     }
 
     /// Returns an interlaced 8-bit grey file, which `png` can't write. Each pixel is 16 times its row plus its column.
@@ -280,17 +271,17 @@ mod tests {
     #[test]
     fn fewer_than_8_bits_and_palettes_are_expanded() {
         // The pixels 1, 0, 1 in the top bits of a byte.
-        let bits = file([3, 1], png::ColorType::Grayscale, png::BitDepth::One, &[0b1010_0000]);
+        let bits = file([3, 1], ColorType::Grayscale, BitDepth::One, &[0b1010_0000]);
         assert_eq!(decoded(&bits, R8, [3, 1]).expect("the file is valid"), [255, 0, 255]);
 
-        let palette = file([3, 1], png::ColorType::Indexed, png::BitDepth::One, &[0b1010_0000]);
+        let palette = file([3, 1], ColorType::Indexed, BitDepth::One, &[0b1010_0000]);
         let rgba = decoded(&palette, Format::Rgba8Unorm(TexMapRgba::RGBA), [3, 1]).expect("the file is valid");
         assert_eq!(rgba, [40, 50, 60, 255, 10, 20, 30, 255, 40, 50, 60, 255]);
     }
 
     #[test]
     fn sixteen_bits_become_floats() {
-        let deep = file([2, 1], png::ColorType::Grayscale, png::BitDepth::Sixteen, &[0x80, 0, 0xFF, 0xFF]);
+        let deep = file([2, 1], ColorType::Grayscale, BitDepth::Sixteen, &[0x80, 0, 0xFF, 0xFF]);
         let halves = decoded(&deep, Format::R16Float(TexMapR::R), [2, 1]).expect("the file is valid");
         let expected = [f16::from_f32(32768.0 / 65535.0), f16::ONE].map(f16::to_le_bytes).concat();
         assert_eq!(halves, expected);
@@ -302,14 +293,11 @@ mod tests {
         let first = |file: &[u8], orientation| {
             let mut texture = vec![0; 8 * 8];
             let placement = Placement::new(orientation, [8, 16], [8, 8], 1, 1);
-            {
-                let mut decode = pin!(decode(&mut texture, Cursor::new(file), R8, placement, 0));
-                while poll_once(decode.as_mut()).map(|result| result.expect("the file is valid")).is_none() {}
-            }
+            finish(decode(&mut texture, Cursor::new(file), R8, placement, 0)).expect("the file is valid");
             texture
         };
         let pixels: Vec<u8> = (0..16).flat_map(|row| (0..8).map(move |column| row * 16 + column)).collect();
-        let flat = file([8, 16], png::ColorType::Grayscale, png::BitDepth::Eight, &pixels);
+        let flat = file([8, 16], ColorType::Grayscale, BitDepth::Eight, &pixels);
         for file in [flat, interlaced([8, 16])] {
             assert_eq!(first(&file, Orientation::Upright), pixels[..64]);
             // Upside down, the first tile is the last one stored.
@@ -321,7 +309,7 @@ mod tests {
     #[test]
     fn a_file_that_ends_early_is_an_error() {
         let pixels: Vec<u8> = (0..64 * 64_u32).map(|index| (index * index / 7) as u8).collect();
-        let mut file = file([64, 64], png::ColorType::Grayscale, png::BitDepth::Eight, &pixels);
+        let mut file = file([64, 64], ColorType::Grayscale, BitDepth::Eight, &pixels);
         file.truncate(file.len() / 2);
         assert!(matches!(decoded(&file, R8, [64, 64]), Err(ImageError::Malformed(_))));
     }

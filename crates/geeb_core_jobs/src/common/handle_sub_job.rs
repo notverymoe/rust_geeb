@@ -75,7 +75,7 @@ mod tests {
     use super::*;
     use crate::{
         Jobs, JobsSettings,
-        common::testing::{DropSignal, TIMEOUT, task},
+        common::testing::{DropSignal, TIMEOUT, pend_with, task},
         yield_if_due,
     };
 
@@ -147,15 +147,8 @@ mod tests {
         let (sender, dropped) = mpsc::channel();
         let (spawned, has_spawned) = mpsc::channel();
         let handle = jobs.spawn(move |ctx| async move {
-            let sub_jobs: Vec<_> = (0..3)
-                .map(|_| {
-                    let signal = DropSignal(sender.clone());
-                    ctx.spawn(move |_| async move {
-                        let _signal = signal;
-                        std::future::pending::<()>().await;
-                    })
-                })
-                .collect();
+            let signals = [(); 3].map(|()| DropSignal(sender.clone()));
+            let sub_jobs = signals.map(|signal| ctx.spawn(move |_| pend_with(signal)));
             let _ = spawned.send(());
             join_all(sub_jobs).await;
         });

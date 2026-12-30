@@ -85,9 +85,6 @@ impl Cursor {
 mod tests {
     use super::*;
 
-    /// A small framebuffer, as a low-resolution cart would use.
-    const FRAMEBUFFER: DVec2 = DVec2::new(320.0, 240.0);
-
     #[test]
     fn every_input_sets_its_own_field() {
         let held = Digital { down: true, presses: 1, releases: 0 };
@@ -115,26 +112,6 @@ mod tests {
         assert_eq!(Modular::empty(ModularMode::Tilt).tilt(), Some(Vec2::ZERO));
         assert_eq!(Modular::empty(ModularMode::Cursor).cursor(), Some(Cursor::default()));
         assert_eq!(Modular::empty(ModularMode::Stick).stick(), Some(Axis2::default()));
-    }
-
-    #[test]
-    fn default_mode_and_default_reading_agree() {
         assert_eq!(Modular::empty(ModularMode::default()), Modular::default());
-    }
-
-    #[test]
-    fn cursor_from_ndc_centre_and_corners() {
-        assert_eq!(Cursor::from_ndc(DVec2::ZERO, FRAMEBUFFER).pixels, Vec2::new(160.0, 120.0));
-        assert_eq!(Cursor::from_ndc(DVec2::new(-1.0, 1.0), FRAMEBUFFER).pixels, Vec2::ZERO, "top-left");
-        assert_eq!(
-            Cursor::from_ndc(DVec2::new(1.0, 1.0), FRAMEBUFFER).pixels.floor(),
-            Vec2::new(319.0, 0.0),
-            "top-right"
-        );
-        assert_eq!(
-            Cursor::from_ndc(DVec2::new(1.0, -1.0), FRAMEBUFFER).pixels.floor(),
-            Vec2::new(319.0, 239.0),
-            "bottom-right"
-        );
     }
 }

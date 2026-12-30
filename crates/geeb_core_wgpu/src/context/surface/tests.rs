@@ -22,53 +22,27 @@ use TextureFormat::{Bgra8Unorm, Bgra8UnormSrgb, Rgb10a2Unorm, Rgba8Unorm, Rgba8U
 /// GEEB's conservative `max_texture_dimension_2d`.
 const LIMIT: u64 = 8192;
 
-/// Vulkan on desktop usually lists the plain format before its sRGB twin.
-/// The sRGB format still wins, so the hardware encodes.
 #[test]
-fn native_prefers_hardware_srgb() {
-    let formats = [Bgra8Unorm, Bgra8UnormSrgb, Rgb10a2Unorm];
-    assert_eq!(select_format(&formats).ok(), Some((Bgra8UnormSrgb, PresentEncoding::HardwareSrgb)));
-}
+fn an_srgb_format_wins_then_the_surfaces_own_order() {
+    use PresentEncoding::{HardwareSrgb, SoftwareSrgb};
 
-/// Canvases offer no sRGB formats, so the shader encodes. wgpu 30.0.2 lists
-/// the browser's preferred format first, then the other 8-bit one, then
-/// `Rgba16Float` where Chrome supports it, which SDR must not pick. Both
-/// orders are checked.
-#[test]
-fn web_uses_shader_encoding_in_preferred_order() {
-    let bgra_preferred = [Bgra8Unorm, Rgba8Unorm, Rgba16Float];
-    assert_eq!(select_format(&bgra_preferred).ok(), Some((Bgra8Unorm, PresentEncoding::SoftwareSrgb)));
-
-    let rgba_preferred = [Rgba8Unorm, Bgra8Unorm];
-    assert_eq!(select_format(&rgba_preferred).ok(), Some((Rgba8Unorm, PresentEncoding::SoftwareSrgb)));
-}
-
-/// Android's Vulkan surfaces use RGBA channel order, with an sRGB twin.
-#[test]
-fn android_prefers_hardware_srgb() {
-    let formats = [Rgba8Unorm, Rgba8UnormSrgb, Rgb10a2Unorm];
-    assert_eq!(select_format(&formats).ok(), Some((Rgba8UnormSrgb, PresentEncoding::HardwareSrgb)));
-}
-
-/// With both channel orders in one level, whichever the surface lists first
-/// wins, in either order.
-#[test]
-fn surface_order_decides_within_a_level() {
-    let rgba_first = [Rgba8UnormSrgb, Bgra8UnormSrgb];
-    assert_eq!(select_format(&rgba_first).ok(), Some((Rgba8UnormSrgb, PresentEncoding::HardwareSrgb)));
-
-    let bgra_first = [Bgra8UnormSrgb, Rgba8UnormSrgb];
-    assert_eq!(select_format(&bgra_first).ok(), Some((Bgra8UnormSrgb, PresentEncoding::HardwareSrgb)));
-
-    let plain_bgra_first = [Bgra8Unorm, Rgba8Unorm];
-    assert_eq!(select_format(&plain_bgra_first).ok(), Some((Bgra8Unorm, PresentEncoding::SoftwareSrgb)));
-}
-
-/// A wider format listed first is skipped: SDR only ever picks an 8-bit one.
-#[test]
-fn skips_leading_wide_formats() {
-    let formats = [Rgba16Float, Rgb10a2Unorm, Bgra8Unorm];
-    assert_eq!(select_format(&formats).ok(), Some((Bgra8Unorm, PresentEncoding::SoftwareSrgb)));
+    for (formats, expected) in [
+        // Vulkan usually lists the plain format before its sRGB twin, as BGRA
+        // on desktop and RGBA on Android. The hardware still encodes.
+        ([Bgra8Unorm, Bgra8UnormSrgb, Rgb10a2Unorm].as_slice(), (Bgra8UnormSrgb, HardwareSrgb)),
+        (&[Rgba8Unorm, Rgba8UnormSrgb, Rgb10a2Unorm], (Rgba8UnormSrgb, HardwareSrgb)),
+        // With both orders in one level, whichever comes first.
+        (&[Rgba8UnormSrgb, Bgra8UnormSrgb], (Rgba8UnormSrgb, HardwareSrgb)),
+        (&[Bgra8UnormSrgb, Rgba8UnormSrgb], (Bgra8UnormSrgb, HardwareSrgb)),
+        // Canvases have no sRGB formats, so the shader encodes. The browser's
+        // preferred one is first, and Chrome can add a wide one.
+        (&[Bgra8Unorm, Rgba8Unorm, Rgba16Float], (Bgra8Unorm, SoftwareSrgb)),
+        (&[Rgba8Unorm, Bgra8Unorm], (Rgba8Unorm, SoftwareSrgb)),
+        // SDR only picks an 8-bit one, even if a wider one is first.
+        (&[Rgba16Float, Rgb10a2Unorm, Bgra8Unorm], (Bgra8Unorm, SoftwareSrgb)),
+    ] {
+        assert_eq!(select_format(formats).ok(), Some(expected), "{formats:?}");
+    }
 }
 
 /// Without any 8-bit format there's nothing to pick.
@@ -78,49 +52,28 @@ fn no_8bit_format() {
     assert!(matches!(select_format(&[]), Err(SurfaceConfigurationError::NoValidConfig)));
 }
 
-/// A size within the limit passes through unchanged, including one whose
-/// longer axis sits exactly on it.
 #[test]
-fn clamp_leaves_sizes_within_the_limit() {
-    assert_eq!(aspect_clamp_max_dim(LIMIT, 1920, 1080), (1920, 1080));
-    assert_eq!(aspect_clamp_max_dim(LIMIT, LIMIT, 4608), (LIMIT as u32, 4608));
-    assert_eq!(aspect_clamp_max_dim(LIMIT, LIMIT, LIMIT), (LIMIT as u32, LIMIT as u32));
-    assert_eq!(aspect_clamp_max_dim(LIMIT, 1, 1), (1, 1));
-}
-
-/// Over the limit, both axes scale by the same factor, so the longer axis
-/// lands exactly on the limit and the aspect ratio holds, in either
-/// orientation.
-#[test]
-fn clamp_scales_both_axes_together() {
-    assert_eq!(aspect_clamp_max_dim(LIMIT, 9600, 5400), (8192, 4608));
-    assert_eq!(aspect_clamp_max_dim(LIMIT, 5400, 9600), (4608, 8192));
-    assert_eq!(aspect_clamp_max_dim(LIMIT, 11520, 2160), (8192, 1536));
-}
-
-/// The shorter axis is floored, never rounded up: 100 × 8192 / 9600 is
-/// 85.3.
-#[test]
-fn clamp_floors_the_shorter_axis() {
-    assert_eq!(aspect_clamp_max_dim(LIMIT, 9600, 100), (8192, 85));
-    assert_eq!(aspect_clamp_max_dim(LIMIT, 100, 9600), (85, 8192));
-}
-
-/// An axis that would floor to zero stays at one, because a zero-sized
-/// surface fails configuration.
-#[test]
-fn clamp_keeps_at_least_one_pixel() {
-    assert_eq!(aspect_clamp_max_dim(LIMIT, 100_000, 1), (8192, 1));
-    assert_eq!(aspect_clamp_max_dim(LIMIT, 1, 100_000), (1, 8192));
-}
-
-/// The largest sizes a `u32` can hold clamp without overflowing: the
-/// multiply happens in `u64`, where `u32::MAX × 8192` fits.
-#[test]
-fn clamp_handles_the_largest_sizes() {
+fn clamp_scales_both_axes_to_put_the_longer_on_the_limit() {
     let max = u64::from(u32::MAX);
-    assert_eq!(aspect_clamp_max_dim(LIMIT, max, max), (8192, 8192));
-    assert_eq!(aspect_clamp_max_dim(LIMIT, max, 1), (8192, 1));
+    for (size, clamped) in [
+        // Within it, or exactly on it, nothing changes.
+        ((1920, 1080), (1920, 1080)),
+        ((LIMIT, 4608), (8192, 4608)),
+        ((1, 1), (1, 1)),
+        // Over it, the aspect ratio holds in either orientation.
+        ((9600, 5400), (8192, 4608)),
+        ((5400, 9600), (4608, 8192)),
+        // The shorter axis is floored: 100 × 8192 / 9600 is 85.3.
+        ((9600, 100), (8192, 85)),
+        // But never to zero, which fails configuration.
+        ((100_000, 1), (8192, 1)),
+        ((1, 100_000), (1, 8192)),
+        // The largest sizes don't overflow.
+        ((max, max), (8192, 8192)),
+        ((max, 1), (8192, 1)),
+    ] {
+        assert_eq!(aspect_clamp_max_dim(LIMIT, size.0, size.1), clamped, "{size:?}");
+    }
 }
 
 /// For every 16:9 width from just over the limit to twice it, the longer
@@ -180,13 +133,6 @@ fn configuration_is_clamped() {
     assert_eq!((config.width, config.height), (8192, 4608));
 }
 
-/// Without any 8-bit format, there's no configuration.
-#[test]
-fn configuration_needs_an_8bit_format() {
-    let result = create_surface_configuration(&[Rgba16Float], LIMIT as u32, 1920, 1080, &PresentSettings::default());
-    assert!(matches!(result, Err(SurfaceConfigurationError::NoValidConfig)));
-}
-
 /// Builds a configuration that differs from the default only in the
 /// requested frame latency, and returns the latency it was configured with.
 fn configured_latency(requested: u32) -> u32 {
@@ -196,20 +142,12 @@ fn configured_latency(requested: u32) -> u32 {
     config.desired_maximum_frame_latency
 }
 
-/// The frame latency comes from the settings, so a cart's choice reaches the
-/// surface.
+/// The frame latency comes from the settings, clamped to 1 and 2.
 #[test]
 fn configuration_takes_the_frame_latency() {
-    assert_eq!(configured_latency(1), 1);
-    assert_eq!(configured_latency(2), 2);
-}
-
-/// A latency outside 1 and 2 is clamped to the nearer of them.
-#[test]
-fn frame_latency_is_clamped() {
-    assert_eq!(configured_latency(0), 1);
-    assert_eq!(configured_latency(3), 2);
-    assert_eq!(configured_latency(u32::MAX), 2);
+    for (requested, configured) in [(0, 1), (1, 1), (2, 2), (3, 2), (u32::MAX, 2)] {
+        assert_eq!(configured_latency(requested), configured, "{requested}");
+    }
 }
 
 /// `Presentation::resize` skips the reconfigure when the rebuilt

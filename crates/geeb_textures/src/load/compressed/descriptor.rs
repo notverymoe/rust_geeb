@@ -106,20 +106,10 @@ mod tests {
     use geeb_core_files::path::Path;
 
     use super::*;
-    use crate::limits::CompressionSupport;
-
-    const LIMITS: Limits = Limits {
-        max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
-        max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
-        max_texture_array_layers: None,
-        max_texture_dimension_1d: None,
-        max_texture_dimension_2d: None,
-        max_texture_dimension_3d: None,
-        compressed_formats: CompressionSupport::all(),
-    };
+    use crate::testing::UNLIMITED_BC;
 
     fn descriptor(source: ImageSource<'_>) -> CompressedLoadDescriptor<'_> {
-        CompressedLoadDescriptor::new(LIMITS, CompressedTarget::Cubemap, CompressedFormat::Rg, source)
+        CompressedLoadDescriptor::new(UNLIMITED_BC, CompressedTarget::Cubemap, CompressedFormat::Rg, source)
     }
 
     #[test]

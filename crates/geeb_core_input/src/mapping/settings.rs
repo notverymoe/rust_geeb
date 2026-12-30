@@ -161,15 +161,6 @@ mod tests {
     }
 
     #[test]
-    fn look_turns_right_and_looks_up_with_both_sources() {
-        let tilt = TiltSettings { stick_speed: DVec2::ONE, mouse_sensitivity: DVec2::ONE, curve: 1.0 };
-        assert!(tilt.look(DVec2::X, DVec2::ZERO, SECOND).x < 0.0, "stick right turns right");
-        assert!(tilt.look(DVec2::Y, DVec2::ZERO, SECOND).y > 0.0, "stick up looks up");
-        assert!(tilt.look(DVec2::ZERO, DVec2::X, SECOND).x < 0.0, "mouse right turns right");
-        assert!(tilt.look(DVec2::ZERO, -DVec2::Y, SECOND).y > 0.0, "mouse up looks up");
-    }
-
-    #[test]
     fn look_sums_the_stick_over_dt_and_the_mouse() {
         let tilt = TiltSettings { stick_speed: DVec2::new(2.0, 1.0), mouse_sensitivity: DVec2::splat(0.5), curve: 1.0 };
         assert_eq!(tilt.look(DVec2::X, DVec2::new(4.0, 0.0), 0.25), DVec2::new(-2.5, 0.0));

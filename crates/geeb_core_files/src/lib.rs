@@ -365,11 +365,11 @@ use web::backend::FilesWebBackend as Backend;
 pub use web::{DirBaseWeb, FilesWebSettings};
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Returns an identity with these parts.
-    fn identity(qualifier: &str, organization: &str, application: &str) -> FilesIdentity {
+    pub(crate) fn identity(qualifier: &str, organization: &str, application: &str) -> FilesIdentity {
         FilesIdentity {
             qualifier: qualifier.to_owned(),
             organization: organization.to_owned(),

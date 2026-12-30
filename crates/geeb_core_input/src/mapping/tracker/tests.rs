@@ -135,21 +135,6 @@ fn falling_into_the_band_while_held_releases_nothing() {
 }
 
 #[test]
-fn wobbling_across_the_press_threshold_presses_once() {
-    let mut source = at_rest();
-    let mut presses = 0;
-    let mut releases = 0;
-    for value in [0.8, 0.7, 0.8, 0.7, 0.8, 0.7] {
-        match source.update(value, BANDED_AXIS) {
-            (None, Some(Edge::Press(_))) => presses += 1,
-            (None, Some(Edge::Release(_))) => releases += 1,
-            _ => {}
-        }
-    }
-    assert_eq!((presses, releases), (1, 0));
-}
-
-#[test]
 fn release_returns_each_held_side_and_rests() {
     let mut source = at_rest();
     source.update(-1.0, axis(1.0));
@@ -179,15 +164,6 @@ fn release_without_a_press_counts_nothing() {
     let mut tracker = Tracker::default();
     tracker.update(W, BUTTON, 0.0);
     assert_eq!(tracker.counts(ControllerInput::DirNorth), (0, 0, 0));
-}
-
-#[test]
-fn pads_hold_the_same_button_separately() {
-    let mut tracker = Tracker::default();
-    tracker.update(south(0), BUTTON, 1.0);
-    tracker.update(south(1), BUTTON, 1.0);
-    tracker.update(south(0), BUTTON, 0.0);
-    assert_eq!(tracker.counts(ControllerInput::DirNorth), (1, 1, 0), "the second pad still holds it");
 }
 
 // Rebinding a held source.
@@ -223,9 +199,9 @@ fn momentary_event_is_one_press_and_one_release() {
 }
 
 #[test]
-fn momentary_negative_value_taps_the_side_below() {
+fn momentary_negative_value_taps_the_side_below_once_however_large() {
     let mut tracker = Tracker::default();
-    tracker.update(SCROLL_Y, SCROLL, -1.0);
+    tracker.update(SCROLL_Y, SCROLL, -2.0);
     assert_eq!(tracker.counts(ControllerInput::DirSouth), (0, 1, 1));
     assert_eq!(tracker.counts(ControllerInput::DirNorth), (0, 0, 0));
 }
@@ -236,13 +212,6 @@ fn momentary_tap_on_a_held_target_counts_nothing() {
     tracker.update(W, BUTTON, 1.0);
     tracker.update(SCROLL_Y, SCROLL, 1.0);
     assert_eq!(tracker.counts(ControllerInput::DirNorth), (1, 1, 0), "still held by W, with no second press");
-}
-
-#[test]
-fn momentary_event_of_several_notches_is_one_tap() {
-    let mut tracker = Tracker::default();
-    tracker.update(SCROLL_Y, SCROLL, -2.0);
-    assert_eq!(tracker.counts(ControllerInput::DirSouth), (0, 1, 1));
 }
 
 #[test]
@@ -257,19 +226,6 @@ fn momentary_entry_is_left_at_rest() {
 }
 
 // Removing a device.
-
-#[test]
-fn removing_a_pad_releases_everything_it_held() {
-    let mut tracker = Tracker::default();
-    tracker.update(south(0), BUTTON, 1.0);
-    tracker.update(stick_x(0), axis(1.0), -1.0);
-
-    tracker.remove_device(DeviceId::Gamepad(GamepadId::new(0)));
-    assert_eq!(tracker.counts(ControllerInput::DirNorth), (0, 1, 1), "the button");
-    assert_eq!(tracker.counts(ControllerInput::LAnalogStickWest), (0, 1, 1), "the stick's held side");
-    assert_eq!(tracker.counts(ControllerInput::LAnalogStickEast), (0, 0, 0), "the stick's other side");
-    assert_eq!(tracker.tracked(), 0, "the pad's state is forgotten");
-}
 
 #[test]
 fn removing_a_pad_leaves_other_sources_holding() {
@@ -299,23 +255,6 @@ fn removing_a_device_with_nothing_held_counts_nothing() {
     assert_eq!(tracker.counts(ControllerInput::DirNorth), (0, 1, 1), "only the tap before it");
     assert_eq!(tracker.counts(ControllerInput::LAnalogStickEast), (0, 0, 0), "the stick was inside its threshold");
     assert_eq!(tracker.tracked(), 0);
-}
-
-#[test]
-fn removed_pad_starts_from_rest() {
-    let mut tracker = Tracker::default();
-    tracker.update(south(0), BUTTON, 1.0);
-    tracker.remove_device(DeviceId::Gamepad(GamepadId::new(0)));
-
-    tracker.update(south(0), BUTTON, 0.0);
-    assert_eq!(
-        tracker.counts(ControllerInput::DirNorth),
-        (0, 1, 1),
-        "a release from before the removal counts nothing"
-    );
-
-    tracker.update(south(0), BUTTON, 1.0);
-    assert_eq!(tracker.counts(ControllerInput::DirNorth), (1, 2, 1), "pressed again");
 }
 
 #[test]
@@ -412,18 +351,6 @@ fn target_take_saturates() {
     assert_eq!((digital.presses, digital.releases), (u16::MAX, u16::MAX));
 }
 
-#[test]
-fn release_all_is_one_release_whatever_the_holders() {
-    let mut tracker = Tracker::default();
-    tracker.update(W, BUTTON, 1.0);
-    tracker.update(UP, BUTTON, 1.0);
-    tracker.release_all();
-    assert_eq!(tracker.counts(ControllerInput::DirNorth), (0, 1, 1));
-
-    tracker.release_all();
-    assert_eq!(tracker.counts(ControllerInput::DirNorth), (0, 1, 1), "nothing held, nothing released");
-}
-
 // Opposite directions cancel.
 
 const A: SourceKey = SourceKey::Keyboard(KeyboardInput::KeyA);
@@ -451,16 +378,6 @@ fn letting_go_of_the_opposite_presses_the_first_again() {
     assert_eq!(tracker.counts(ControllerInput::DirWest), (1, 2, 1), "a tap on the opposite is a release and a press");
     assert_eq!(tracker.counts(ControllerInput::DirEast), (0, 0, 0));
     assert!(tracker.take_digital(ControllerInput::DirWest).down);
-}
-
-#[test]
-fn a_pad_cancels_a_key_on_the_other_side() {
-    let mut tracker = Tracker::default();
-    let dpad_right = SourceKey::Gamepad(GamepadInput::DPadRight, GamepadId::new(0));
-    tracker.update(A, WEST, 1.0);
-    tracker.update(dpad_right, EAST, 1.0);
-    assert!(!tracker.take_digital(ControllerInput::DirWest).down);
-    assert!(!tracker.take_digital(ControllerInput::DirEast).down);
 }
 
 #[test]

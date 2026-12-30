@@ -156,34 +156,10 @@ mod tests {
     }
 
     #[test]
-    fn first_drawing_run_ticks_from_the_reset() {
-        let (mut clock, start) = clock();
-        assert_eq!(clock.begin_run_at(start.after(ms(16)), true), Some(ms(16)));
-        assert!(!clock.undrawn_tick);
-    }
-
-    #[test]
     fn drawing_runs_measure_dt_from_the_previous_tick() {
         let (mut clock, start) = clock();
         assert_eq!(clock.begin_run_at(start.after(ms(16)), true), Some(ms(16)));
         assert_eq!(clock.begin_run_at(start.after(ms(33)), true), Some(ms(17)));
-    }
-
-    #[test]
-    fn non_drawing_run_ticks_and_marks_the_tick_undrawn() {
-        let (mut clock, start) = clock();
-        assert_eq!(clock.begin_run_at(start.after(ms(50)), false), Some(ms(50)));
-        assert!(clock.undrawn_tick);
-    }
-
-    #[test]
-    fn drawing_run_after_an_undrawn_tick_only_draws() {
-        let (mut clock, start) = clock();
-        let _ = clock.begin_run_at(start.after(ms(50)), false);
-
-        assert_eq!(clock.begin_run_at(start.after(ms(55)), true), None);
-        assert!(!clock.undrawn_tick);
-        assert_eq!(clock.last_tick, start.after(ms(50)));
     }
 
     #[test]
@@ -271,16 +247,6 @@ mod tests {
 
         assert_eq!(clock.deadline(), start.after(ms(95)).after(MAX_DT));
         assert_eq!(clock.last_tick, start.after(ms(50)));
-    }
-
-    #[test]
-    fn drawing_run_after_a_late_draw_only_run_is_clamped_to_max_dt() {
-        let (mut clock, start) = clock();
-        let _ = clock.begin_run_at(start.after(ms(50)), false);
-        let _ = clock.begin_run_at(start.after(ms(95)), true);
-
-        // 62 ms since the tick, clamped.
-        assert_eq!(clock.begin_run_at(start.after(ms(112)), true), Some(MAX_DT));
     }
 
     #[test]

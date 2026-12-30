@@ -70,9 +70,8 @@ mod tests {
 
     #[test]
     fn captures_create_their_directory_and_never_overwrite() {
-        let root = std::env::temp_dir().join(format!("geeb-files-capture-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let dir = root.join("captures");
+        let root = crate::native::testing::TempDir::new(&[]);
+        let dir = root.0.join("captures");
 
         let first = write_capture(&dir, "door", "png", b"one").expect("writes the first");
         let second = write_capture(&dir, "door", "png", b"two").expect("writes the second");
@@ -80,7 +79,5 @@ mod tests {
         assert_eq!(second, dir.join("door-2.png").display().to_string());
         assert_eq!(fs::read(dir.join("door.png")).expect("reads the first"), b"one");
         assert_eq!(fs::read(dir.join("door-2.png")).expect("reads the second"), b"two");
-
-        let _ = fs::remove_dir_all(&root);
     }
 }

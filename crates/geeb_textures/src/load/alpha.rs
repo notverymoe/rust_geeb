@@ -85,8 +85,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        load::ImageSource,
         probe::{Channels, testing::IMAGE},
+        testing::empty_sources,
     };
 
     /// An image with no alpha.
@@ -110,9 +110,7 @@ mod tests {
         mapping: TexMapRgba,
         headers: &[ImageHeaderInfo],
     ) -> Result<AlphaMode, TextureLoadError> {
-        let sources = vec![ImageSource::Bytes(&[]); headers.len()];
-        let sources = ImageSources::try_new(&sources).expect("a pack has 1 to 4 images");
-        AlphaMode::resolve(required, mapping, headers, &sources)
+        AlphaMode::resolve(required, mapping, headers, &empty_sources(headers.len()))
     }
 
     /// Returns whether `result` is the error for the image at `index` having the `found` mode.

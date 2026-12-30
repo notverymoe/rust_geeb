@@ -151,11 +151,6 @@ fn resolve_native_dir(
 mod tests {
     use super::*;
 
-    /// A test cart's identity.
-    fn identity() -> FilesIdentity {
-        FilesIdentity { qualifier: "moe".to_owned(), organization: "geeb".to_owned(), application: "test".to_owned() }
-    }
-
     /// Settings whose mounts are the absolute directories `data` and `save`.
     fn absolute(data: PathBuf, save: PathBuf) -> FilesSettings {
         FilesSettings {
@@ -178,7 +173,7 @@ mod tests {
         exe_dir: &Path,
     ) -> Result<ResolvedDirs, FilesStartError> {
         let var = |name: &str| vars.iter().find(|(var, _)| *var == name).map(|(_, value)| value.as_os_str().to_owned());
-        ResolvedDirs::from_environment(&identity(), settings, var, Some(exe_dir))
+        ResolvedDirs::from_environment(&crate::tests::identity("moe", "geeb", "test"), settings, var, Some(exe_dir))
     }
 
     /// A pretend package directory and executable directory, which are never
@@ -212,6 +207,8 @@ mod tests {
             resolve(FilesSettings::default(), &[("CARGO_MANIFEST_DIR", &manifest)], &exe_dir).expect("resolves");
         assert_eq!(resolved.data, manifest.join("data/"));
         assert_eq!(resolved.save, exe_dir.join("appdata").join("test").join("save/"));
+        // The working directory is left alone.
+        assert_eq!(resolved.capture, std::env::current_dir().expect("a working directory").join("captures/"));
     }
 
     #[test]
@@ -233,14 +230,6 @@ mod tests {
             result,
             Err(FilesStartError::Unresolved { mount: "data", base: DirBaseNative::Executable, .. })
         ));
-    }
-
-    #[test]
-    fn under_cargo_the_working_directory_is_left_alone() {
-        let (manifest, exe_dir) = cargo_dirs();
-        let resolved =
-            resolve(FilesSettings::default(), &[("CARGO_MANIFEST_DIR", &manifest)], &exe_dir).expect("resolves");
-        assert_eq!(resolved.capture, std::env::current_dir().expect("a working directory").join("captures/"));
     }
 
     #[test]

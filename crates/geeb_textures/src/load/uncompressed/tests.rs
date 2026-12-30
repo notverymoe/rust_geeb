@@ -1,12 +1,10 @@
-use std::{path::PathBuf, pin::pin, time::Duration};
-
-use geeb_core_files::{DirBaseNative, FilesIdentity, FilesSettings, path::Path, poll_once};
+use geeb_core_files::path::Path;
 
 use super::*;
 use crate::{
     error::{ImageId, TextureLoadError, UnsupportedReason},
-    limits::{CompressionSupport, Limits},
     load::{ImageSource, TexMapRgba},
+    testing::{Data, UNLIMITED, finish},
 };
 
 /// Runs a load to its end.
@@ -16,34 +14,18 @@ fn run(
     mapping: TexMapRgba,
     sources: &[ImageSource<'_>],
 ) -> Result<TextureLoad, TextureLoadError> {
-    let limits = Limits {
-        max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
-        max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
-        max_texture_array_layers: None,
-        max_texture_dimension_1d: None,
-        max_texture_dimension_2d: None,
-        max_texture_dimension_3d: None,
-        compressed_formats: CompressionSupport::empty(),
-    };
-    let descriptor = TextureLoadDescriptor::try_new(limits, target, Format::Rgba8Unorm(mapping), sources)?;
-    finish(load(files, descriptor))
+    finish(load(files, TextureLoadDescriptor::try_new(UNLIMITED, target, Format::Rgba8Unorm(mapping), sources)?))
 }
 
-/// Polls a load until it's done, which takes a while where it reads files.
-fn finish<T>(load: impl Future<Output = T>) -> T {
-    let mut load = pin!(load);
-    for _ in 0..5000 {
-        if let Some(result) = poll_once(load.as_mut()) {
-            return result;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    panic!("the load never finished");
-}
-
-/// Returns the error of a load that fails before it decodes anything.
+/// Returns the error of a 2D load that fails before it decodes anything.
 fn error(files: Option<Files>, mapping: TexMapRgba, sources: &[ImageSource<'_>]) -> TextureLoadError {
     run(files, Target::D2, mapping, sources).err().expect("the load fails")
+}
+
+/// Returns why a file can't be loaded as 2D RGBA8.
+#[cfg(any(feature = "png", feature = "ktx2"))]
+fn reason(file: &[u8]) -> UnsupportedReason {
+    crate::testing::unsupported(run(None, Target::D2, TexMapRgba::RGBA, &[ImageSource::Bytes(file)])).1
 }
 
 /// Returns an 8-bit PNG whose pixels `pixel` gives by column and row, with `exif` as its metadata if it has any.
@@ -51,21 +33,12 @@ fn error(files: Option<Files>, mapping: TexMapRgba, sources: &[ImageSource<'_>])
 fn png<const N: usize>(
     [width, height]: [u32; 2],
     color: png::ColorType,
-    exif: Option<&[u8]>,
+    exif: Option<Vec<u8>>,
     pixel: impl Fn(u32, u32) -> [u8; N],
 ) -> Vec<u8> {
-    let mut file = Vec::new();
-    let mut encoder = png::Encoder::new(&mut file, width, height);
-    encoder.set_color(color);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header().expect("the settings are valid");
-    if let Some(exif) = exif {
-        writer.write_chunk(png::chunk::eXIf, exif).expect("the chunk is written");
-    }
     let pixels: Vec<u8> = (0..width * height).flat_map(|index| pixel(index % width, index / width)).collect();
-    writer.write_image_data(&pixels).expect("the pixels fit");
-    writer.finish().expect("the file is written");
-    file
+    let chunks = exif.map(|exif| (png::chunk::eXIf, exif));
+    crate::testing::png_with([width, height], color, png::BitDepth::Eight, &pixels, |_| {}, chunks.as_slice())
 }
 
 #[cfg(feature = "png")]
@@ -110,23 +83,17 @@ fn packed_pngs_load_into_every_target() {
 #[cfg(feature = "png")]
 #[test]
 fn an_animation_is_unsupported() {
-    let mut file = Vec::new();
-    let mut encoder = png::Encoder::new(&mut file, 1, 1);
-    encoder.set_animated(1, 0).expect("one frame is enough");
-    let mut writer = encoder.write_header().expect("the settings are valid");
-    writer.write_image_data(&[0]).expect("the pixels fit");
-    writer.finish().expect("the file is written");
-
-    let error = error(None, TexMapRgba::RGBA, &[ImageSource::Bytes(&file)]);
-    let TextureLoadError::Unsupported { reason, .. } = error else { panic!("{error:?}") };
-    assert_eq!(reason, UnsupportedReason::Animated);
+    let set_up =
+        |encoder: &mut png::Encoder<'_, &mut Vec<u8>>| encoder.set_animated(1, 0).expect("one frame is enough");
+    let (grey, eight) = (png::ColorType::Grayscale, png::BitDepth::Eight);
+    assert_eq!(reason(&crate::testing::png_with([1, 1], grey, eight, &[0], set_up, &[])), UnsupportedReason::Animated);
 }
 
 #[cfg(feature = "png")]
 #[test]
 fn a_turned_png_loads_upright() {
     // Big-endian Exif with one entry: the orientation, a quarter turn clockwise.
-    let exif = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+    let exif = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0".to_vec();
     let file = png([3, 2], png::ColorType::Grayscale, Some(exif), |x, y| [(y * 3 + x) as u8]);
     let texture = run(None, Target::D2, TexMapRgba::RGBA, &[ImageSource::Bytes(&file)]);
     let texture = texture.unwrap_or_else(|error| panic!("{error}"));
@@ -134,19 +101,6 @@ fn a_turned_png_loads_upright() {
     let bytes = texture.data;
     // Stored as 0 1 2 over 3 4 5, whose first row becomes the last column.
     assert_eq!(bytes.iter().copied().step_by(4).collect::<Vec<_>>(), [3, 0, 4, 1, 5, 2]);
-}
-
-/// Returns the cart's files, with `/data/` at `dir`.
-fn files(dir: PathBuf) -> Files {
-    let identity = FilesIdentity {
-        qualifier: "moe".to_owned(),
-        organization: "notvery".to_owned(),
-        application: "geeb-textures-test".to_owned(),
-    };
-    let mut settings = FilesSettings::default();
-    settings.on_native.data_base = DirBaseNative::Absolute;
-    settings.on_native.data_dir = dir;
-    Files::new(&identity, settings).expect("the files are set up")
 }
 
 #[test]
@@ -166,58 +120,44 @@ fn a_path_without_files_is_an_invalid_request() {
 
 #[test]
 fn no_images_or_too_many_is_an_invalid_request() {
-    for count in [0, 5] {
+    for count in 0..=5 {
+        // As many as there can be only fail once they're looked at.
         let error = error(None, TexMapRgba::RGBA, &vec![ImageSource::Bytes(b""); count]);
-        let TextureLoadError::InvalidRequest(reason) = error else { panic!("{error:?}") };
-        assert_eq!(reason, InvalidRequestReason::ImageCount(count));
+        let expected = InvalidRequestReason::ImageCount(count);
+        let is_rejected = matches!(&error, TextureLoadError::InvalidRequest(reason) if *reason == expected);
+        assert_eq!(is_rejected, !(1..=4).contains(&count), "{count}: {error}");
     }
 }
 
 #[cfg(feature = "radiance")]
 #[test]
 fn a_hostile_header_is_an_error_even_if_little_is_taken() {
-    use crate::load::Tiling;
-
     // Rows of 48 GB, of which one pixel is wanted.
     let file = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 4000000000\n";
-    let target = Target::D2Array(Tiling::tiles_of_size(1, 1).first(1));
+    let target = Target::D2Array(crate::load::Tiling::tiles_of_size(1, 1).first(1));
     let format = Format::Rgba16Float(TexMapRgba::RGBA);
-    let descriptor = |limits| TextureLoadDescriptor::new(limits, target, format, [ImageSource::Bytes(file)]);
-    let limits = Limits {
-        max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
-        max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
-        max_texture_array_layers: None,
-        max_texture_dimension_1d: None,
-        max_texture_dimension_2d: None,
-        max_texture_dimension_3d: None,
-        compressed_formats: CompressionSupport::empty(),
-    };
-    let error = finish(load(None, descriptor(limits))).err().expect("the load fails");
-    let TextureLoadError::Unsupported { reason, .. } = error else { panic!("{error:?}") };
-    let limit = Limits::DEFAULT_MAX_TEXTURE_BYTES;
-    assert_eq!(reason, UnsupportedReason::TooManyTransientBytes { bytes: 48_000_000_000, limit });
+    let descriptor = TextureLoadDescriptor::new(UNLIMITED, target, format, [ImageSource::Bytes(file)]);
+    let limit = UNLIMITED.max_transient_bytes;
+    let expected = UnsupportedReason::TooManyTransientBytes { bytes: 48_000_000_000, limit };
+    assert_eq!(crate::testing::unsupported(finish(load(None, descriptor))).1, expected);
 }
 
 #[test]
 fn a_missing_file_is_a_file_error() {
-    let dir = std::env::temp_dir().join(format!("geeb-textures-missing-{}", std::process::id()));
-    let error = error(Some(files(dir)), TexMapRgba::RGBA, &[ImageSource::Path(Path::new("/data/door.png"))]);
+    let files = Data::new(&[]).files();
+    let error = error(Some(files), TexMapRgba::RGBA, &[ImageSource::Path(Path::new("/data/door.png"))]);
     assert!(matches!(error, TextureLoadError::File(geeb_core_files::FilesError::NotFound { .. })));
 }
 
 #[test]
 fn a_files_probe_error_names_its_path() {
-    let dir = std::env::temp_dir().join(format!("geeb-textures-named-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("the directory is created");
-    std::fs::write(dir.join("page.png"), "<html>").expect("the file is written");
-    let error = error(Some(files(dir.clone())), TexMapRgba::RGBA, &[ImageSource::Path(Path::new("/data/page.png"))]);
-    std::fs::remove_dir_all(&dir).expect("the directory is removed");
-
-    let TextureLoadError::Unsupported { image, reason: UnsupportedReason::Unrecognized(start) } = error else {
-        panic!("{error:?}");
+    let data = Data::new(&[("page.png", b"<html>")]);
+    let path = [ImageSource::Path(Path::new("/data/page.png"))];
+    let TextureLoadError::Unsupported { image, reason } = error(Some(data.files()), TexMapRgba::RGBA, &path) else {
+        panic!("it isn't an image");
     };
     assert_eq!(image, ImageId { index: 0, path: Some("/data/page.png".into()) });
-    assert_eq!(start, b"<html>");
+    assert_eq!(reason, UnsupportedReason::Unrecognized(b"<html>".to_vec()));
 }
 
 #[cfg(feature = "ktx2")]
@@ -225,9 +165,7 @@ fn a_files_probe_error_names_its_path() {
 fn a_load_of_pixels_rejects_basis() {
     use crate::{ktx2::testing::ETC1S, probe::BasisKind};
 
-    let error = error(None, TexMapRgba::RGBA, &[ImageSource::Bytes(&ETC1S.bytes())]);
-    let TextureLoadError::Unsupported { reason, .. } = error else { panic!("{error:?}") };
-    assert_eq!(reason, UnsupportedReason::BasisEncoding(BasisKind::Etc1s));
+    assert_eq!(reason(&ETC1S.bytes()), UnsupportedReason::BasisEncoding(BasisKind::Etc1s));
 }
 
 #[cfg(feature = "ktx2")]
@@ -239,7 +177,5 @@ fn a_load_only_takes_straight_alpha_by_default() {
     };
 
     let file = File { is_premultiplied: true, ..RGBA8 };
-    let error = error(None, TexMapRgba::RGBA, &[ImageSource::Bytes(&file.bytes())]);
-    let TextureLoadError::Unsupported { reason, .. } = error else { panic!("{error:?}") };
-    assert_eq!(reason, UnsupportedReason::AlphaMode(AlphaMode::Premultiplied));
+    assert_eq!(reason(&file.bytes()), UnsupportedReason::AlphaMode(AlphaMode::Premultiplied));
 }

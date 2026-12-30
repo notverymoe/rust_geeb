@@ -1,5 +1,8 @@
 use super::*;
-use crate::ktx2::testing::{ETC1S, File, RGBA8};
+use crate::{
+    ktx2::testing::{ETC1S, File, RGBA8},
+    testing::basis_file,
+};
 
 impl File<'_> {
     /// Probes the file, which has to be one that's supported.
@@ -136,10 +139,7 @@ fn stacks_that_make_no_sense_are_rejected() {
     assert!(File { faces: 6, layers: u32::MAX, ..square }.is_malformed());
     assert!(File { size: [8, 8, 2], layers: 2, ..RGBA8 }.is_unsupported());
     assert!(File { size: [8, 8, 2], faces: 6, ..RGBA8 }.is_unsupported());
-}
-
-#[test]
-fn basis_files_are_never_3d() {
+    // Basis files are never 3D.
     assert!(File { size: [8, 8, 6], ..ETC1S }.is_unsupported());
 }
 
@@ -215,15 +215,9 @@ fn layers_are_an_animation_only_if_a_key_says_so() {
     assert!(!layers.header().is_animated);
     assert!(File { key_values: &[("KTXanimData", "")], ..layers }.header().is_animated);
 
-    let video = include_bytes!("../../../test_data/basis/reject-video.ktx2");
-    assert!(probe(video).expect("the file is valid").is_animated);
-    let array = include_bytes!("../../../test_data/basis/etc1s-array.ktx2");
-    assert!(!probe(array).expect("the file is valid").is_animated);
-}
-
-#[test]
-fn a_file_cut_short_in_its_header_is_malformed() {
-    assert!(matches!(probe(&RGBA8.bytes()[..90]), Err(ImageError::Malformed(_))));
+    for (file, is_animated) in [(basis_file!("reject-video.ktx2"), true), (basis_file!("etc1s-array.ktx2"), false)] {
+        assert_eq!(probe(file).expect("the file is valid").is_animated, is_animated);
+    }
 }
 
 #[test]

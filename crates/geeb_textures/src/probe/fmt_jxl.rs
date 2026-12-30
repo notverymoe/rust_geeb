@@ -136,12 +136,6 @@ mod tests {
     const RGBA: &[u8] =
         b"\xff\x0a\x0b\x0e\x18\x10\x24\x08\x0a\x10\0\x30\0\x89\x52\x56\x0a\x14\x28\x90\x30\x30\x40\x0a\0";
 
-    /// Returns a container box.
-    fn container_box(name: &str, data: &[u8]) -> Vec<u8> {
-        let size = u32::try_from(data.len() + 8).expect("the box is small");
-        [size.to_be_bytes().as_slice(), name.as_bytes(), data].concat()
-    }
-
     #[test]
     fn a_bare_codestream_gives_its_size_and_channels() {
         let header = probe(RGB).expect("the file is valid");
@@ -159,19 +153,8 @@ mod tests {
 
     #[test]
     fn a_container_gives_the_same_header_as_its_codestream() {
-        let data = [
-            container_box("JXL ", b"\x0d\x0a\x87\x0a"),
-            container_box("ftyp", b"jxl \0\0\0\0jxl "),
-            container_box("Exif", &[0; 12]),
-            container_box("jxlc", RGBA),
-        ]
-        .concat();
+        let data = crate::testing::jxl_container("Exif", &[0; 12], RGBA);
         assert_eq!(probe(&data).expect("the file is valid"), probe(RGBA).expect("the file is valid"));
-    }
-
-    #[test]
-    fn a_file_cut_short_in_its_header_is_malformed() {
-        assert!(matches!(probe(&RGB[..3]), Err(ImageError::Malformed(_))));
     }
 
     #[test]

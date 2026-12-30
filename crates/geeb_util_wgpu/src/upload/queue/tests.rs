@@ -1,7 +1,7 @@
 use super::*;
 use crate::upload::{
-    level_channel,
-    tests::{gpu, read_level, texture},
+    layout, level_channel,
+    tests::{gpu, read_all, texture},
 };
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -96,22 +96,29 @@ fn equals_go_by_priority_then_by_order() {
     assert_eq!(order, ["urgent", "first", "second", "last"]);
 }
 
+/// A square R8 texture with every mip level.
+fn grey_descriptor(side: u32) -> wgpu::TextureDescriptor<'static> {
+    layout::tests::texture(wgpu::TextureDimension::D2, wgpu::TextureFormat::R8Unorm, [side, side, 1])
+}
+
+/// Writes a frame a second until everything is uploaded, and returns how many
+/// that took.
+fn frames_to_finish(uploads: &mut TextureUploadQueue<()>, queue: &wgpu::Queue) -> usize {
+    let mut frames = 0;
+    while !uploads.is_empty() {
+        uploads.write_next(queue, SECOND);
+        frames += 1;
+    }
+    frames
+}
+
 /// An upload of a square R8 texture with every mip level, or only its
 /// largest.
 fn grey(device: &wgpu::Device, side: u32, has_mips: bool) -> TextureUpload {
-    let mip_level_count = if has_mips { side.ilog2() + 1 } else { 1 };
-    let descriptor = wgpu::TextureDescriptor {
-        label: None,
-        size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
-        mip_level_count,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::R8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    };
-    let bytes = (0..mip_level_count).map(|level| (side >> level).pow(2) as usize).sum::<usize>();
+    let every = grey_descriptor(side);
+    let descriptor =
+        wgpu::TextureDescriptor { mip_level_count: if has_mips { every.mip_level_count } else { 1 }, ..every };
+    let bytes = (0..descriptor.mip_level_count).map(|level| (side >> level).pow(2) as usize).sum::<usize>();
     TextureUpload::new(device, &descriptor, vec![0; bytes]).expect("the data fits")
 }
 
@@ -144,17 +151,7 @@ fn every_texture_gets_its_base_before_any_goes_past_it() {
 fn a_texture_waits_for_its_larger_levels_without_holding_up_others() {
     let Some((device, queue)) = gpu() else { return };
     let loading = |side: u32| {
-        let descriptor = wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
-            mip_level_count: 3,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        };
+        let descriptor = wgpu::TextureDescriptor { mip_level_count: 3, ..grey_descriptor(side) };
         let base = vec![0; (side as usize / 4).pow(2)];
         let (sender, later) = level_channel();
         (sender, TextureUpload::with_later_levels(&device, &descriptor, base, later).expect("the data fits"))
@@ -207,12 +204,7 @@ fn what_a_frame_has_left_goes_to_the_next() {
     let mut uploads = TextureUploadQueue::new(rate(350, 0));
     uploads.push((), 0, upload(&device, 64).0);
     let total = uploads.bytes_left();
-    let mut frames = 0;
-    while !uploads.is_empty() {
-        uploads.write_next(&queue, SECOND);
-        frames += 1;
-    }
-    assert_eq!(frames, total.div_ceil(350));
+    assert_eq!(frames_to_finish(&mut uploads, &queue), total.div_ceil(350));
 }
 
 #[test]
@@ -220,11 +212,7 @@ fn a_rate_below_the_overhead_isnt_spent_on_it() {
     let Some((device, queue)) = gpu() else { return };
     let mut uploads = TextureUploadQueue::new(rate(1000, 10_000));
     uploads.push((), 0, upload(&device, 64).0);
-    let mut frames = 0;
-    while !uploads.is_empty() {
-        uploads.write_next(&queue, SECOND);
-        frames += 1;
-    }
+    let frames = frames_to_finish(&mut uploads, &queue);
     // The bytes alone take 21, and a write for each row would take 960.
     assert!(frames < 80, "{frames} frames");
 }
@@ -260,7 +248,6 @@ fn textures_hold_their_data_and_leave_when_finished_or_dropped() {
     assert_eq!(ready.iter().map(|ready| ready.key).collect::<Vec<_>>(), [0, 2]);
     for ready in ready {
         assert!(ready.is_finished && ready.levels == (0..2));
-        let found: Vec<u8> = (0..2).flat_map(|level| read_level(&device, &queue, &ready.texture, level)).collect();
-        assert!(found == expected[ready.key], "texture {}", ready.key);
+        assert!(read_all(&device, &queue, &ready.texture) == expected[ready.key], "texture {}", ready.key);
     }
 }

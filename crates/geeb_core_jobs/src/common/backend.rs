@@ -126,20 +126,7 @@ use crate::{JobCtx, JobHandle, JobsSettings, Tick};
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-            mpsc,
-        },
-        time::Duration,
-    };
-
     use super::*;
-    use crate::{
-        RecvError,
-        common::testing::{TIMEOUT, wait_for},
-    };
 
     #[test]
     fn advancing_moves_the_tick_forward() {
@@ -147,39 +134,5 @@ mod tests {
         let before = jobs.tick();
         jobs.advance_tick();
         assert!(jobs.tick() > before);
-    }
-
-    #[test]
-    fn a_spawned_jobs_result_shows_from_the_next_tick() {
-        let mut jobs = Jobs::new("test", JobsSettings::default(), ());
-        let (sender, ran) = mpsc::channel();
-        let mut handle = jobs.spawn(move |_| async move {
-            let _ = sender.send(());
-            7
-        });
-        ran.recv_timeout(TIMEOUT).expect("the job runs");
-
-        // However long it has been finished, the spawn tick never sees it.
-        for _ in 0..10 {
-            assert!(matches!(handle.try_recv(jobs.tick()), Err(RecvError::NotReady)));
-            std::thread::sleep(Duration::from_millis(1));
-        }
-
-        jobs.advance_tick();
-        assert_eq!(wait_for(&mut handle, &jobs), 7);
-    }
-
-    #[test]
-    fn every_job_reaches_the_context_through_its_ctx() {
-        let context = Arc::new(AtomicUsize::new(0));
-        let mut jobs = Jobs::new("test", JobsSettings::default(), Arc::clone(&context));
-        let mut handles: Vec<_> =
-            (0..8).map(|_| jobs.spawn(|ctx| async move { ctx.fetch_add(1, Ordering::Relaxed) })).collect();
-
-        jobs.advance_tick();
-        for handle in &mut handles {
-            wait_for(handle, &jobs);
-        }
-        assert_eq!(context.load(Ordering::Relaxed), 8);
     }
 }

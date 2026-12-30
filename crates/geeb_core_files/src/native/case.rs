@@ -113,82 +113,44 @@ fn find_entry(dir: &std::path::Path, name: &str) -> io::Result<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A directory under the system's temporary directory, removed on drop.
-    struct TempDir(std::path::PathBuf);
-
-    impl TempDir {
-        /// Creates an empty directory named for this process and `name`,
-        /// holding each of `files`, with their parent directories.
-        fn with_files(name: &str, files: &[&str]) -> Self {
-            let dir = std::env::temp_dir().join(format!("geeb-files-case-{}-{name}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
-            for file in files {
-                let path = dir.join(file);
-                fs::create_dir_all(path.parent().expect("a file has a parent")).expect("creates the directories");
-                fs::write(&path, b"").expect("creates the file");
-            }
-            fs::create_dir_all(&dir).expect("creates the root");
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::native::testing::TempDir;
 
     /// Checks `within` against `root`.
     fn check(root: &TempDir, within: &str) -> CaseCheck {
         check_case(&root.0, Path::new(within)).expect("lists the directories")
     }
 
-    /// Returns the corrected path of a mismatch as a string, since paths
-    /// compare by component and would hide a stray trailing `/`.
-    fn mismatch(check: CaseCheck) -> String {
-        match check {
-            CaseCheck::Mismatch(corrected) => corrected.as_str().to_owned(),
-            other => panic!("expected a mismatch, got {other:?}"),
+    #[test]
+    fn a_path_is_exact_in_another_case_or_missing() {
+        let root = TempDir::new(&[("textures/Door.png", b""), ("Models/door.gltf", b""), ("door.png", b"")]);
+        for (within, corrected) in [
+            ("textures/Door.png", Some("textures/Door.png")),
+            ("textures/door.png", Some("textures/Door.png")),
+            ("models/door.gltf", Some("Models/door.gltf")),
+            ("textures/window.png", None),
+            ("sounds/door.ogg", None),
+            // A file has nothing in it.
+            ("door.png/inside", None),
+        ] {
+            match (check(&root, within), corrected) {
+                (CaseCheck::Exact, Some(corrected)) => assert_eq!(within, corrected),
+                // As strings, since paths compare by component and would hide a
+                // stray trailing `/`.
+                (CaseCheck::Mismatch(found), Some(corrected)) => {
+                    assert_ne!(within, corrected);
+                    assert_eq!(found.as_str(), corrected);
+                }
+                (CaseCheck::Missing, None) => {}
+                (found, _) => panic!("{within}: {found:?}"),
+            }
         }
     }
 
     #[test]
-    fn an_exact_path_matches() {
-        let root = TempDir::with_files("exact", &["textures/door.png"]);
-        assert_eq!(check(&root, "textures/door.png"), CaseCheck::Exact);
-    }
-
-    #[test]
-    fn a_file_in_other_case_is_a_mismatch_with_its_real_name() {
-        let root = TempDir::with_files("file-case", &["textures/Door.png"]);
-        assert_eq!(mismatch(check(&root, "textures/door.png")), "textures/Door.png");
-    }
-
-    #[test]
-    fn a_directory_in_other_case_is_a_mismatch_keeping_the_rest() {
-        let root = TempDir::with_files("dir-case", &["Textures/door.png"]);
-        assert_eq!(mismatch(check(&root, "textures/door.png")), "Textures/door.png");
-    }
-
-    #[test]
-    fn a_path_in_no_case_is_missing() {
-        let root = TempDir::with_files("missing", &["textures/door.png"]);
-        assert_eq!(check(&root, "textures/window.png"), CaseCheck::Missing);
-        assert_eq!(check(&root, "models/door.gltf"), CaseCheck::Missing);
-    }
-
-    #[test]
     fn a_missing_root_leaves_everything_missing() {
-        let root = TempDir::with_files("no-root", &[]);
+        let root = TempDir::new(&[]);
         fs::remove_dir_all(&root.0).expect("removes the root");
         assert_eq!(check(&root, "slot1"), CaseCheck::Missing);
-    }
-
-    #[test]
-    fn a_file_with_components_after_it_is_missing() {
-        let root = TempDir::with_files("through-file", &["door.png"]);
-        assert_eq!(check(&root, "door.png/inside"), CaseCheck::Missing);
     }
 
     /// Only a case-sensitive filesystem can hold both names, which the
@@ -196,7 +158,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn an_exact_match_wins_over_other_case() {
-        let root = TempDir::with_files("both", &["Door.png", "door.png"]);
+        let root = TempDir::new(&[("Door.png", b""), ("door.png", b"")]);
         assert_eq!(check(&root, "door.png"), CaseCheck::Exact);
     }
 }

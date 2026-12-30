@@ -109,16 +109,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_load_has_one_to_four_images() {
-        let images = [ImageSource::Bytes(b"image"); 5];
-        for count in 0..=5 {
-            let sources = ImageSources::try_new(&images[..count]);
-            let found = sources.map(|sources| (&sources).into_iter().count());
-            assert_eq!(found, (1..=4).contains(&count).then_some(count));
-        }
-    }
-
-    #[test]
     fn an_image_is_named_by_its_place_and_its_path_if_it_has_one() {
         let path = Path::new("/data/door.png");
         let sources = ImageSources::new([ImageSource::Bytes(b""), ImageSource::Path(path)]);

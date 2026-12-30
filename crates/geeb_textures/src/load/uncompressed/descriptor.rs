@@ -129,22 +129,13 @@ impl TextureLoadDescriptor<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{limits::CompressionSupport, load::TexMapRgba};
+    use crate::{load::TexMapRgba, testing::UNLIMITED};
 
     #[test]
     fn a_load_has_defaults_until_its_told_otherwise() {
-        let limits = Limits {
-            max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
-            max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
-            max_texture_array_layers: None,
-            max_texture_dimension_1d: None,
-            max_texture_dimension_2d: None,
-            max_texture_dimension_3d: None,
-            compressed_formats: CompressionSupport::empty(),
-        };
         let descriptor = || {
             let format = Format::Rgba8Unorm(TexMapRgba::RGBA);
-            TextureLoadDescriptor::new(limits, Target::D2, format, [ImageSource::Bytes(b"")])
+            TextureLoadDescriptor::new(UNLIMITED, Target::D2, format, [ImageSource::Bytes(b"")])
         };
         assert_eq!(descriptor().alpha_mode, Some(AlphaMode::Straight));
         for alpha_mode in [None, Some(AlphaMode::Premultiplied)] {

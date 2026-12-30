@@ -26,6 +26,22 @@ impl Drop for DropSignal {
     }
 }
 
+/// A job's future that never finishes, so only cancelling it drops `signal`.
+/// The signal goes in as the future is made, before its first poll.
+pub(crate) async fn pend_with(signal: DropSignal) {
+    std::future::pending::<()>().await;
+    drop(signal);
+}
+
+/// Returns whether the handle's job has finished, without taking its result
+/// or counting as a poll.
+pub(crate) fn is_finished<T>(handle: &JobHandle<T>) -> bool {
+    match handle {
+        JobHandle::Waiting(inner) => inner.task.is_finished(),
+        JobHandle::Finished => panic!("the handle was already emptied"),
+    }
+}
+
 /// Returns a task for a job that returns 7, and the runnable that runs or,
 /// dropped unrun, cancels it.
 pub(crate) fn task() -> (Runnable, Task<u32>) {

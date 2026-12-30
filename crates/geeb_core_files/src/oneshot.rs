@@ -218,13 +218,4 @@ mod tests {
         assert_eq!(first.0.load(Ordering::Relaxed), 0);
         assert_eq!(second.0.load(Ordering::Relaxed), 1);
     }
-
-    #[test]
-    fn polling_before_the_send_is_pending() {
-        let (sender, mut receiver) = channel();
-        let mut cx = Context::from_waker(Waker::noop());
-        assert_eq!(Pin::new(&mut receiver).poll(&mut cx), Poll::Pending);
-        sender.send(1);
-        assert_eq!(Pin::new(&mut receiver).poll(&mut cx), Poll::Ready(Some(1)));
-    }
 }

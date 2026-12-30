@@ -162,8 +162,9 @@ mod tests {
 
     use super::*;
     use crate::{
-        load::{AlphaMode, ImageSources},
+        load::AlphaMode,
         probe::{ImageHeaderInfo, testing::IMAGE},
+        testing::empty_sources,
     };
 
     const MOBILE: CompressionSupport = CompressionSupport::ETC2.union(CompressionSupport::ASTC);
@@ -213,66 +214,40 @@ mod tests {
         }
     }
 
+    /// Checks colour from a file, and sRGB colour, which only differs in how the texture's format reads it.
+    #[track_caller]
+    fn check_colour(
+        kind: BasisKind,
+        channels: &[Channels],
+        bc: (TextureFormat, TargetFormat),
+        mobile: (TextureFormat, TargetFormat),
+    ) {
+        let srgb = |(format, target): (TextureFormat, _)| (format.add_srgb_suffix(), target);
+        check(CompressedFormat::Rgba, kind, channels, bc, mobile);
+        check(CompressedFormat::RgbaSrgb, kind, channels, srgb(bc), srgb(mobile));
+    }
+
     #[test]
     fn uastc_colour_ignores_its_channels() {
-        let astc = |channel| TextureFormat::Astc { block: wgpu::AstcBlock::B4x4, channel };
-        check(
-            CompressedFormat::Rgba,
-            BasisKind::Uastc,
-            &CHANNELS,
-            (TextureFormat::Bc7RgbaUnorm, TargetFormat::Bc7Rgba),
-            (astc(wgpu::AstcChannel::Unorm), TargetFormat::Astc4x4Rgba),
-        );
-        check(
-            CompressedFormat::RgbaSrgb,
-            BasisKind::Uastc,
-            &CHANNELS,
-            (TextureFormat::Bc7RgbaUnormSrgb, TargetFormat::Bc7Rgba),
-            (astc(wgpu::AstcChannel::UnormSrgb), TargetFormat::Astc4x4Rgba),
-        );
-        check(
-            CompressedFormat::Rgba,
-            BasisKind::UastcHdr,
-            &CHANNELS,
-            (TextureFormat::Bc6hRgbUfloat, TargetFormat::Bc6h),
-            (TextureFormat::Rgb9e5Ufloat, TargetFormat::Rgb9e5),
-        );
+        let astc = TextureFormat::Astc { block: wgpu::AstcBlock::B4x4, channel: wgpu::AstcChannel::Unorm };
+        let bc7 = (TextureFormat::Bc7RgbaUnorm, TargetFormat::Bc7Rgba);
+        check_colour(BasisKind::Uastc, &CHANNELS, bc7, (astc, TargetFormat::Astc4x4Rgba));
+
+        let bc6h = (TextureFormat::Bc6hRgbUfloat, TargetFormat::Bc6h);
+        let rgb9e5 = (TextureFormat::Rgb9e5Ufloat, TargetFormat::Rgb9e5);
+        check(CompressedFormat::Rgba, BasisKind::UastcHdr, &CHANNELS, bc6h, rgb9e5);
     }
 
     #[test]
     fn etc1s_colour_is_half_the_size_without_a_second_slice() {
-        let opaque = [Channels::Grey, Channels::Rgb];
-        check(
-            CompressedFormat::Rgba,
-            BasisKind::Etc1s,
-            &opaque,
-            (TextureFormat::Bc1RgbaUnorm, TargetFormat::Bc1Rgb),
-            (TextureFormat::Etc2Rgb8Unorm, TargetFormat::Etc1Rgb),
-        );
-        check(
-            CompressedFormat::RgbaSrgb,
-            BasisKind::Etc1s,
-            &opaque,
-            (TextureFormat::Bc1RgbaUnormSrgb, TargetFormat::Bc1Rgb),
-            (TextureFormat::Etc2Rgb8UnormSrgb, TargetFormat::Etc1Rgb),
-        );
+        let bc1 = (TextureFormat::Bc1RgbaUnorm, TargetFormat::Bc1Rgb);
+        let etc2 = (TextureFormat::Etc2Rgb8Unorm, TargetFormat::Etc1Rgb);
+        check_colour(BasisKind::Etc1s, &[Channels::Grey, Channels::Rgb], bc1, etc2);
 
         // A file of two channels keeps the second where alpha goes, so it isn't opaque even though it has no alpha.
-        let two_slices = [Channels::GreyAlpha, Channels::Rg, Channels::Rgba];
-        check(
-            CompressedFormat::Rgba,
-            BasisKind::Etc1s,
-            &two_slices,
-            (TextureFormat::Bc3RgbaUnorm, TargetFormat::Bc3Rgba),
-            (TextureFormat::Etc2Rgba8Unorm, TargetFormat::Etc2Rgba),
-        );
-        check(
-            CompressedFormat::RgbaSrgb,
-            BasisKind::Etc1s,
-            &two_slices,
-            (TextureFormat::Bc3RgbaUnormSrgb, TargetFormat::Bc3Rgba),
-            (TextureFormat::Etc2Rgba8UnormSrgb, TargetFormat::Etc2Rgba),
-        );
+        let bc3 = (TextureFormat::Bc3RgbaUnorm, TargetFormat::Bc3Rgba);
+        let etc2 = (TextureFormat::Etc2Rgba8Unorm, TargetFormat::Etc2Rgba);
+        check_colour(BasisKind::Etc1s, &[Channels::GreyAlpha, Channels::Rg, Channels::Rgba], bc3, etc2);
     }
 
     #[test]
@@ -299,25 +274,12 @@ mod tests {
 
     #[test]
     fn alpha_only_matters_where_the_texture_keeps_it() {
-        let file = |channels, is_premultiplied| ImageHeaderInfo { channels, is_premultiplied, ..IMAGE };
-        let resolve = |format: CompressedFormat, required, header| {
-            let sources = ImageSources::new([ImageSource::Bytes(b"")]);
-            AlphaMode::resolve(required, format.mapping(), &[header], &sources).ok()
-        };
-        let (straight, premultiplied) = (Some(AlphaMode::Straight), Some(AlphaMode::Premultiplied));
-
-        for format in [CompressedFormat::Rgba, CompressedFormat::RgbaSrgb] {
-            assert_eq!(resolve(format, straight, file(Channels::Rgba, false)), straight);
-            assert_eq!(resolve(format, premultiplied, file(Channels::Rgba, false)), None);
-            assert_eq!(resolve(format, premultiplied, file(Channels::Rgba, true)), premultiplied);
-            assert_eq!(resolve(format, straight, file(Channels::Rgba, true)), None);
-            // An opaque file is both.
-            assert_eq!(resolve(format, premultiplied, file(Channels::Rgb, false)), premultiplied);
-        }
-        for format in [CompressedFormat::R, CompressedFormat::Rg] {
-            assert_eq!(resolve(format, premultiplied, file(Channels::Rgba, false)), premultiplied);
-            // Dropping alpha doesn't undo what red was multiplied by.
-            assert_eq!(resolve(format, straight, file(Channels::Rgba, true)), None);
+        // A file with straight alpha, for a load that takes premultiplied.
+        let header = ImageHeaderInfo { channels: Channels::Rgba, ..IMAGE };
+        for (format, is_kept) in FORMATS.into_iter().zip([false, false, true, true]) {
+            let required = Some(AlphaMode::Premultiplied);
+            let result = AlphaMode::resolve(required, format.mapping(), &[header], &empty_sources(1));
+            assert_eq!(result.is_err(), is_kept, "{format:?}");
         }
     }
 

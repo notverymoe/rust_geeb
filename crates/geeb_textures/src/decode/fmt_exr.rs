@@ -141,66 +141,36 @@ fn interleave(
 
 #[cfg(test)]
 mod tests {
-    use std::pin::pin;
-
     use exr::{
-        image::{
-            AnyChannel, AnyChannels, Blocks, Encoding as ExrEncoding, FlatSamples, Image, Levels, write::WritableImage,
-        },
+        image::{Blocks, Encoding as ExrEncoding, FlatSamples, Levels},
         math::RoundingMode,
         meta::{attribute::LineOrder, mip_map_levels},
         prelude::Compression,
     };
-    use geeb_core_files::poll_once;
 
     use super::*;
     use crate::{
         error::TextureLoadError,
-        limits::{CompressionSupport, Limits},
         load::{ImageSource, Target, TexMapRgba, TextureLoad, TextureLoadDescriptor, Tiling, load},
+        testing::{UNLIMITED, exr, finish, floats},
     };
 
     /// Loads a file as 32-bit floats, whichever alpha it has.
     fn loaded(file: &[u8], target: Target) -> Result<TextureLoad, TextureLoadError> {
-        let limits = Limits {
-            max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
-            max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
-            max_texture_array_layers: None,
-            max_texture_dimension_1d: None,
-            max_texture_dimension_2d: None,
-            max_texture_dimension_3d: None,
-            compressed_formats: CompressionSupport::empty(),
-        };
         let format = Format::Rgba32Float(TexMapRgba::RGBA);
-        let descriptor = TextureLoadDescriptor::new(limits, target, format, [ImageSource::Bytes(file)]);
-        let mut load = pin!(load(None, descriptor.with_alpha_mode(None)));
-        // It yields whenever its time is up.
-        loop {
-            if let Some(result) = poll_once(load.as_mut()) {
-                return result;
-            }
-        }
+        let descriptor = TextureLoadDescriptor::new(UNLIMITED, target, format, [ImageSource::Bytes(file)]);
+        finish(load(None, descriptor.with_alpha_mode(None)))
     }
 
     /// Returns a load's pixels.
     fn pixels(file: &[u8], target: Target) -> Vec<[f32; 4]> {
         let texture = loaded(file, target).unwrap_or_else(|error| panic!("{target:?}: {error}"));
-        let bytes = texture.data;
-        let floats: Vec<f32> = bytes.as_chunks().0.iter().map(|bytes| f32::from_le_bytes(*bytes)).collect();
-        floats.as_chunks().0.to_vec()
+        floats(&texture.data).as_chunks().0.to_vec()
     }
 
     /// Returns a file of these channels, split into blocks as `blocks` says.
     fn file(size: (usize, usize), blocks: Blocks, channels: Vec<(&str, Levels<FlatSamples>)>) -> Vec<u8> {
-        let encoding = ExrEncoding { compression: Compression::ZIP16, blocks, line_order: LineOrder::Increasing };
-        let channels = channels.into_iter().map(|(name, levels)| AnyChannel::new(name, levels)).collect();
-        let mut file = Cursor::new(Vec::new());
-        Image::from_encoded_channels(size, encoding, AnyChannels::sort(channels))
-            .write()
-            .non_parallel()
-            .to_buffered(&mut file)
-            .expect("the image is valid");
-        file.into_inner()
+        exr(size, ExrEncoding { compression: Compression::ZIP16, blocks, line_order: LineOrder::Increasing }, channels)
     }
 
     /// Returns `count` samples that go up by 1 from `first`, as half floats.

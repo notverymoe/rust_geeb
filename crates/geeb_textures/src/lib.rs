@@ -24,6 +24,9 @@ mod ktx2;
 mod limits;
 mod load;
 mod probe;
+#[cfg(test)]
+#[allow(dead_code, reason = "which of these are used depends on the features")]
+mod testing;
 mod web;
 
 pub use error::{ImageId, InvalidRequestReason, ShapeProblem, TextureLoadError, UnsupportedReason};

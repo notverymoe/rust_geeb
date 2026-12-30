@@ -158,6 +158,7 @@ fn run_too_long() -> ImageError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::{finish, floats};
 
     /// Returns a grey pixel.
     const fn grey(value: u8, exponent: u8) -> [u8; 4] {
@@ -248,10 +249,6 @@ mod tests {
 
     #[test]
     fn a_file_decodes_to_linear_floats() {
-        use std::pin::pin;
-
-        use geeb_core_files::poll_once;
-
         use crate::load::TexMapRgba;
 
         // Two rows of two, bottom row first. 128 at an exponent of 129 is 1.
@@ -259,18 +256,12 @@ mod tests {
         let file = [b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n+Y 2 +X 2\n".as_slice(), &rows].concat();
         let decode_to = |texture: &mut [u8], file: &[u8]| {
             let placement = Placement::new(crate::probe::Orientation::FlipY, [2, 2], [2, 2], 1, 16);
-            let mut decode = pin!(decode(texture, file, Format::Rgba32Float(TexMapRgba::RGBA), placement, 0));
-            // It yields whenever its time is up.
-            loop {
-                if let Some(result) = poll_once(decode.as_mut()) {
-                    return result;
-                }
-            }
+            finish(decode(texture, file, Format::Rgba32Float(TexMapRgba::RGBA), placement, 0))
         };
 
         let mut texture = vec![0; 4 * 16];
         decode_to(&mut texture, &file).expect("the file is valid");
-        let floats: Vec<f32> = texture.as_chunks().0.iter().map(|bytes| f32::from_le_bytes(*bytes)).collect();
+        let floats = floats(&texture);
         assert_eq!(floats[..8], [0.0, 0.0, 0.0, 1.0, 0.5, 0.0, 0.0, 1.0]);
         assert_eq!(floats[8..], [1.0, 0.5, 0.0, 1.0, 2.0, 2.0, 2.0, 1.0]);
 

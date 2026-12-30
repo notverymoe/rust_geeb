@@ -45,28 +45,15 @@ pub(crate) async fn decode(
 
 #[cfg(test)]
 mod tests {
-    use std::pin::pin;
-
-    use geeb_core_files::poll_once;
     use image_webp::{ColorType, WebPEncoder};
 
     use super::*;
-    use crate::{load::TexMapRgba, probe::Orientation};
+    use crate::{load::TexMapRgba, testing};
 
     /// Decodes a flat, upright 16 by 9 file to RGBA.
     fn decoded(file: &[u8]) -> Result<Vec<u8>, ImageError> {
-        let mut texture = vec![0; 16 * 9 * 4];
-        let placement = Placement::new(Orientation::Upright, [16, 9], [16, 9], 1, 4);
-        {
-            let mut decode = pin!(decode(&mut texture, file, Format::Rgba8Unorm(TexMapRgba::RGBA), placement, 0));
-            // It yields whenever its time is up.
-            loop {
-                if let Some(result) = poll_once(decode.as_mut()) {
-                    break result?;
-                }
-            }
-        }
-        Ok(texture)
+        let format = Format::Rgba8Unorm(TexMapRgba::RGBA);
+        testing::decoded([16, 9], format, async |texture, placement| decode(texture, file, format, placement, 0).await)
     }
 
     /// Returns a lossless 16 by 9 file.

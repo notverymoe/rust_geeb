@@ -117,7 +117,7 @@ mod tests {
 
     use crate::{
         Jobs, JobsSettings,
-        common::testing::{DropSignal, TIMEOUT, raised_panic_within_timeout, wait_for},
+        common::testing::{DropSignal, TIMEOUT, pend_with, raised_panic_within_timeout, wait_for},
     };
 
     use super::*;
@@ -240,17 +240,12 @@ mod tests {
         let (sender, dropped) = mpsc::channel();
         let (spawned, has_spawned) = mpsc::channel();
         let handle = jobs.spawn(move |ctx| async move {
-            let signal = DropSignal(sender);
-            let sub_job = ctx.spawn(move |_| async move {
-                let _signal = signal;
-                std::future::pending::<()>().await;
-            });
+            let sub_job = ctx.spawn(move |_| pend_with(DropSignal(sender)));
             let _ = spawned.send(());
             sub_job.await;
         });
         has_spawned.recv_timeout(TIMEOUT).expect("the job spawns its sub-job");
 
-        // The sub-job is pending forever, so only cancellation drops it.
         drop(handle);
         dropped.recv_timeout(TIMEOUT).expect("the sub-job is dropped with its job");
     }

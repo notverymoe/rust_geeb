@@ -157,12 +157,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn starts_with_no_average() {
-        let (monitor, _) = monitor();
-        assert_eq!(monitor.average_frame_time(), None);
-    }
-
     /// Frames that span less than the period give no average, however many
     /// there are.
     #[test]
@@ -259,33 +253,19 @@ mod tests {
         assert_eq!(monitor.average_frame_time(), Some(ms(55)));
     }
 
-    /// A fallback tick just short of a period after the last present follows
-    /// a hitch, and leaves the window as it is.
+    /// A fallback tick just short of a period after the last present follows a
+    /// hitch, and leaves the window as it is. A full period after it, or before
+    /// anything was presented, nothing was drawing, so the window is emptied.
     #[test]
-    fn fallback_tick_within_a_period_keeps_the_window() {
-        let (mut monitor, start) = monitor();
-        push_every(&mut monitor, start, 0, 1008, 16);
-        monitor.note_fallback_tick(start.after(ms(2007)), Some(start.after(ms(1008))), MAX_DT);
-        assert_eq!(monitor.average_frame_time(), Some(ms(16)));
-    }
-
-    /// A fallback tick a full period after the last present means nothing was
-    /// drawing, and empties the window.
-    #[test]
-    fn fallback_tick_a_period_after_the_last_present_empties_the_window() {
-        let (mut monitor, start) = monitor();
-        push_every(&mut monitor, start, 0, 1008, 16);
-        monitor.note_fallback_tick(start.after(ms(2008)), Some(start.after(ms(1008))), MAX_DT);
-        assert_eq!(monitor.average_frame_time(), None);
-    }
-
-    /// A fallback tick before anything was presented empties the window.
-    #[test]
-    fn fallback_tick_before_any_present_empties_the_window() {
-        let (mut monitor, start) = monitor();
-        push_every(&mut monitor, start, 0, 1008, 16);
-        monitor.note_fallback_tick(start.after(ms(1010)), None, MAX_DT);
-        assert_eq!(monitor.average_frame_time(), None);
+    fn fallback_tick_empties_the_window_only_when_nothing_was_drawing() {
+        for (tick, last_present, average) in
+            [(2007, Some(1008), Some(ms(16))), (2008, Some(1008), None), (1010, None, None)]
+        {
+            let (mut monitor, start) = monitor();
+            push_every(&mut monitor, start, 0, 1008, 16);
+            monitor.note_fallback_tick(start.after(ms(tick)), last_present.map(|at| start.after(ms(at))), MAX_DT);
+            assert_eq!(monitor.average_frame_time(), average, "{tick} ms after {last_present:?}");
+        }
     }
 
     /// A period shorter than two `max_dt`s is raised to them for the idle

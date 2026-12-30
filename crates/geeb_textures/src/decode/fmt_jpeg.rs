@@ -117,14 +117,10 @@ fn next_scan(file: &[u8], from: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use std::pin::pin;
-
-    use geeb_core_files::poll_once;
-
     use super::*;
     use crate::{
         load::{TexMapR, TexMapRgba},
-        probe::Orientation,
+        testing::{self, jpeg_headers, jpeg_segment},
     };
 
     const R8: Format = Format::R8Unorm(TexMapR::R);
@@ -146,39 +142,14 @@ mod tests {
 
     /// Decodes a flat, upright file of this size.
     fn decoded(file: &[u8], format: Format, channels: Channels, size: [u32; 2]) -> Result<Vec<u8>, ImageError> {
-        let mut texture = vec![0; (size[0] * size[1] * format.pixel_bytes()) as usize];
-        let placement = Placement::new(Orientation::Upright, size, size, 1, format.pixel_bytes());
-        {
-            let mut decode = pin!(decode(&mut texture, file, format, channels, placement, 0));
-            // It yields whenever its time is up.
-            loop {
-                if let Some(result) = poll_once(decode.as_mut()) {
-                    break result?;
-                }
-            }
-        }
-        Ok(texture)
-    }
-
-    /// Returns a segment: its marker, its length, which counts itself, and its data.
-    fn segment(marker: u8, data: &[u8]) -> Vec<u8> {
-        [[0xFF, marker].as_slice(), &(data.len() as u16 + 2).to_be_bytes(), data].concat()
+        testing::decoded(size, format, async |texture, placement| {
+            decode(texture, file, format, channels, placement, 0).await
+        })
     }
 
     /// Returns a file whose 8 by 8 blocks are each one flat colour, which `block` gives by column and row, as grey or
     /// as luminance and chroma. Flat blocks lose nothing.
     fn file<const N: usize>([width, height]: [u32; 2], block: impl Fn(u32, u32) -> [u8; N]) -> Vec<u8> {
-        let components = N as u8;
-        let mut frame = vec![8];
-        frame.extend((height as u16).to_be_bytes());
-        frame.extend((width as u16).to_be_bytes());
-        frame.push(components);
-        let mut scan = vec![components];
-        for id in 1..=components {
-            frame.extend([id, 0x11, 0]);
-            scan.extend([id, 0]);
-        }
-        scan.extend([0, 63, 0]);
         // Every size of number has a 4-bit code, which is the size itself.
         let sizes: Vec<u8> = [0, 0, 0, 0, 12].into_iter().chain([0; 12]).chain(0..12).collect();
         // The only other code is a 0 bit, which ends a block.
@@ -206,9 +177,10 @@ mod tests {
         // A 0 after every 0xFF, so it isn't taken for a marker.
         let pixels = bytes.flat_map(|byte| if byte == 0xFF { vec![0xFF, 0] } else { vec![byte] }).collect();
 
-        let tables = [segment(0xDB, &[&[0][..], &[1; 64]].concat()), segment(0xC4, &sizes), segment(0xC4, &ends)];
-        [vec![0xFF, 0xD8], tables.concat(), segment(0xC0, &frame), segment(0xDA, &scan), pixels, vec![0xFF, 0xD9]]
-            .concat()
+        let [quantization, sizes, ends] = [(0xDB, [&[0][..], &[1; 64]].concat()), (0xC4, sizes), (0xC4, ends)]
+            .map(|(marker, table)| jpeg_segment(marker, &table));
+        let [frame, scan] = jpeg_headers([width as u16, height as u16], N as u8);
+        [vec![0xFF, 0xD8], quantization, sizes, ends, frame, scan, pixels, vec![0xFF, 0xD9]].concat()
     }
 
     #[test]
@@ -248,7 +220,7 @@ mod tests {
         assert_eq!(decode(PROGRESSIVE).expect("the file is valid"), expected);
 
         // Metadata that looks like scans, which the decoder is then stopped at for nothing.
-        let metadata = segment(0xEF, &[0xFF, 0xDA, 0, 8].repeat(20));
+        let metadata = jpeg_segment(0xEF, &[0xFF, 0xDA, 0, 8].repeat(20));
         let decoy = [&PROGRESSIVE[..2], &metadata, &PROGRESSIVE[2..]].concat();
         assert!(scans(&decoy).len() > scans(PROGRESSIVE).len());
         assert_eq!(decode(&decoy).expect("the file is valid"), expected);

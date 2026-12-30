@@ -207,11 +207,8 @@ fn failed(error: &basisu::Error, part: impl std::fmt::Display) -> ImageError {
 
 #[cfg(test)]
 mod tests {
-    use std::pin::pin;
-
-    use geeb_core_files::poll_once;
-
     use super::*;
+    use crate::testing::{basis_file, finish};
 
     /// Transcodes a file of 16×16 layers with 5 levels, whichever way they're stored.
     fn transcoded(file: &[u8], layers: u32, target: TargetFormat) -> Result<Vec<u8>, ImageError> {
@@ -225,11 +222,7 @@ mod tests {
         };
         let blocks: u32 = (0..shape.mip_levels).map(|level| (4 >> level).max(1_u32).pow(2) * layers).sum();
         let mut texture = vec![0; blocks as usize * target.bytes_per_block_or_pixel()];
-        {
-            let mut decode = pin!(decode(&mut texture, file, target, &header, shape));
-            // It yields whenever its time is up.
-            while poll_once(decode.as_mut()).transpose()?.is_none() {}
-        }
+        finish(decode(&mut texture, file, target, &header, shape))?;
         Ok(texture)
     }
 
@@ -242,18 +235,17 @@ mod tests {
 
     #[test]
     fn layers_are_transcoded_one_after_another() {
-        let etc1s = include_bytes!("../../test_data/basis/etc1s-array.ktx2");
-        let bc1 = include_bytes!("../../test_data/basis/expected/etc1s-array.bc1");
-        assert!(transcoded(etc1s, 3, TargetFormat::Bc1Rgb).expect("the file is valid") == bc1);
-
-        let uastc = include_bytes!("../../test_data/basis/uastc-array.ktx2");
-        let bc7 = include_bytes!("../../test_data/basis/expected/uastc-array.bc7");
-        assert!(transcoded(uastc, 3, TargetFormat::Bc7Rgba).expect("the file is valid") == bc7);
+        for (file, target, expected) in [
+            (basis_file!("etc1s-array.ktx2"), TargetFormat::Bc1Rgb, basis_file!("expected/etc1s-array.bc1")),
+            (basis_file!("uastc-array.ktx2"), TargetFormat::Bc7Rgba, basis_file!("expected/uastc-array.bc7")),
+        ] {
+            assert!(transcoded(file, 3, target).expect("the file is valid") == expected, "{target:?}");
+        }
     }
 
     #[test]
     fn a_video_without_its_key_is_still_animated() {
-        let mut video = include_bytes!("../../test_data/basis/reject-video.ktx2").to_vec();
+        let mut video = basis_file!("reject-video.ktx2").to_vec();
         let key = b"KTXanimData";
         let start = video.windows(key.len()).position(|bytes| bytes == key).expect("it has the key");
         video[start] = b'X';

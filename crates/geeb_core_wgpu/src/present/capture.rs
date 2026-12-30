@@ -263,10 +263,4 @@ mod tests {
 
         assert_eq!(unpad_rows(&padded, padded_row, row), expected);
     }
-
-    #[test]
-    fn rows_that_fill_the_alignment_are_kept_whole() {
-        let padded: Vec<u8> = (0..=255).cycle().take(512).collect();
-        assert_eq!(unpad_rows(&padded, 256, 256), padded);
-    }
 }

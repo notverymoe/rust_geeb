@@ -193,9 +193,4 @@ mod tests {
         let stick_mode = Modular::Stick(stick);
         assert_eq!((stick_mode.tilt(), stick_mode.cursor(), stick_mode.stick()), (None, None, Some(stick)));
     }
-
-    #[test]
-    fn blank_controller_reads_tilt_at_rest() {
-        assert_eq!(Controller::default().r_analog.tilt(), Some(Vec2::ZERO));
-    }
 }

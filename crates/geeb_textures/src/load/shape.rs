@@ -129,20 +129,10 @@ fn check_same_size(image: &ImageHeaderInfo, first: &ImageHeaderInfo) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::load::{ImageSource, TexMapR, TexMapRgba, Tiling};
     use crate::{
-        limits::CompressionSupport,
+        load::{TexMapR, TexMapRgba, Tiling},
         probe::{ChannelOrder, Orientation, SampleType, testing::IMAGE},
-    };
-
-    const LIMITS: Limits = Limits {
-        max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
-        max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
-        max_texture_array_layers: Some(256),
-        max_texture_dimension_1d: Some(8192),
-        max_texture_dimension_2d: Some(8192),
-        max_texture_dimension_3d: Some(2048),
-        compressed_formats: CompressionSupport::empty(),
+        testing::{WEBGPU_LIMITS as LIMITS, empty_sources, unsupported},
     };
 
     const RGBA8: Format = Format::Rgba8Unorm(TexMapRgba::RGBA);
@@ -163,17 +153,8 @@ mod tests {
         format: Format,
         headers: &[ImageHeaderInfo],
     ) -> Result<TextureShape, (usize, UnsupportedReason)> {
-        let sources = vec![ImageSource::Bytes(&[]); headers.len()];
-        let sources = ImageSources::try_new(&sources).expect("a pack has 1 to 4 images");
-        TextureShape::resolve(limits, target, format, headers, &sources).map_err(unsupported)
-    }
-
-    /// Returns which image an error is about, and why it's unsupported.
-    fn unsupported(error: TextureLoadError) -> (usize, UnsupportedReason) {
-        match error {
-            TextureLoadError::Unsupported { image, reason } => (image.index, reason),
-            error => panic!("{error:?}"),
-        }
+        let shape = TextureShape::resolve(limits, target, format, headers, &empty_sources(headers.len()));
+        shape.map_err(|error| unsupported::<()>(Err(error)))
     }
 
     /// Returns how many of an image's levels a target takes.

@@ -112,11 +112,8 @@ mod tests {
 
     #[test]
     fn the_save_prefix_skips_empty_parts() {
-        let identity = |q: &str, o: &str, a: &str| crate::FilesIdentity {
-            qualifier: q.to_owned(),
-            organization: o.to_owned(),
-            application: a.to_owned(),
-        };
+        use crate::tests::identity;
+
         assert_eq!(save_prefix(&identity("moe", "notvery", "blackout")), "moe.notvery.blackout");
         assert_eq!(save_prefix(&identity("", "notvery", "blackout")), "notvery.blackout");
         assert_eq!(save_prefix(&identity("", "", "blackout")), "blackout");
