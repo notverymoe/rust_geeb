@@ -1,8 +1,9 @@
 //! The winit application that owns the window and GPU and drives the cart.
 //!
 //! Every handler ends with `exit_if_failed`. The handlers that run cart code
-//! start with `drain_wgpu`, and only run their body if nothing has failed. Fatal errors set `failed`
-//! rather than returning early, so the exit check is never skipped.
+//! start with `drain_wgpu`, and only run their body if nothing has failed.
+//! Fatal errors set `failed` rather than returning early, so the exit check is
+//! never skipped.
 //!
 //! This file holds the [`Runtime`] and winit's handlers. The rest is split by
 //! what it handles:

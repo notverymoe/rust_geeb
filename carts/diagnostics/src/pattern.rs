@@ -25,11 +25,10 @@
 //! dark step colour, the outer black squares merge into the background, and
 //! the edge squares look uneven when they aren't. The grey contrasts with
 //! both square colours, so every edge square reads at its true size. At an
-//! integer scale, every square should be exactly
-//! one scale step across: squares of mixed widths mean texels are landing
-//! unevenly, which the border alone only shows at the edges. Having one at
-//! each end shows whether the error is in the offset (both wrong) or
-//! accumulates across the image (only the far one wrong).
+//! integer scale, every square should be exactly one scale step across: squares
+//! of mixed widths mean texels are landing unevenly, which the border alone only
+//! shows at the edges. Having one at each end shows whether the error is in the
+//! offset (both wrong) or accumulates across the image (only the far one wrong).
 //!
 //! In the bilinear fallback at exactly half size (a 320×180 surface), each
 //! pixel's sample sits midway between four texels, so every pixel should

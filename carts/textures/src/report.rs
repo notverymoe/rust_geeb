@@ -3,6 +3,7 @@
 use std::fmt::Write;
 
 use geeb::{time::Duration, wgpu};
+use geeb_textures::TextureLoad;
 
 use crate::load::{Loaded, Phase};
 
@@ -10,7 +11,6 @@ use crate::load::{Loaded, Phase};
 pub(crate) struct Sample {
     pub(crate) read: Phase,
     pub(crate) decode: Phase,
-    pub(crate) copy: Phase,
     pub(crate) upload: Duration,
 }
 
@@ -24,8 +24,8 @@ pub(crate) struct Description {
 
 impl From<&Loaded> for Description {
     fn from(loaded: &Loaded) -> Self {
-        let &Loaded { format, size, mip_levels, file_bytes, .. } = loaded;
-        Self { format, size, mip_levels, file_bytes }
+        let TextureLoad { format, size, mip_levels, .. } = loaded.texture;
+        Self { format, size, mip_levels, file_bytes: loaded.file_bytes }
     }
 }
 
@@ -51,26 +51,25 @@ impl Gaps {
 
 /// Returns the heading of the table.
 pub(crate) fn heading() -> String {
-    let line = |name: &str, columns: [&str; 12], last: &str| {
-        let [file, read, decode, busy, first, later, copy, upload, worst, usual, idle, late] = columns;
+    let line = |name: &str, columns: [&str; 11], last: &str| {
+        let [file, read, decode, busy, first, later, upload, worst, usual, idle, late] = columns;
         format!(
-            "     {name:<32} {file:>8} | {read:>7} {decode:>7} {busy:>7} {first:>7} {later:>7} {copy:>7} {upload:>7} | \
+            "     {name:<32} {file:>8} | {read:>7} {decode:>7} {busy:>7} {first:>7} {later:>7} {upload:>7} | \
              {worst:>7} {usual:>7} {idle:>7} {late:>9} | {last}"
         )
     };
     // The longest poll is split because decoders build tables, and browsers compile them, the first time they run.
-    let above =
-        ["file", "read", "decode", "of it", "longest", "poll,", "copy", "upload", "worst", "usual", "worst", "late of"];
-    let below = ["KiB", "", "", "busy", "1st", "later", "", "", "gap", "idle", "idle", "all gaps"];
+    let above = ["file", "read", "decode", "of it", "longest", "poll,", "upload", "worst", "usual", "worst", "late of"];
+    let below = ["KiB", "", "", "busy", "1st", "later", "", "gap", "idle", "idle", "all gaps"];
     [line("", above, ""), line("medians, in ms", below, "texture")].join("\n")
 }
 
-/// Returns the row of a case that made a texture. Times are the medians of its loads, but for the longest polls, which are
-/// the first load's and the longest of the rest.
+/// Returns the row of a case that made a texture. Times are the medians of its loads, but for the longest polls, which
+/// are the first load's and the longest of the rest.
 pub(crate) fn row(name: &str, texture: &Description, samples: &[Sample], gaps: &Gaps) -> String {
     let middle = |time: fn(&Sample) -> Duration| millis(median(samples.iter().map(time)));
     let longest = |samples: &[Sample]| {
-        let polls = samples.iter().map(|sample| sample.decode.longest_poll.max(sample.copy.longest_poll));
+        let polls = samples.iter().map(|sample| sample.decode.longest_poll);
         millis(polls.max().unwrap_or_default())
     };
     let (first, later) = samples.split_at(1.min(samples.len()));
@@ -83,7 +82,6 @@ pub(crate) fn row(name: &str, texture: &Description, samples: &[Sample], gaps: &
         middle(|sample| sample.decode.busy),
         longest(first),
         longest(later),
-        middle(|sample| sample.copy.elapsed),
         middle(|sample| sample.upload),
     ] {
         let _ = write!(row, " {time:>7.1}");

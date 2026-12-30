@@ -20,10 +20,11 @@ pub(crate) mod piles;
 pub(crate) mod room;
 
 use crate::camera::FlyCamera;
-use crate::geometry::hull::ConvexHull;
+use crate::geometry::{hull::ConvexHull, surface::Layer};
 use crate::lights::PointLight;
 use crate::piles::Pile;
 use crate::settings;
+use glam::DVec3;
 use movers::Mover;
 
 /// Which scene a run shows.
@@ -56,6 +57,22 @@ impl Scene {
             Self::Room => room::brushes(),
             Self::Mall => mall::brushes(),
             Self::Piles => piles::brushes(),
+        }
+    }
+
+    /// What a face of one of the still brushes wears, by the brush's shape:
+    /// carpet on the floors, brick for whatever stands taller than a door,
+    /// and wood for the rest.
+    pub(crate) fn layer(self, brush: &ConvexHull, normal: DVec3) -> Layer {
+        let (min, max) = brush.bounds();
+        let size = max - min;
+        let is_slab = size.z < 1.5 && size.x.min(size.y) > 3.5;
+        if is_slab && normal.z > 0.5 {
+            Layer::Carpet
+        } else if size.z > 3.5 || (self == Self::Room && room::is_brick(min, max)) {
+            Layer::Brick
+        } else {
+            Layer::Wood
         }
     }
 

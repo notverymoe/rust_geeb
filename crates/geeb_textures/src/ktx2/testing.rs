@@ -118,3 +118,11 @@ impl File<'_> {
         [file, descriptor, key_values, data.to_vec()].concat()
     }
 }
+
+/// Returns a Zstandard frame of `blocks` blocks, each 128 KiB of the same byte.
+pub(crate) fn endless(header: &[u8], blocks: usize) -> Vec<u8> {
+    // Its size, and its type, a run of one byte. It isn't the last block.
+    let [low, middle, high, _] = ((128_u32 * 1024) << 3 | 1 << 1).to_le_bytes();
+    let blocks = [low, middle, high, 7].repeat(blocks);
+    [&[0x28, 0xB5, 0x2F, 0xFD], header, &blocks].concat()
+}

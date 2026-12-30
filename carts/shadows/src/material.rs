@@ -1,13 +1,17 @@
 //! The one surface material every face wears: a carpet's colour and normal
-//! maps (Carpet004 from ambientCG, CC0), baked from their 1024² originals
-//! down to 512², 8-bit RGB, in the cart's `data` folder.
+//! maps (Carpet003 from ambientCG, CC0), 2048² with every mip level, in the
+//! cart's `data` folder. `make-textures.py` makes them from the originals.
 //!
-//! A job ([`load`]) reads and decodes both maps, and builds their full mip
-//! chains, since the files hold none and wgpu doesn't generate them. Until
-//! it's done, every face wears the maps' average. Each level halves the one
-//! above with a 2×2 box filter: colour is averaged in linear light rather
-//! than in its sRGB encoding, which would darken it level by level, and
-//! normals are averaged as vectors and renormalised.
+//! They're Basis Universal, which becomes whichever compressed format the
+//! device takes, at a quarter of the memory of plain pixels. They arrive in
+//! two steps, and nothing waits for either:
+//!
+//! 1. A job ([`load`]) reads and transcodes both files.
+//! 2. Each frame uploads a little more of them
+//!    ([`upload_next`](Material::upload_next)), from the smallest mip level
+//!    up, so the carpet starts as a blur and sharpens.
+//!
+//! Until the first of it is there, every face wears the maps' average.
 //!
 //! The normal map is the DirectX-convention one: green points along +v,
 //! which runs down the image, as WebGPU's texture coordinates do.
@@ -15,98 +19,59 @@
 use geeb::{
     CartCtx,
     files::{Files, path::Path},
-    jobs::{JobHandle, yield_if_due},
+    jobs::JobHandle,
+    time::Duration,
     wgpu,
 };
-use geeb_textures::{Format, ImageSource, Limits, Target, TexMapRgba, TextureLoadDescriptor};
-use glam::Vec3;
-
-/// One of the material's maps: where it is, and how its mips are averaged.
-struct Map {
-    path: &'static str,
-    format: Format,
-    /// Takes a stored component, from 0 to 1, into the space its mips are
-    /// averaged in.
-    decode: fn(f32) -> f32,
-    /// Applied to every texel, the image's own included, before the level
-    /// below averages it.
-    finish: fn(Vec3) -> Vec3,
-    /// Takes a texel back to stored components.
-    encode: fn(Vec3) -> Vec3,
-}
-
-/// The colour map, sRGB.
-const COLOUR: Map = Map {
-    path: "/data/carpet_colour.png",
-    format: Format::Rgba8UnormSrgb(TexMapRgba::RGB),
-    decode: srgb_to_linear,
-    finish: |texel| texel,
-    encode: |texel| texel.map(linear_to_srgb),
+use geeb_textures::{
+    CompressedFormat, CompressedLoadDescriptor, CompressedTarget, ImageSource, Limits, TextureLoad, load_compressed,
 };
+use geeb_util_wgpu::{TextureUpload, TextureUploadQueue, UploadRate};
 
-/// The tangent-space normal map, each component mapped from [-1, 1] to
-/// [0, 1].
-const NORMAL: Map = Map {
-    path: "/data/carpet_normal.png",
-    format: Format::Rgba8Unorm(TexMapRgba::RGB),
-    decode: |c| c * 2.0 - 1.0,
-    finish: |texel| texel.normalize_or(Vec3::Z),
-    encode: |texel| texel * 0.5 + 0.5,
-};
+/// The colour map's file, sRGB.
+const COLOUR: (&str, CompressedFormat) = ("/data/carpet_colour.ktx2", CompressedFormat::RgbaSrgb);
+
+/// The normal map's file. It holds x and y, from [-1, 1] mapped to [0, 1], and
+/// the shader works z out.
+const NORMAL: (&str, CompressedFormat) = ("/data/carpet_normal.ktx2", CompressedFormat::Rg);
+
+/// The carpet's average colour, to wear until the maps arrive, as
+/// `make-textures.py` prints it.
+const FLAT_COLOUR: [u8; 4] = [168, 169, 170, 255];
+
+/// A normal straight out of the surface.
+const FLAT_NORMAL: [u8; 4] = [128, 128, 255, 255];
 
 /// The most samples anisotropic filtering takes along a pixel's footprint,
 /// which keeps floors seen at a glancing angle sharp into the distance.
 const ANISOTROPY: u16 = 8;
 
-/// Both maps' mip chains, ready to upload.
+/// Both maps, loaded and ready to upload.
 pub(crate) struct Maps {
-    colour: Vec<Level>,
-    normal: Vec<Level>,
-}
-
-impl Maps {
-    /// Returns one texel for each map, to wear until they're loaded: the
-    /// carpet's average colour, and a normal straight out of the surface.
-    fn flat() -> Self {
-        let level = |texel| vec![Level { side: 1, bytes: Vec::from(texel) }];
-        Self { colour: level([130, 131, 132, 255]), normal: level([128, 128, 255, 255]) }
-    }
-}
-
-/// One mip level, square, four bytes a texel.
-struct Level {
-    side: u32,
-    bytes: Vec<u8>,
+    colour: TextureLoad,
+    normal: TextureLoad,
 }
 
 /// Starts loading both maps in a job. An error says which file and why.
 pub(crate) fn load(ctx: &CartCtx<'_>) -> JobHandle<Result<Maps, String>> {
     let limits = Limits::from(ctx.device());
     ctx.spawn(move |job| async move {
-        let source = |map: &Map| ImageSource::Path(Path::new(map.path));
         Ok(Maps {
-            colour: load_map(Some(job.files()), limits, &COLOUR, source(&COLOUR)).await?,
-            normal: load_map(Some(job.files()), limits, &NORMAL, source(&NORMAL)).await?,
+            colour: load_map(job.files(), limits, COLOUR).await?,
+            normal: load_map(job.files(), limits, NORMAL).await?,
         })
     })
 }
 
-/// Loads `map` from `source`, and returns its mip chain. The image has to be
-/// square, with a power-of-two side, so that every level halves exactly.
+/// Loads the file at `path`, in the device's own format for `format`.
 async fn load_map(
-    files: Option<Files>,
+    files: Files,
     limits: Limits,
-    map: &Map,
-    source: ImageSource<'_>,
-) -> Result<Vec<Level>, String> {
-    let descriptor = TextureLoadDescriptor::new(limits, Target::D2, map.format, [source]);
-    let texture = geeb_textures::load(files, descriptor).await.map_err(|error| error.to_string())?;
-    let [width, height, _] = texture.size;
-    if width != height || !width.is_power_of_two() {
-        return Err(format!("{} is {width}×{height}, not a square power of two", map.path));
-    }
-    let bytes = texture.data.read().await.map_err(|error| error.to_string())?;
-    Ok(mip_chain(width, &bytes, map).await)
+    (path, format): (&str, CompressedFormat),
+) -> Result<TextureLoad, String> {
+    let source = ImageSource::Path(Path::new(path));
+    let descriptor = CompressedLoadDescriptor::new(limits, CompressedTarget::D2, format, source);
+    load_compressed(Some(files), descriptor).await.map_err(|error| error.to_string())
 }
 
 /// The material's textures and sampler, bound as one group.
@@ -114,11 +79,14 @@ pub(crate) struct Material {
     pub(crate) layout: wgpu::BindGroupLayout,
     pub(crate) group: wgpu::BindGroup,
     sampler: wgpu::Sampler,
+    /// The colour and normal views `group` binds.
+    views: [wgpu::TextureView; 2],
+    /// The maps' uploads, each keyed by its place in `views`.
+    uploads: TextureUploadQueue<usize>,
 }
 
 impl Material {
-    /// Creates the material, wearing the maps' average until
-    /// [`set_maps`](Self::set_maps).
+    /// Creates the material, wearing the maps' average until they arrive.
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("material"),
@@ -156,131 +124,104 @@ impl Material {
                 },
             ],
         });
-        let group = bind(device, queue, &layout, &sampler, &Maps::flat());
-        Self { layout, group, sampler }
+        let views = [
+            flat(device, queue, wgpu::TextureFormat::Rgba8UnormSrgb, FLAT_COLOUR),
+            flat(device, queue, wgpu::TextureFormat::Rgba8Unorm, FLAT_NORMAL),
+        ];
+        let group = bind(device, &layout, &sampler, &views);
+        let uploads = TextureUploadQueue::new(upload_rate());
+        Self { layout, group, sampler, views, uploads }
     }
 
-    /// Uploads `maps`, for the material to wear from the next pass on.
-    pub(crate) fn set_maps(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, maps: &Maps) {
-        self.group = bind(device, queue, &self.layout, &self.sampler, maps);
+    /// Starts uploading `maps`, which [`upload_next`](Self::upload_next) goes
+    /// on with.
+    pub(crate) fn set_maps(&mut self, device: &wgpu::Device, maps: Maps) {
+        for (key, (map, label)) in
+            [(maps.colour, "carpet colour"), (maps.normal, "carpet normal")].into_iter().enumerate()
+        {
+            let upload = map.into_upload(device, label).expect("a load gives whole mip levels");
+            self.uploads.push(key, 0, upload);
+        }
+    }
+
+    /// Whether the maps are still being uploaded.
+    pub(crate) const fn is_uploading(&self) -> bool {
+        !self.uploads.is_empty()
+    }
+
+    /// Uploads as much more of the maps as a frame that took `dt` can, and
+    /// wears the mip levels that are all there from the next pass on. Call it
+    /// once a frame.
+    pub(crate) fn upload_next(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, dt: Duration) {
+        let ready = self.uploads.write_next(queue, dt);
+        if ready.is_empty() {
+            return;
+        }
+        // A view can't grow, so each level that arrives comes with another,
+        // and the group is made again to bind it.
+        for map in ready {
+            self.views[map.key] = map.view;
+        }
+        self.group = bind(device, &self.layout, &self.sampler, &self.views);
+        if !self.is_uploading() {
+            log::info!("shadows: material uploaded");
+        }
     }
 }
 
-/// Uploads `maps` and binds them with `sampler`.
+/// Binds the colour and normal `views` with `sampler`.
 fn bind(
     device: &wgpu::Device,
-    queue: &wgpu::Queue,
     layout: &wgpu::BindGroupLayout,
     sampler: &wgpu::Sampler,
-    maps: &Maps,
+    [colour, normal]: &[wgpu::TextureView; 2],
 ) -> wgpu::BindGroup {
-    let colour = upload(device, queue, "carpet colour", wgpu::TextureFormat::Rgba8UnormSrgb, &maps.colour);
-    let normal = upload(device, queue, "carpet normal", wgpu::TextureFormat::Rgba8Unorm, &maps.normal);
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("material"),
         layout,
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&colour) },
-            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&normal) },
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(colour) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(normal) },
             wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sampler) },
         ],
     })
 }
 
-/// Returns the mip chain of `map`'s pixels, four bytes a texel, from the
-/// image itself down to a single texel. Yields between rows when its time is
-/// up.
-async fn mip_chain(side: u32, bytes: &[u8], map: &Map) -> Vec<Level> {
-    let mut texels = Vec::with_capacity((side * side) as usize);
-    for row in bytes.as_chunks::<4>().0.chunks(side as usize) {
-        texels.extend(row.iter().map(|&[r, g, b, _]| {
-            let stored = Vec3::from_array([r, g, b].map(|c| f32::from(c) / 255.0));
-            (map.finish)(stored.map(map.decode))
-        }));
-        yield_if_due().await;
-    }
-
-    let mut chain = vec![to_level(side, &texels, map).await];
-    let mut above_side = side;
-    while above_side > 1 {
-        let side = above_side / 2;
-        let texel = |x: u32, y: u32| texels[(y * above_side + x) as usize];
-        let mut below = Vec::with_capacity((side * side) as usize);
-        for y in (0..above_side).step_by(2) {
-            below.extend(
-                (0..above_side).step_by(2).map(|x| {
-                    (map.finish)((texel(x, y) + texel(x + 1, y) + texel(x, y + 1) + texel(x + 1, y + 1)) / 4.0)
-                }),
-            );
-            yield_if_due().await;
-        }
-        chain.push(to_level(side, &below, map).await);
-        texels = below;
-        above_side = side;
-    }
-    chain
-}
-
-/// Returns `texels` as `map` stores them.
-async fn to_level(side: u32, texels: &[Vec3], map: &Map) -> Level {
-    let mut bytes = Vec::with_capacity(texels.len() * 4);
-    for row in texels.chunks(side as usize) {
-        bytes.extend(row.iter().flat_map(|&texel| to_bytes((map.encode)(texel))));
-        yield_if_due().await;
-    }
-    Level { side, bytes }
-}
-
-/// Uploads a mip chain as a texture of `format`.
-fn upload(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    label: &str,
-    format: wgpu::TextureFormat,
-    chain: &[Level],
-) -> wgpu::TextureView {
-    let size = |side| wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 };
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(label),
-        size: size(chain[0].side),
-        mip_level_count: chain.len() as u32,
+/// Returns a view of a texture of one texel.
+fn flat(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, texel: [u8; 4]) -> wgpu::TextureView {
+    let size = wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 };
+    let descriptor = wgpu::TextureDescriptor {
+        label: Some("flat material"),
+        size,
+        mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    for (mip_level, level) in chain.iter().enumerate() {
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: mip_level as u32,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &level.bytes,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * level.side), rows_per_image: None },
-            size(level.side),
-        );
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
+    };
+    let mut upload = TextureUpload::new(device, &descriptor, texel).expect("it's the size of its texels");
+    upload.write_next(queue, usize::MAX);
+    upload.ready_view().expect("all of it was uploaded")
+}
+
+/// How fast the maps are uploaded: the default rate, or as many KiB a second
+/// as `SHADOWS_UPLOAD` says, such as 1000 to watch them sharpen. A web build uses
+/// what it was set to while building.
+fn upload_rate() -> UploadRate {
+    let built_with = option_env!("SHADOWS_UPLOAD").filter(|_| cfg!(target_arch = "wasm32")).map(str::to_owned);
+    let Some(value) = std::env::var("SHADOWS_UPLOAD").ok().or(built_with) else { return UploadRate::default() };
+    match value.parse::<u32>() {
+        // With no overhead, so that a slow rate is all spent on what shows.
+        Ok(kib) if kib > 0 => {
+            UploadRate { bytes_per_second: u64::from(kib) << 10, write_overhead: 0, ..UploadRate::default() }
+        }
+        _ => {
+            log::warn!("shadows: SHADOWS_UPLOAD {value:?} isn't a positive number of KiB a second");
+            UploadRate::default()
+        }
     }
-    texture.create_view(&wgpu::TextureViewDescriptor::default())
-}
-
-/// A texel's four bytes, from components between 0 and 1, alpha 1.
-fn to_bytes(texel: Vec3) -> [u8; 4] {
-    let [r, g, b] = texel.to_array().map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
-    [r, g, b, u8::MAX]
-}
-
-/// An sRGB-encoded component in linear light.
-fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.040_45 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-}
-
-/// A component in linear light, sRGB-encoded.
-fn linear_to_srgb(c: f32) -> f32 {
-    if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
 }
 
 #[cfg(test)]
@@ -288,66 +229,26 @@ mod tests {
     use super::*;
     use geeb_textures::CompressionSupport;
 
-    /// Loads a map from the cart's data folder.
-    fn load(map: &Map) -> Vec<Level> {
-        let limits = Limits {
-            max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
-            max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
-            max_texture_array_layers: None,
-            max_texture_dimension_1d: None,
-            max_texture_dimension_2d: None,
-            max_texture_dimension_3d: None,
-            compressed_formats: CompressionSupport::empty(),
-        };
-        let file = std::fs::read(format!("{}{}", env!("CARGO_MANIFEST_DIR"), map.path)).expect("the map is there");
-        pollster::block_on(load_map(None, limits, map, ImageSource::Bytes(&file))).expect("the map loads")
-    }
-
-    /// Both maps load, and every chain runs down to one texel.
+    /// Both files load on every kind of device, with a full mip chain.
     #[test]
-    fn the_maps_load_into_full_chains() {
-        for map in [COLOUR, NORMAL] {
-            let sides: Vec<u32> = load(&map).iter().map(|level| level.side).collect();
-            assert_eq!(sides, [512, 256, 128, 64, 32, 16, 8, 4, 2, 1], "{}", map.path);
-        }
-    }
-
-    /// What's worn until the maps load is their last level, their average, so
-    /// nothing flashes as they arrive.
-    #[test]
-    fn the_flat_colour_is_the_average() {
-        let chain = load(&COLOUR);
-        let average = &chain.last().expect("a chain has levels").bytes;
-        assert!(average.iter().zip(&Maps::flat().colour[0].bytes).all(|(a, b)| a.abs_diff(*b) <= 1), "{average:?}");
-    }
-
-    /// Black and white texels average to half the light, not half the
-    /// encoding: sRGB 188, not 128.
-    #[test]
-    fn colour_averages_in_linear_light() {
-        let (black, white) = ([0, 0, 0, 255], [255; 4]);
-        let chain = pollster::block_on(mip_chain(2, &[black, white, white, black].concat(), &COLOUR));
-        assert_eq!(chain[1].bytes, [188, 188, 188, 255]);
-    }
-
-    /// Every level of the normal map holds unit normals, to within what 8
-    /// bits can store.
-    #[test]
-    fn normals_stay_unit_length() {
-        for level in load(&NORMAL) {
-            for &[r, g, b, _] in level.bytes.as_chunks::<4>().0 {
-                let normal = Vec3::from_array([r, g, b].map(|c| (NORMAL.decode)(f32::from(c) / 255.0)));
-                assert!((normal.length() - 1.0).abs() < 0.01, "{normal} at side {}", level.side);
+    fn the_maps_load_with_every_mip_level() {
+        for formats in [CompressionSupport::BC, CompressionSupport::ETC2 | CompressionSupport::ASTC] {
+            let limits = Limits {
+                max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
+                max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
+                max_texture_array_layers: None,
+                max_texture_dimension_1d: None,
+                max_texture_dimension_2d: None,
+                max_texture_dimension_3d: None,
+                compressed_formats: formats,
+            };
+            for (path, format) in [COLOUR, NORMAL] {
+                let file = std::fs::read(format!("{}{path}", env!("CARGO_MANIFEST_DIR"))).expect("the map is there");
+                let descriptor =
+                    CompressedLoadDescriptor::new(limits, CompressedTarget::D2, format, ImageSource::Bytes(&file));
+                let map = pollster::block_on(load_compressed(None, descriptor)).expect("the map loads");
+                assert_eq!((map.size, map.mip_levels), ([2048, 2048, 1], 12), "{path}");
             }
-        }
-    }
-
-    /// The conversions to and from sRGB undo each other.
-    #[test]
-    fn srgb_round_trips() {
-        for i in 0..=255_u8 {
-            let c = f32::from(i) / 255.0;
-            assert!((linear_to_srgb(srgb_to_linear(c)) - c).abs() < 1e-5, "{i}");
         }
     }
 }

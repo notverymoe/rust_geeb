@@ -8,8 +8,8 @@
 //!    wants to run, here its window title, its framebuffer size and the GPU
 //!    features it requires, and gives GEEB a closure to create it.
 //! 2. That closure, once the GPU is ready, builds the cart: here, the
-//!    level. The material's images load in a job started there, which
-//!    `tick` checks on until it's done.
+//!    level. The material's images load in jobs started there, which
+//!    `tick` takes them from as they arrive.
 //! 3. Then, over and over: `event` for anything GEEB has to tell the cart,
 //!    such as the framebuffer being replaced at a new size; `tick` to move
 //!    the game on by the time that's passed; and `draw` to record the
@@ -43,7 +43,7 @@ use crate::lights::lightning::Lightning;
 use crate::lights::moving::MovingLight;
 use crate::piles::Pile;
 use crate::piles::ball::Ball;
-use crate::renderer::{Renderer, material::Maps};
+use crate::renderer::{Renderer, material};
 use crate::scenes::{self, movers::Mover};
 use crate::settings;
 #[cfg(not(target_arch = "wasm32"))]
@@ -53,7 +53,6 @@ use crate::volumes::still::ShadowVolume;
 use geeb::{
     CaptureTarget, Cart, CartCtx, CartEvent, PreparedCart,
     config::{CartConfig, FeatureSettings, GraphicsSettings, WindowSettings},
-    jobs::{JobHandle, RecvError},
     time::{Duration, Instant},
     wgpu,
 };
@@ -128,7 +127,7 @@ pub(crate) struct Shadows {
     lightning: Lightning,
     renderer: Renderer,
     /// The material's maps, while they load.
-    maps: Option<JobHandle<Result<Maps, String>>>,
+    maps: Option<material::Loading>,
     camera: FlyCamera,
     /// Index into the scene's viewpoints of the last viewpoint jumped to.
     viewpoint: usize,
@@ -228,6 +227,7 @@ impl Cart for Shadows {
         }
         self.renderer.poll();
         self.finish_material(ctx);
+        self.renderer.material_mut().upload_next(ctx.device(), ctx.queue(), dt);
         self.finish_still_volumes(ctx);
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -320,22 +320,13 @@ impl Cart for Shadows {
 }
 
 impl Shadows {
-    /// Puts the material's maps on once they're loaded. If they can't be, logs
-    /// why and keeps the flat ones.
+    /// Hands what has been loaded of the material's maps over to be uploaded.
     fn finish_material(&mut self, ctx: &CartCtx<'_>) {
-        let Some(job) = &mut self.maps else { return };
-        match job.try_recv(ctx.tick()) {
-            Err(RecvError::NotReady) => return,
-            Ok(Ok(maps)) => {
-                self.renderer.set_maps(ctx.device(), ctx.queue(), &maps);
-                log::info!("shadows: material loaded");
-            }
-            Ok(Err(error)) => log::error!("shadows: the material can't be loaded: {error}"),
-            Err(RecvError::Empty | RecvError::Cancelled) => {
-                log::error!("shadows: the material can't be loaded: its job gave no result");
-            }
+        if let Some(loading) = &mut self.maps
+            && !self.renderer.material_mut().take_loaded(ctx.device(), loading)
+        {
+            self.maps = None;
         }
-        self.maps = None;
     }
 
     /// Uploads the still volumes once they're all built, which lights the
@@ -405,7 +396,9 @@ impl Shadows {
     /// they wait for its material and its still volumes.
     #[cfg(not(target_arch = "wasm32"))]
     fn tick_tools(&mut self, ctx: &mut CartCtx<'_>, dt: Duration) -> bool {
-        if (self.maps.is_some() || self.still_build.is_some()) && (self.capture.is_some() || self.bench.is_some()) {
+        let is_loading =
+            self.maps.is_some() || self.renderer.material_mut().is_uploading() || self.still_build.is_some();
+        if is_loading && (self.capture.is_some() || self.bench.is_some()) {
             return true;
         }
         if let Some(capture) = &mut self.capture {

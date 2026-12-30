@@ -67,7 +67,7 @@ pub mod input {
 pub mod files {
     pub use geeb_core_files::{
         DirBaseNative, DirBaseWeb, Files, FilesError, FilesNativeSettings, FilesResult, FilesSettings,
-        FilesWebSettings, InvalidPathReason, NVRAM_CAP, NvramError, PlatformError, path,
+        FilesWebSettings, InvalidPathReason, NVRAM_CAP, NvramError, PartialRead, PlatformError, path,
     };
 }
 

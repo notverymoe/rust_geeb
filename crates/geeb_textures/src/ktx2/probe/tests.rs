@@ -1,7 +1,5 @@
-use super::{
-    testing::{ETC1S, File, RGBA8},
-    *,
-};
+use super::*;
+use crate::ktx2::testing::{ETC1S, File, RGBA8};
 
 impl File<'_> {
     /// Probes the file, which has to be one that's supported.

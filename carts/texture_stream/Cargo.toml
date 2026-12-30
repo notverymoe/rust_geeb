@@ -1,0 +1,19 @@
+[package]
+name = "texture_stream"
+description = "Uploads 96 textures over many frames, three ways, timing how soon they can be seen and what frames pay for it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Captures the queue's run at four points, then exits, to check it without a person at the screen.
+capture = ["geeb/capture"]
+
+[dependencies]
+geeb = { workspace = true }
+geeb-util-wgpu = { workspace = true }
+log = { workspace = true }
+
+[lints]
+workspace = true

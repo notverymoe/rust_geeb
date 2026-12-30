@@ -11,6 +11,7 @@
 //! a mover. So the texture stays where the brush was authored, off the
 //! drawn corners by no more than the snap moved them, and a mover's texture
 //! travels with it.
+//!
 //! The projection is linear, so a corner the T-junction step inserts takes
 //! the UV at its place along the edge.
 //!

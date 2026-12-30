@@ -1,18 +1,9 @@
 use geeb_core_jobs::yield_if_due;
+use geeb_util_wgpu::{TextureUpload, TextureUploadError};
 
-use crate::{error::TextureLoadError, probe::TransferFunction};
+use crate::probe::TransferFunction;
 
 use super::{AlphaMode, Target};
-
-#[cfg(all(target_family = "wasm", target_os = "unknown"))]
-use super::{Format, take_read_turn};
-
-#[cfg(all(target_family = "wasm", target_os = "unknown"))]
-use crate::{
-    decode::placement::Placement,
-    error::{ImageError, ImageId, UnsupportedReason},
-    web::image::BrowserImage,
-};
 
 /// A loaded texture, with what's needed to create and fill it in wgpu.
 pub struct TextureLoad {
@@ -41,93 +32,62 @@ pub struct TextureLoad {
     /// The tile at a column and row is layer `row * columns + column`, or stays there in a 2D sheet.
     pub grid: [u32; 2],
 
-    /// The texture's pixels, or its blocks if it's compressed, which [`TextureData::read`] gives.
-    pub data: TextureData,
+    /// The texture's pixels, or its blocks if it's compressed, tightly packed in wgpu's `MipMajor` order: mip levels one
+    /// after another, largest first, and within each level its layers or slices. Samples are little-endian.
+    pub data: Box<[u8]>,
 }
 
-/// A texture's pixels, which may still be in the browser on web.
-///
-/// Dropping it frees them, wherever they are. Those in the browser aren't in wasm's memory until they're read, so read
-/// a texture when it's about to be uploaded rather than keeping its bytes.
-pub struct TextureData {
-    /// The texture, with every image but those in `frames` written to it. It's empty until the first one is.
-    bytes: Vec<u8>,
-
-    /// How many bytes the texture is.
-    length: usize,
-
-    /// The images that are still in the browser.
-    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
-    frames: Vec<Frame>,
-}
-
-/// An image that's still in the browser, with where it goes.
-#[cfg(all(target_family = "wasm", target_os = "unknown"))]
-pub(crate) struct Frame {
-    pub image: BrowserImage,
-    pub id: ImageId,
-    pub format: Format,
-    pub placement: Placement,
-}
-
-impl TextureData {
-    /// Returns a texture of `length` bytes with nothing in it.
-    pub(crate) const fn new(length: usize) -> Self {
-        Self {
-            bytes: Vec::new(),
-            length,
-            #[cfg(all(target_family = "wasm", target_os = "unknown"))]
-            frames: Vec::new(),
-        }
-    }
-
-    /// Returns the texture to write to, which is all zeros the first time.
-    pub(crate) async fn bytes_mut(&mut self) -> &mut [u8] {
-        if self.bytes.is_empty() {
-            self.bytes = zeroed(self.length).await;
-        }
-        &mut self.bytes
-    }
-
-    /// Adds an image to be written when the texture is read.
-    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
-    pub(crate) fn add_frame(&mut self, frame: Frame) {
-        self.frames.push(frame);
-    }
-
-    /// Returns the pixels, tightly packed in wgpu's `MipMajor` order: mip levels one after another, largest first, and
-    /// within each level its layers or slices. Samples are little-endian.
+impl TextureLoad {
+    /// Returns what to create the texture with, for sampling it in a shader.
     ///
-    /// It's ready at once natively. On web, pixels in the browser are copied out a few rows at a time, so await it in a
-    /// job, where it yields in between. Only 128 MiB of textures are copied at once and the rest wait, so don't start a
-    /// read and then leave it neither polled nor dropped.
+    /// Its `texture_binding_view_dimension` is the load's [`target`](Self::target), so that
+    /// [`TextureUpload::ready_view`] is a cubemap for a cubemap, and an array for an array of one layer. To change
+    /// anything, such as the usage, take the rest from this and give it to [`TextureUpload::new`] with
+    /// [`data`](Self::data).
+    #[must_use]
+    pub const fn descriptor<'a>(&self, label: &'a str) -> wgpu::TextureDescriptor<'a> {
+        texture_descriptor(self.target, self.size, self.mip_levels, self.format, label)
+    }
+
+    /// Creates the texture on the GPU as [`descriptor`](Self::descriptor) says, and returns its upload, which takes the
+    /// data. Call its [`write_next`](TextureUpload::write_next) once a frame until it's finished.
+    ///
+    /// A texture loaded without the device's limits, for the CPU, can be too large to create.
     ///
     /// # Errors
     ///
-    /// Returns [`UnsupportedReason::BrowserRead`](crate::UnsupportedReason::BrowserRead) if the browser can't give the
-    /// pixels it decoded, which none is known to do.
-    pub async fn read(mut self) -> Result<Box<[u8]>, TextureLoadError> {
-        // Held until every frame is read, and counts the texture as well if it isn't in memory yet.
-        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
-        let _turn = if self.frames.is_empty() { None } else { Some(take_read_turn(self.length).await) };
-        self.bytes_mut().await;
-        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
-        for Frame { image, id, format, placement } in self.frames {
-            let index = id.index as u8;
-            image
-                .read(&mut self.bytes, format, &placement, index)
-                .await
-                .map_err(|reason| ImageError::Unsupported(UnsupportedReason::BrowserRead(reason)).at(id))?;
-        }
-        Ok(self.bytes.into_boxed_slice())
+    /// Returns an error if [`data`](Self::data) was changed to another length since it was loaded.
+    pub fn into_upload(self, device: &wgpu::Device, label: &str) -> Result<TextureUpload, TextureUploadError> {
+        TextureUpload::new(device, &self.descriptor(label), self.data)
     }
+}
 
-    /// Returns the pixels, which are always in memory natively.
-    #[cfg(test)]
-    #[allow(dead_code, reason = "only some formats' tests use it")]
-    pub(crate) fn into_bytes(self) -> Box<[u8]> {
-        let read = std::pin::pin!(self.read());
-        geeb_core_files::poll_once(read).expect("it's ready at once").expect("nothing can go wrong natively")
+/// Returns what to create a texture with, for a load's `target`.
+pub(crate) const fn texture_descriptor(
+    target: Target,
+    size: [u32; 3],
+    mip_levels: u32,
+    format: wgpu::TextureFormat,
+    label: &str,
+) -> wgpu::TextureDescriptor<'_> {
+    let (dimension, view) = match target {
+        Target::D1 => (wgpu::TextureDimension::D1, wgpu::TextureViewDimension::D1),
+        Target::D2 | Target::D2Sheet(_) => (wgpu::TextureDimension::D2, wgpu::TextureViewDimension::D2),
+        Target::D2Array(_) => (wgpu::TextureDimension::D2, wgpu::TextureViewDimension::D2Array),
+        Target::Cubemap => (wgpu::TextureDimension::D2, wgpu::TextureViewDimension::Cube),
+        Target::D3(_) => (wgpu::TextureDimension::D3, wgpu::TextureViewDimension::D3),
+    };
+    let [width, height, depth_or_array_layers] = size;
+    wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers },
+        mip_level_count: mip_levels,
+        sample_count: 1,
+        dimension,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING.union(wgpu::TextureUsages::COPY_DST),
+        view_formats: &[],
+        texture_binding_view_dimension: Some(view),
     }
 }
 
@@ -135,7 +95,7 @@ impl TextureData {
 ///
 /// Natively the system hands out zeroed memory, so they're free. On web they have to be written, which takes several
 /// milliseconds for a large texture, so it yields along the way.
-async fn zeroed(len: usize) -> Vec<u8> {
+pub(crate) async fn zeroed(len: usize) -> Vec<u8> {
     /// How many are written at a time.
     const STEP: usize = 4 * 1024 * 1024;
 
@@ -148,4 +108,39 @@ async fn zeroed(len: usize) -> Vec<u8> {
         yield_if_due().await;
     }
     zeros
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::load::Tiling;
+
+    #[test]
+    fn a_texture_binds_as_the_target_that_was_asked_for() {
+        use wgpu::{TextureDimension as Texture, TextureViewDimension as View};
+
+        for (target, layers, dimension, view) in [
+            (Target::D1, 1, Texture::D1, View::D1),
+            (Target::D2, 1, Texture::D2, View::D2),
+            (Target::D2Sheet(Tiling::NONE), 1, Texture::D2, View::D2),
+            // wgpu would take these two for a 2D texture and an array.
+            (Target::D2Array(Tiling::NONE), 1, Texture::D2, View::D2Array),
+            (Target::Cubemap, 6, Texture::D2, View::Cube),
+            (Target::D3(Tiling::NONE), 4, Texture::D3, View::D3),
+        ] {
+            let texture = TextureLoad {
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                target,
+                size: [8, 8, layers],
+                mip_levels: 3,
+                alpha_mode: AlphaMode::Straight,
+                transfer_function: None,
+                grid: [1, 1],
+                data: Box::default(),
+            };
+            let descriptor = texture.descriptor("door");
+            assert_eq!((descriptor.dimension, descriptor.texture_binding_view_dimension), (dimension, Some(view)));
+            assert_eq!((descriptor.size.depth_or_array_layers, descriptor.mip_level_count), (layers, 3));
+        }
+    }
 }

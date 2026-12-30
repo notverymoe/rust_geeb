@@ -71,6 +71,7 @@ Measured 2026-12-28 with the thrasher and with pages of their own, headless and 
 ## Data
 
 - **`/data/` goes through the HTTP cache,** like any `fetch`. With `Last-Modified` and no `Cache-Control`, as Python's `http.server` sends, browsers may cache heuristically and skip the server: Chrome kept reading `/data/` files after they'd been moved away (2026-12-14), while Firefox reported `NotFound`. `serve.sh` sends `no-cache`, which revalidates every time. GEEB leaves caching to the host, so a shipped game's server sets its own `Cache-Control`. **Open:** a build-dependent cache buster, so a new build's data isn't served from an old build's cache.
+- **Range requests** (`Files::read_range`) work in both browsers, a fresh cache or a warm one (headless Firefox 162 and Chromium 159, 2026-12-30). Python's `http.server` takes none, so `serve.sh` adds them, and `RANGES=0` turns them off again. Then every read is of the whole file, though the browser's cache answers the later ones.
 
 ## Image decoding
 
@@ -113,6 +114,13 @@ The `textures` cart on the maintainer's machine (2026-12-28, 5950X and RTX 2070 
 | OpenEXR, as 16-bit floats | 97 and 126 | 4 and 3 | 2.2 and 23.7 | 2 |
 
 - **In Firefox it's uploads that make frames late.** They block for 0.6 to 0.75 ms a MiB, whatever the format, so large ones are the cart's to spread over frames.
+- **2 MiB a frame keeps them short:** `TextureUpload` with that budget, one call a tick, took 0.4 ms at the median in Chromium and 1.3 in Firefox, and 2.5 at the worst of 845 calls in each (headless, 2026-12-28). Several calls in one frame can still block Chromium for 10 to 20 ms, so the budget is for the frame, not the call.
+- **Many at once go through `TextureUploadQueue`,** measured with the `texture_stream` cart (headless at 60 Hz, 2026-12-29): 96 textures, 227 MiB, at 120 MiB a second. Every texture has a usable level after 167 ms in Chromium and 175 in Firefox, against 1.9 s one after another, and the whole lot takes 2.0 s. The calls take 0.5 ms at the median in Chromium and 1.5 in Firefox.
+- **Firefox can lose the device over too much in one frame,** with "Out of memory", though the GPU has plenty (Firefox 162, 2026-12-29): 64 MiB of `writeTexture` was fine and 128 wasn't. Chromium took 512.
+  - **The cause is a check in `wgpu`,** `InstanceDescriptor::memory_budget_thresholds`, which Firefox turns on: it refuses an allocation that would take a heap past 95% of its budget, and gives up the device past 99%. Staging memory is checked against the part of video memory the CPU can write to, and without Resizable BAR that's 246 MiB on the development machine's NVIDIA card, shared with every other program. Its log names that heap.
+  - **It would have fitted.** Without the check, the same writes work natively up to 512 MiB, since the allocator falls back to system memory. GEEB leaves the check off natively.
+  - **So the limit depends on the machine** and on what else is running, and a GPU with Resizable BAR should have far more room (not tested). `geeb-util-wgpu` never uploads more than 8 MiB in a call on web. At that every frame, 227 MiB went through in Firefox with nothing refused and no late frames. A cart's own `write_texture` calls still can.
+  - **It's known upstream** ([#9745](https://github.com/gfx-rs/wgpu/issues/9745)), with a fix in review ([#11065](https://github.com/gfx-rs/wgpu/pull/11065)). Staging in that memory at all is a regression since wgpu 28 ([#10484](https://github.com/gfx-rs/wgpu/issues/10484)), also with a fix open ([#11416](https://github.com/gfx-rs/wgpu/pull/11416)). It affects native uploads too, so time `TextureUploadQueue`'s default rate again once a release has it. Checked 2026-12-29.
 - **The browser's decoder is worth it most for JPEG XL and WebP.** For PNG it's a draw in Chrome.
 - **Compiling shows once:** JPEG XL's first load has a step of about 29 ms, and 6 after that at 1024².
 
@@ -158,7 +166,7 @@ The design so far:
 - **Messages** are a RON body, with buffers transferred beside it. The worker needs to be told to start a task and to cancel one. The page needs to hear that it's ready, that a task finished, and that one panicked. A task's own errors are part of its result.
 - **One wasm:** the worker starts from `geeb_main!`, with the page's compiled module.
 - **No registering,** by function-table index (below), so a crate such as `geeb-textures` can have tasks that the cart never hears of.
-- **`geeb-textures`' `load` runs there whole,** `ImageDecoder` included, and on the page where there's no worker. `TextureData` then holds bytes in the heap, frames in the browser or a buffer from the worker, and can write itself into the cart's texture.
+- **`geeb-textures`' `load` runs there whole,** `ImageDecoder` included, and on the page where there's no worker. Its pixels come back in a transferred buffer.
 - **One worker by default,** since each has its own memory peak.
 - **Open:** how `Jobs` runs without a `window`; whether a panic can be told from running out of memory, since a panic should end the game as a job's does; and how many tasks run at once, as a setting or as a category given on spawn.
 

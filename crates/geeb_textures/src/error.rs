@@ -80,6 +80,16 @@ pub enum InvalidRequestReason {
     /// one, so the device was made without asking for it.
     #[error("a compressed texture needs a device with BC turned on, or both ETC2 and ASTC, and this one has neither")]
     NoCompressedFormats,
+
+    /// The fallback of a compressed load makes another kind of texture, so what binds one couldn't bind the other.
+    #[error("the compressed file makes {compressed}, but its fallback makes {fallback}")]
+    FallbackTarget {
+        /// What the compressed file makes.
+        compressed: Target,
+
+        /// What the fallback makes.
+        fallback: Target,
+    },
 }
 
 /// What about an image isn't supported.

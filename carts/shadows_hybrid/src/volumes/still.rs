@@ -26,9 +26,10 @@
 //!
 //! Floating point needs care where planes nearly coincide, which is what
 //! most of the comments below are about. The `shadows` cart's guide
-//! explains each rule from the start. That's how every static brush's volume
-//! for every static light is built, once. What moves, a mover or the
-//! moving light, has its volumes extruded on the GPU each frame instead
+//! explains each rule from the start.
+//!
+//! Whatever moves, a mover, the moving light or the flashlight, has its
+//! volumes extruded on the GPU each frame instead
 //! ([`extrude`](super::extrude)), which needs the constants and the z-fail
 //! region here too.
 

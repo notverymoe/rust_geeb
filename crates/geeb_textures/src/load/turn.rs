@@ -3,6 +3,8 @@
 //! - **Decodes take turns.** A load holds its texture, and often the whole image as well, from the start of its decode
 //!   to the end. Jobs give way to each other in between, so without turns every load would start, and then hold all of
 //!   that until the last few were done. None would finish any sooner for it, since they share the same threads.
+//! - **A streamed texture's larger levels wait behind everything else.** They take late turns at decoding, and have turns
+//!   of their own from before they're read, so that few are held at once.
 //! - **Reads from the browser share a budget.** Those do gain from overlapping, since most of a read is waiting, but
 //!   only up to a point. A texture's size is known exactly by then, so it's textures that are counted.
 
@@ -21,6 +23,13 @@ static DECODES: LazyLock<Turns> = LazyLock::new(|| {
     Turns::new(if is_web { 1 } else { cores.saturating_sub(1).max(1) })
 });
 
+/// The turns that later levels share: as many as can be decoded, and on web one more, to read while that one decodes.
+#[cfg(feature = "basisu")]
+static LATE_LEVELS: LazyLock<Turns> = LazyLock::new(|| {
+    let is_web = cfg!(all(target_family = "wasm", target_os = "unknown"));
+    Turns::new(if is_web { 2 } else { DECODES.total })
+});
+
 /// The bytes of textures that can be read from the browser at once. It fits two of 4096² with four 8-bit channels, and
 /// more has been no faster for those or any smaller.
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
@@ -31,6 +40,24 @@ static READS: Turns = Turns::new(128 * 1024 * 1024);
 /// It must be kept only by a future that goes on being polled, or the loads behind it never get theirs.
 pub(crate) async fn take_decode_turn() -> Turn<'static> {
     DECODES.take(1).await
+}
+
+/// Waits for a turn at decoding, behind the loads that asked before and those that ask later, but for others that wait
+/// here. It's for what a texture can do without for now.
+///
+/// The same goes for keeping it as for [`take_decode_turn`]'s.
+#[cfg(feature = "basisu")]
+pub(crate) async fn take_late_decode_turn() -> Turn<'static> {
+    DECODES.take_late(1).await
+}
+
+/// Waits for a turn at loading a level that a texture can do without for now, which is held from before it's read until
+/// it's decoded. Without it, every texture would read its largest level at once, and hold it until its turn came.
+///
+/// The same goes for keeping it as for [`take_decode_turn`]'s.
+#[cfg(feature = "basisu")]
+pub(crate) async fn take_late_level_turn() -> Turn<'static> {
+    LATE_LEVELS.take(1).await
 }
 
 /// Waits until a texture of `bytes` can be read from the browser, behind the reads that asked before. One that's over
@@ -65,6 +92,9 @@ struct Waiter {
     id: u64,
     amount: usize,
     waker: Waker,
+
+    /// Whether it lets everyone who isn't go first.
+    is_late: bool,
 }
 
 /// An amount that's been given out, which goes to the next in line once it's dropped.
@@ -81,6 +111,9 @@ struct Take<'a> {
 
     /// Its number in the line, once it has joined it.
     id: Option<u64>,
+
+    /// Whether it lets everyone who isn't go first.
+    is_late: bool,
 }
 
 impl State {
@@ -97,9 +130,15 @@ impl State {
             .count()
     }
 
-    /// Returns whether there's enough for `amount` once everyone in line has theirs.
-    fn has_room(&self, amount: usize) -> bool {
-        self.waiting.iter().map(|waiter| waiter.amount).fold(amount, usize::saturating_add) <= self.free
+    /// Returns where someone new joins the line: at its end, or ahead of those who are late.
+    fn next_place(&self, is_late: bool) -> usize {
+        let late = self.waiting.iter().position(|waiter| waiter.is_late);
+        late.filter(|_| !is_late).unwrap_or(self.waiting.len())
+    }
+
+    /// Returns whether there's enough for `amount` once the first `ahead` in line have theirs.
+    fn has_room(&self, amount: usize, ahead: usize) -> bool {
+        self.waiting.iter().take(ahead).map(|waiter| waiter.amount).fold(amount, usize::saturating_add) <= self.free
     }
 }
 
@@ -111,7 +150,13 @@ impl Turns {
 
     /// Returns a future that waits for `amount`, or for all there is if that's less.
     fn take(&self, amount: usize) -> Take<'_> {
-        Take { turns: self, amount: amount.min(self.total), id: None }
+        Take { turns: self, amount: amount.min(self.total), id: None, is_late: false }
+    }
+
+    /// Returns a future that waits as [`take`](Self::take)'s does, but behind all of those.
+    #[cfg(any(test, feature = "basisu"))]
+    fn take_late(&self, amount: usize) -> Take<'_> {
+        Take { is_late: true, ..self.take(amount) }
     }
 
     /// Locks the state, which is never left half changed.
@@ -136,12 +181,13 @@ impl<'a> Future for Take<'a> {
     type Output = Turn<'a>;
 
     fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
-        let (turns, amount) = (self.turns, self.amount);
+        let (turns, amount, is_late) = (self.turns, self.amount, self.is_late);
         let mut state = turns.lock();
         let place = self.id.and_then(|id| state.waiting.iter().position(|waiter| waiter.id == id));
 
         // Nobody goes ahead of the line, even with something small enough to fit now, or a large one could wait forever.
-        let is_ready = place.map_or_else(|| state.has_room(amount), |place| place < state.ready());
+        let joins_at = state.next_place(is_late);
+        let is_ready = place.map_or_else(|| state.has_room(amount, joins_at), |place| place < state.ready());
         if is_ready {
             if let Some(place) = place {
                 state.waiting.remove(place);
@@ -157,7 +203,7 @@ impl<'a> Future for Take<'a> {
         } else {
             let id = state.next_id;
             state.next_id += 1;
-            state.waiting.push_back(Waiter { id, amount, waker });
+            state.waiting.insert(joins_at, Waiter { id, amount, waker, is_late });
             self.id = Some(id);
         }
         Poll::Pending
@@ -245,6 +291,27 @@ mod tests {
         drop(turn);
         assert_eq!(third.woken(), 1);
         assert!(third.poll(c.as_mut()).is_some());
+    }
+
+    #[test]
+    fn everyone_goes_before_the_late_ones_who_go_in_order() {
+        let turns = Turns::new(1);
+        let count = Arc::<Count>::default();
+        let turn = count.poll(pin!(turns.take_late(1))).expect("nobody else is waiting");
+        let (mut late, mut later) = (pin!(turns.take_late(1)), pin!(turns.take_late(1)));
+        let (mut first, mut second) = (pin!(turns.take(1)), pin!(turns.take(1)));
+        for take in [late.as_mut(), later.as_mut(), first.as_mut(), second.as_mut()] {
+            assert!(count.poll(take).is_none());
+        }
+        drop(turn);
+        for next in 0..4 {
+            let takes = [first.as_mut(), second.as_mut(), late.as_mut(), later.as_mut()];
+            // Whoever isn't next is still waiting.
+            let turns: Vec<_> =
+                takes.into_iter().enumerate().skip(next).rev().map(|(at, take)| (at, count.poll(take))).collect();
+            assert!(turns.iter().all(|(at, turn)| turn.is_some() == (*at == next)), "{next}");
+        }
+        assert_eq!(counts(&turns), (1, 0));
     }
 
     #[test]

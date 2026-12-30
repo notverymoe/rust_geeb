@@ -3,8 +3,8 @@
 //! cart exits. Native only, set up through environment variables:
 //!
 //! - `SHADOWS_CAPTURE`: any value turns capture on, with a fixed framebuffer
-//!   of 960×540, so captures from any machine can be compared. GEEB writes the files into `GEEB_CAPTURE_DIR`, or `captures` in the
-//!   working directory.
+//!   of 960×540, so captures from any machine can be compared. GEEB writes the
+//!   files into `GEEB_CAPTURE_DIR`, or `captures` in the working directory.
 //! - `SHADOWS_VIEWPOINTS`: which viewpoints to capture, numbered from 1 and
 //!   separated by commas. All of them by default.
 //! - `SHADOWS_CAMERA`: a camera pose to capture as well, as the right

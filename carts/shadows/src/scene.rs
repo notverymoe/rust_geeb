@@ -375,11 +375,10 @@ fn brick_wall() -> Vec<ConvexHull> {
 ///
 /// Its box holds the whole scene, and is cut only to the light's reach, so
 /// nearly every brush casts into it and is rebuilt each time it moves: the
-/// worst case. It circles under
-/// the canopy and around the cubes, close enough to the wall to light the
-/// bricks, bobbing between z = 2.5 and 4. The path is clear of every brush:
-/// above the cubes and the low box, below the canopy, and around the column,
-/// which stands half a unit inside the circle.
+/// worst case. It circles under the canopy and around the cubes, close enough
+/// to the wall to light the bricks, bobbing between z = 2.5 and 4. The path is
+/// clear of every brush: above the cubes and the low box, below the canopy, and
+/// around the column, which stands half a unit inside the circle.
 pub(crate) fn moving_light(phase: f64) -> PointLight {
     let centre = DVec3::new(8.0, -5.0, 3.25);
     let radius = 5.0;

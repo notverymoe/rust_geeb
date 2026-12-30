@@ -102,7 +102,7 @@ fn packed_pngs_load_into_every_target() {
                 [x as u8, y as u8, grey_at(x, y), 255]
             })
             .collect();
-        let bytes = texture.data.into_bytes();
+        let bytes = texture.data;
         assert_eq!(bytes[..], expected[..], "{target:?}");
     }
 }
@@ -131,7 +131,7 @@ fn a_turned_png_loads_upright() {
     let texture = run(None, Target::D2, TexMapRgba::RGBA, &[ImageSource::Bytes(&file)]);
     let texture = texture.unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(texture.size, [2, 3, 1]);
-    let bytes = texture.data.into_bytes();
+    let bytes = texture.data;
     // Stored as 0 1 2 over 3 4 5, whose first row becomes the last column.
     assert_eq!(bytes.iter().copied().step_by(4).collect::<Vec<_>>(), [3, 0, 4, 1, 5, 2]);
 }
@@ -179,7 +179,6 @@ fn a_hostile_header_is_an_error_even_if_little_is_taken() {
     use crate::load::Tiling;
 
     // Rows of 48 GB, of which one pixel is wanted.
-
     let file = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 4000000000\n";
     let target = Target::D2Array(Tiling::tiles_of_size(1, 1).first(1));
     let format = Format::Rgba16Float(TexMapRgba::RGBA);
@@ -224,7 +223,7 @@ fn a_files_probe_error_names_its_path() {
 #[cfg(feature = "ktx2")]
 #[test]
 fn a_load_of_pixels_rejects_basis() {
-    use crate::probe::{BasisKind, fmt_ktx2::testing::ETC1S};
+    use crate::{ktx2::testing::ETC1S, probe::BasisKind};
 
     let error = error(None, TexMapRgba::RGBA, &[ImageSource::Bytes(&ETC1S.bytes())]);
     let TextureLoadError::Unsupported { reason, .. } = error else { panic!("{error:?}") };
@@ -235,8 +234,8 @@ fn a_load_of_pixels_rejects_basis() {
 #[test]
 fn a_load_only_takes_straight_alpha_by_default() {
     use crate::{
+        ktx2::testing::{File, RGBA8},
         load::AlphaMode,
-        probe::fmt_ktx2::testing::{File, RGBA8},
     };
 
     let file = File { is_premultiplied: true, ..RGBA8 };

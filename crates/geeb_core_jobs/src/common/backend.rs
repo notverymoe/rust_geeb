@@ -78,6 +78,42 @@ impl<C> Jobs<C> {
         let context = self.context.clone();
         JobHandle::Waiting(self.backend.do_spawn(move |backend| job(JobCtx::new(backend, context))))
     }
+
+    /// Starts a job as [`spawn`](Self::spawn) does, whose closure also returns
+    /// something for the caller, such as the receiving end of a channel that
+    /// the job sends to.
+    ///
+    /// The closure runs on this thread before this returns, as it does for
+    /// `spawn`, and only its future runs as the job.
+    #[allow(clippy::missing_panics_doc, reason = "a spawn always calls its closure before it returns")]
+    pub fn spawn_with<R, T, F>(&self, job: impl FnOnce(JobCtx<C>) -> (R, F)) -> (R, JobHandle<T>)
+    where
+        C: Clone + Send + Sync + 'static,
+        T: Send + 'static,
+        F: Future<Output = T> + Send + 'static,
+    {
+        let mut returned = None;
+        let handle = self.spawn(|ctx| {
+            let (value, future) = job(ctx);
+            returned = Some(value);
+            future
+        });
+        (returned.expect("a spawn calls its closure before it returns"), handle)
+    }
+
+    /// Starts a job that nobody has a handle to, and returns what its closure
+    /// gives besides the job's future.
+    ///
+    /// It runs until it's done, or this is dropped, which cancels it.
+    pub fn spawn_detached<R, F>(&self, job: impl FnOnce(JobCtx<C>) -> (R, F)) -> R
+    where
+        C: Clone + Send + Sync + 'static,
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let (returned, handle) = self.spawn_with(job);
+        handle.detach();
+        returned
+    }
 }
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]

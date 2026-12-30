@@ -10,11 +10,12 @@ publish = false
 geeb = { workspace = true, features = ["capture"] }
 glam = { workspace = true }
 log = { workspace = true }
-geeb-textures = { workspace = true, features = ["png"] }
+geeb-util-wgpu = { workspace = true }
+geeb-textures = { workspace = true, features = ["basisu"] }
 
 [dev-dependencies]
 # Blocks on wgpu's futures in the tests that run the compute shader, and on
-# the material's loading in its own.
+# the material's loading and the still volumes' jobs in their own.
 pollster = { workspace = true }
 
 [lints]

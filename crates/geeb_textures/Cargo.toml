@@ -24,6 +24,7 @@ radiance = []
 [dependencies]
 geeb-core-files = { workspace = true }
 geeb-core-jobs = { workspace = true }
+geeb-util-wgpu = { workspace = true }
 
 bitflags = { workspace = true }
 half = { workspace = true }

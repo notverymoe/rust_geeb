@@ -2,9 +2,6 @@
 //! purpose, records the timing of every run, and saves the samples for
 //! later replay (`docs/notes/hitch-compensation.md`).
 //!
-//! > **AI disclosure:** this cart's code and documentation were drafted by an
-//! > AI assistant.
-//!
 //! # Running it
 //!
 //! It's a crate of its own, which turns on `geeb`'s `diagnostics` feature.

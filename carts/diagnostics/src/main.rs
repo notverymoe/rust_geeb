@@ -2,9 +2,6 @@
 //! and recovery paths, and checks each one, with a test pattern for checking
 //! the present's encoding by eye and in screenshots.
 //!
-//! > **AI disclosure:** most of this cart's code, and all of its
-//! > documentation, was drafted by an AI assistant.
-//!
 //! # Running it
 //!
 //! It's a crate of its own, which turns on `geeb`'s `diagnostics` feature, so

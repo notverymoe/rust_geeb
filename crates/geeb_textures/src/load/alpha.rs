@@ -31,7 +31,8 @@ impl AlphaMode {
     /// # Errors
     ///
     /// Returns [`InvalidRequestReason::MixedAlpha`] if premultiplied colour is combined with an alpha it wasn't
-    /// multiplied by, or with straight colour from an image with alpha, and otherwise [`UnsupportedReason::AlphaMode`] if the texture isn't as `required`.
+    /// multiplied by, or with straight colour from an image with alpha, and otherwise
+    /// [`UnsupportedReason::AlphaMode`] if the texture isn't as `required`.
     pub(crate) fn resolve(
         required: Option<AlphaMode>,
         mapping: TexMapRgba,

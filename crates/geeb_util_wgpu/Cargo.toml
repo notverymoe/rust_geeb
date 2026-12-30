@@ -1,0 +1,18 @@
+[package]
+name = "geeb-util-wgpu"
+description = "Small helpers over wgpu, such as uploading a texture over several frames."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+thiserror = { workspace = true }
+wgpu = { workspace = true }
+
+# Native: blocks on wgpu's futures in the tests that upload to a real device.
+[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dev-dependencies]
+pollster = { workspace = true }
+
+[lints]
+workspace = true

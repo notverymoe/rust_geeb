@@ -281,7 +281,8 @@ impl Pipelines {
         let surface_layout = wgpu::VertexBufferLayout {
             array_stride: (Vertex::FLOATS * size_of::<f32>()) as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x2],
+            // 4 is a ball's own place, from the instance buffer.
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x2, 5 => Float32],
         };
         let still_layout = wgpu::VertexBufferLayout {
             array_stride: VOLUME_VERTEX_SIZE,

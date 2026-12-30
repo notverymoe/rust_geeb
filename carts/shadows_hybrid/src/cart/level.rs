@@ -54,11 +54,11 @@ impl Shadows {
         // Surfaces to draw: every brush face, with other brushes' corners
         // inserted along its edges so seams between brushes cannot crack,
         // then triangulated with normals and UVs.
-        let mut surfaces = surface::brush_faces(&brushes);
+        let mut surfaces = surface::brush_faces(&brushes, |brush, normal| scene.layer(brush, normal));
         tjunction::insert_corners(&mut surfaces, &brushes);
         // The enclosure's slabs meet only each other, and it receives light
         // without casting, so it joins the surfaces and nothing else.
-        let mut walls = surface::brush_faces(&enclosure);
+        let mut walls = surface::brush_faces(&enclosure, |brush, normal| scene.layer(brush, normal));
         tjunction::insert_corners(&mut walls, &enclosure);
         surfaces.extend(walls);
         let mesh = SurfaceMesh::new(&surfaces);

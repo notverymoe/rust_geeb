@@ -13,7 +13,10 @@
 
 #![forbid(unsafe_code)]
 
-use std::sync::{Arc, Weak};
+use std::{
+    ops::Range,
+    sync::{Arc, Weak},
+};
 
 /// VFS paths, such as `/data/textures/door.png`: `relative-path`'s types,
 /// re-exported so carts don't depend on it themselves.
@@ -122,6 +125,16 @@ pub struct Files {
     backend: Arc<Backend>,
 }
 
+/// Part of a file, from [`Files::read_range`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartialRead {
+    /// The bytes that were asked for, or as many as the file has of them.
+    pub bytes: Vec<u8>,
+
+    /// The whole file's length.
+    pub file_length: u64,
+}
+
 /// A handle to [`Files`] that doesn't keep them alive, for lending them to
 /// jobs. [`upgrade`](Self::upgrade) gives the files while their owner still
 /// has them.
@@ -190,6 +203,37 @@ impl Files {
     /// - [`FilesError::Failed`] if the platform couldn't read it.
     pub fn read_bytes(&self, path: impl AsRef<Path>) -> impl Future<Output = FilesResult<Vec<u8>>> + Send + 'static {
         self.backend.read_bytes(path)
+    }
+
+    /// Reads the bytes in `range` of the file at `path`, in either mount, for
+    /// a file that's of use before all of it is there, or that never is.
+    ///
+    /// A range past the end isn't an error: it gives as many bytes as there
+    /// are, which can be none, so a file's first few KiB can be asked for
+    /// without knowing its length. An empty range only gives the length.
+    ///
+    /// Each read opens the file again, so one that's replaced between two of
+    /// them can give parts that don't belong together. A
+    /// [`file_length`](PartialRead::file_length) that changed is a sign of it.
+    ///
+    /// On web, `/data/` needs a server that takes range requests. One that
+    /// doesn't sends the whole file, which is cut to `range` here: the result
+    /// is the same, but nothing is saved. That also goes for a server on
+    /// another origin that doesn't expose its `Content-Range` header, which
+    /// is asked a second time for all of it.
+    ///
+    /// Dropping the future before the read starts cancels it.
+    ///
+    /// # Errors
+    ///
+    /// The future resolves to the errors of
+    /// [`read_bytes`](Self::read_bytes).
+    pub fn read_range(
+        &self,
+        path: impl AsRef<Path>,
+        range: Range<u64>,
+    ) -> impl Future<Output = FilesResult<PartialRead>> + Send + 'static {
+        self.backend.read_range(path, range)
     }
 
     /// Reads the whole file at `path` as UTF-8 text.

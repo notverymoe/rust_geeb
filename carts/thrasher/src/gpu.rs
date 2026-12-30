@@ -151,7 +151,7 @@ pub(crate) struct GpuStage {
     /// Whether the GPU is still finishing the last step's frames.
     is_catching_up: bool,
 
-    /// What one is with nothing on the GPU.
+    /// How long a frame is with nothing else on the GPU.
     usual: Duration,
 
     /// The most iterations that frames were on time with.

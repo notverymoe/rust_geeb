@@ -1,9 +1,7 @@
-//! Uploads a loaded texture, and draws its layers and mip levels.
+//! Draws a texture's layers and mip levels.
 
 use geeb::{CartCtx, wgpu};
-use geeb_textures::Target;
-
-use crate::load::Loaded;
+use geeb_util_wgpu::TextureUpload;
 
 /// What draws every texture. They're all bound as 2D arrays, so one pipeline does.
 pub(crate) struct Show {
@@ -100,51 +98,11 @@ impl Show {
         Self { pipeline, layout, sampler, params }
     }
 
-    /// Uploads a loaded texture, a mip level at a time.
-    ///
-    /// wgpu's `create_texture_with_data` writes every layer of every level on its own instead.
-    pub(crate) fn upload(&self, ctx: &CartCtx<'_>, loaded: &Loaded) -> Shown {
-        let [width, height, layers] = loaded.size;
-        let size = wgpu::Extent3d { width, height, depth_or_array_layers: layers };
-        let texture = ctx.device().create_texture(&wgpu::TextureDescriptor {
-            label: Some("shown texture"),
-            size,
-            mip_level_count: loaded.mip_levels,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: loaded.format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        let block_bytes = loaded.format.block_copy_size(None).expect("a colour format's blocks have a size");
-        let (block_width, block_height) = loaded.format.block_dimensions();
-        let mut rest = &loaded.bytes[..];
-        for mip_level in 0..loaded.mip_levels {
-            // The smallest levels are less than a block, and are written as a whole one.
-            let level = size.mip_level_size(mip_level, wgpu::TextureDimension::D2).physical_size(loaded.format);
-            let bytes_per_row = level.width / block_width * block_bytes;
-            let rows = level.height / block_height;
-            let (bytes, after) = rest.split_at(bytes_per_row as usize * rows as usize * layers as usize);
-            rest = after;
-            ctx.queue().write_texture(
-                wgpu::TexelCopyTextureInfo { mip_level, ..texture.as_image_copy() },
-                bytes,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(bytes_per_row),
-                    rows_per_image: Some(rows),
-                },
-                level,
-            );
-        }
-        if loaded.target == Target::Cubemap {
-            // It's shown as layers, but it has to work as a cubemap, which this checks.
-            drop(texture.create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::Cube),
-                ..wgpu::TextureViewDescriptor::default()
-            }));
-        }
+    /// Takes a texture that's been uploaded, to show it.
+    pub(crate) fn finish(&self, ctx: &CartCtx<'_>, upload: &TextureUpload) -> Shown {
+        let texture = upload.texture().clone();
+        // It's shown as layers, but it has to work as what was asked for, such as a cubemap, which this checks.
+        drop(upload.ready_view());
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..wgpu::TextureViewDescriptor::default()

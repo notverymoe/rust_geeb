@@ -256,8 +256,8 @@ pub(crate) fn moving_light(phase: f64) -> PointLight {
 pub(crate) const ENCLOSURE_INSIDE: (DVec3, DVec3) = (DVec3::new(-2.0, -16.0, -2.0), DVec3::new(62.0, 16.0, 30.0));
 
 /// Six slabs around `ENCLOSURE_INSIDE`, as the room has
-/// ([`room::enclosure`](super::room::enclosure)).
-/// Here they're only seen through the skylight, as the sky.
+/// ([`room::enclosure`](super::room::enclosure)). Here they're only seen through
+/// the skylight, as the sky.
 pub(crate) fn enclosure() -> Vec<ConvexHull> {
     let (lo, hi) = ENCLOSURE_INSIDE;
     let t = 1.0;

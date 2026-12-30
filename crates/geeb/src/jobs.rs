@@ -1,6 +1,13 @@
-//! The cart's jobs, through [`CartCtx::spawn`](crate::CartCtx::spawn):
-//! async work, such as loading, that runs while the cart carries on, with
-//! results shown from the tick after the spawn.
+//! The cart's jobs: async work, such as loading, that runs while the cart
+//! carries on.
+//!
+//! - [`CartCtx::spawn`](crate::CartCtx::spawn) gives a handle to the job's
+//!   result, which shows from the tick after the spawn.
+//! - [`CartCtx::spawn_with`](crate::CartCtx::spawn_with) also returns something
+//!   at once, such as a stream the job fills as it goes.
+//! - [`CartCtx::spawn_detached`](crate::CartCtx::spawn_detached) returns only
+//!   that, for a job with no result or handle, which runs until it's done or
+//!   GEEB exits.
 
 use geeb_core_files::{Files, WeakFiles};
 

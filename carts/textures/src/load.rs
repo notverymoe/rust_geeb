@@ -13,19 +13,16 @@ use geeb::{
     CartCtx,
     jobs::JobHandle,
     time::{Duration, Instant},
-    wgpu,
 };
-use geeb_textures::{CompressedLoadDescriptor, CompressionSupport, ImageSource, Limits, Target, TextureLoadDescriptor};
+use geeb_textures::{
+    CompressedLoadDescriptor, CompressionSupport, ImageSource, Limits, TextureLoad, TextureLoadDescriptor,
+};
 
 use crate::cases::{Case, Request};
 
 /// A loaded texture, still on the CPU, with what it took.
 pub(crate) struct Loaded {
-    pub(crate) format: wgpu::TextureFormat,
-    pub(crate) target: Target,
-    pub(crate) size: [u32; 3],
-    pub(crate) mip_levels: u32,
-    pub(crate) bytes: Box<[u8]>,
+    pub(crate) texture: TextureLoad,
 
     /// How large the file is.
     pub(crate) file_bytes: usize,
@@ -33,11 +30,8 @@ pub(crate) struct Loaded {
     /// Reading the file, over the network on web.
     pub(crate) read: Phase,
 
-    /// Decoding or transcoding it.
+    /// Decoding or transcoding it, and on web, copying it out of the browser if that decoded it.
     pub(crate) decode: Phase,
-
-    /// Getting the texture's bytes, which on web may still be in the browser.
-    pub(crate) copy: Phase,
 }
 
 /// What one part of a load took.
@@ -110,19 +104,8 @@ pub(crate) fn start(ctx: &CartCtx<'_>, case: Case, progress: &Arc<Progress>) -> 
             }
         };
         let texture = texture.map_err(|error| error.to_string())?;
-        let (bytes, copy) = measure(texture.data.read()).await;
 
-        Ok(Loaded {
-            format: texture.format,
-            target: texture.target,
-            size: texture.size,
-            mip_levels: texture.mip_levels,
-            bytes: bytes.map_err(|error| error.to_string())?,
-            file_bytes: file.len(),
-            read,
-            decode,
-            copy,
-        })
+        Ok(Loaded { texture, file_bytes: file.len(), read, decode })
     })
 }
 

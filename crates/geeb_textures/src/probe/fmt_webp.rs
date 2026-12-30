@@ -33,8 +33,8 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
     if !decoder.is_animated() && width.max(height) > MAX_STILL_SIDE {
         return Err(ImageError::malformed(format!("it's {width}×{height}, which is more than its image can be")));
     }
-    // Metadata that can't be read doesn't make the image any worse. Its size comes from the file, and it's allocated before
-    // it's read, so it's held to what the file could have.
+    // Metadata that can't be read doesn't make the image any worse. Its size comes from the file, and it's allocated
+    // before it's read, so it's held to what the file could have.
     decoder.set_memory_limit(data.len());
     let exif = decoder.exif_metadata().ok().flatten();
 

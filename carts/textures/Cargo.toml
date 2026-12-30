@@ -12,6 +12,7 @@ capture = ["geeb/capture"]
 
 [dependencies]
 geeb = { workspace = true }
+geeb-util-wgpu = { workspace = true }
 geeb-textures = { workspace = true, features = ["png", "jpeg", "webp", "jxl", "exr", "radiance", "ktx2", "basisu"] }
 log = { workspace = true }
 

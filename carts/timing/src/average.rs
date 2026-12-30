@@ -5,8 +5,8 @@
 //! acquired adds its frame time. A fallback tick empties the window when it
 //! came at least a period, and two `max_dt`s, after the last present
 //! returned, or before any present, since nothing was drawing; a sooner one
-//! follows a hitch or a slow frame and leaves it. The window's average after each run is compared with the one
-//! GEEB reported during that run.
+//! follows a hitch or a slow frame and leaves it. The window's average after
+//! each run is compared with the one GEEB reported during that run.
 //!
 //! A frame's time is the reading GEEB itself uses: the acquire's on native,
 //! and the document timeline on web. Both sides see the same frame times, so

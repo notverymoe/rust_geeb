@@ -32,6 +32,7 @@ use geeb::{
     time::{Duration, Instant},
     wgpu,
 };
+use geeb_util_wgpu::TextureUpload;
 
 use cases::{Case, Expected};
 use load::{Loaded, Progress};
@@ -96,6 +97,9 @@ enum Stage {
 
     /// Waiting for a load.
     Loading { handle: JobHandle<Result<Loaded, String>>, progress: Arc<Progress> },
+
+    /// Uploading a load, as much at each tick as one call does.
+    Uploading { upload: Box<TextureUpload>, sample: Sample },
 
     /// Watching the frames just after an upload.
     Uploaded { ticks: u32 },
@@ -173,6 +177,7 @@ impl Textures {
                 Ok(result) => self.loaded(case, result, ctx),
             },
 
+            Stage::Uploading { upload, sample } => self.upload_next(upload, sample, ctx),
             Stage::Uploaded { ticks } if ticks < TICKS_AFTER_UPLOAD => Stage::Uploaded { ticks: ticks + 1 },
             Stage::Uploaded { .. } if self.samples.len() < LOADS => self.start_load(ctx),
             Stage::Uploaded { .. } => {
@@ -199,30 +204,43 @@ impl Textures {
         }
     }
 
-    /// Judges a load's result, and uploads the texture if it made one.
+    /// Judges a load's result, and starts uploading the texture if it made one.
     fn loaded(&mut self, case: Case, result: Result<Loaded, String>, ctx: &mut CartCtx<'_>) -> Stage {
         match (result, case.expected) {
-            (Ok(loaded), Expected::Texture(size)) if loaded.size == size => {
+            (Ok(loaded), Expected::Texture(size)) if loaded.texture.size == size => {
                 // Only one is on the GPU at a time.
                 self.shown = None;
-                let started_at = Instant::now();
-                self.shown = Some(self.show.upload(ctx, &loaded));
-                let Loaded { read, decode, copy, .. } = loaded;
-                self.samples.push(Sample { read, decode, copy, upload: started_at.elapsed() });
                 self.description = Some(Description::from(&loaded));
-                Stage::Uploaded { ticks: 0 }
+                let Loaded { read, decode, texture, .. } = loaded;
+                let started_at = Instant::now();
+                let upload = texture.into_upload(ctx.device(), "shown texture").expect("the load gives whole levels");
+                self.upload_next(Box::new(upload), Sample { read, decode, upload: started_at.elapsed() }, ctx)
             }
             (Ok(_), Expected::ErrorOrTexture(_)) => {
                 self.finish(Ok(format!("{}: the browser didn't notice the damage", case.name())), ctx)
             }
-            (Ok(loaded), expected) => {
-                self.finish(Err(format!("it made a texture of {:?}, rather than {expected:?}", loaded.size)), ctx)
-            }
+            (Ok(loaded), expected) => self
+                .finish(Err(format!("it made a texture of {:?}, rather than {expected:?}", loaded.texture.size)), ctx),
             (Err(error), Expected::Error(part) | Expected::ErrorOrTexture(part)) if error.contains(part) => {
                 self.finish(Ok(format!("{}: refused, as it should be: {error}", case.name())), ctx)
             }
             (Err(error), _) => self.finish(Err(error), ctx),
         }
+    }
+
+    /// Uploads as much as one call does, which natively is all of it, and shows the texture once that's everything.
+    fn upload_next(&mut self, mut upload: Box<TextureUpload>, mut sample: Sample, ctx: &CartCtx<'_>) -> Stage {
+        let started_at = Instant::now();
+        let is_finished = upload.write_next(ctx.queue(), usize::MAX).is_some();
+        if is_finished {
+            self.shown = Some(self.show.finish(ctx, &upload));
+        }
+        sample.upload += started_at.elapsed();
+        if !is_finished {
+            return Stage::Uploading { upload, sample };
+        }
+        self.samples.push(sample);
+        Stage::Uploaded { ticks: 0 }
     }
 
     /// Logs what the case came to, and returns what to do after it.
@@ -328,7 +346,9 @@ impl Cart for Textures {
         if let Some(last) = self.last_tick_at.replace(now) {
             match self.stage {
                 Stage::Idling => self.gaps.idle.push(now - last),
-                Stage::Loading { .. } | Stage::Uploaded { .. } => self.gaps.loading.push(now - last),
+                Stage::Loading { .. } | Stage::Uploading { .. } | Stage::Uploaded { .. } => {
+                    self.gaps.loading.push(now - last);
+                }
                 _ => {}
             }
         }

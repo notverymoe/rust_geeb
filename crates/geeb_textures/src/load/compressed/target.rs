@@ -7,8 +7,8 @@ pub enum CompressedTarget {
     /// Takes a single image.
     D2,
     /// Takes one or more images of the same size, each a layer, as the file stores them. Unlike [`Target::D2Array`], it
-    /// can't cut them out of a sheet. A cubemap gives six, one for each
-    /// face, and an array of cubemaps gives each cubemap's six in turn.
+    /// can't cut them out of a sheet. A cubemap gives six, one for each face, and an array of cubemaps gives each
+    /// cubemap's six in turn.
     D2Array,
     /// Takes six square images, in the order of WebGPU's faces: +X, -X, +Y, -Y, +Z, -Z. Unlike
     /// [`Target::Cubemap`], it can't cut them out of one image.

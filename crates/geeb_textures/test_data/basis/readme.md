@@ -27,7 +27,7 @@ The tool can't write a turned file or a 3D one (its `3d` type writes an array), 
 
 ## Expected
 
-`expected/` has the bytes of the whole texture for each target, named by its format. They're in the order `TextureData` has them: levels largest first, and within each its layers or faces. They're the tool's own output, and `basisu` 0.1.1, the Rust crate, gives the same for all of them.
+`expected/` has the bytes of the whole texture for each target, named by its format. They're in the order `TextureLoad` has them: levels largest first, and within each its layers or faces. They're the tool's own output, and `basisu` 0.1.1, the Rust crate, gives the same for all of them.
 
 - **`etc2rgb8`** is what the transcoder calls ETC1.
 - **`rgba8`** is only for comparing against, since no load gives it. The normal maps' has alpha copied into green, to match BC5.

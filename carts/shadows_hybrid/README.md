@@ -50,6 +50,7 @@ Read once at startup (`src/settings.rs`).
 | `SHADOWS_PILE_RES` | `full`, `half` | Finds pile shadows at full resolution, or at half, upsampled by nearest depth. |
 | `SHADOWS_PILE_VIEW` | `steps`, `classes`, `capped` | Shows the pile test's march in place of the lit scene: its steps as a heat ramp; how each pixel was decided, dark outside every pile's bounds, yellow marched, magenta out of steps; or only the pixels out of steps. Views add up over lights. Only at full resolution. |
 | `SHADOWS_PILE_REBAKE` | anything | Bakes every pile's field every frame, to time it. |
+| `SHADOWS_UPLOAD` | a number of KiB | How fast the materials are uploaded, a second, for watching them sharpen: 1000 takes about 11 seconds. Without it, that's 480 MiB, or 120 on web. |
 
 Natively, two tools take over from the controls and exit when done (`src/tools/`):
 
@@ -81,7 +82,7 @@ C cycles through them:
 | `camera` | The fly camera, its projection and its near-plane pyramid. |
 | `tools` | Frame capture and benchmarking, natively. |
 
-The carpet's textures, in `data/`, are the same files as the [shadows](../shadows/README.md) cart's, and load the same way: in a job, with every surface wearing their average until it's done.
+Surfaces wear one of four materials from [ambientCG](https://ambientcg.com/) (CC0), each a layer of the two texture arrays in `data/` (1024², about 9 MB together): carpet (Carpet003) on floors, brick (Bricks059) on walls and columns, wood (WoodFloor043) on the rest, and rubber (Rubber001) on the piles and balls. `Scene::layer` picks by a brush's shape, and each vertex carries its layer. The [shadows](../shadows/README.md) cart's `make-textures.py` makes the files, and they're streamed: a job for each hands over the levels up to 512², then loads the largest, while they're uploaded over several frames.
 
 ## Measured
 

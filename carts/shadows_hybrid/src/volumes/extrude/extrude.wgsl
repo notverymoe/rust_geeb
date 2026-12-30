@@ -1,6 +1,7 @@
 // Shadow volumes, extruded every frame for whatever moves: every mover for
 // every light, and every brush for a moving light. A still brush's volume
 // for a still light is built on the CPU, once.
+//
 // The construction, and the buffers' layout, are described in
 // `volumes/extrude/mod.rs`, which also introduces workgroups, barriers,
 // atomics, indirect draws and points at infinity.

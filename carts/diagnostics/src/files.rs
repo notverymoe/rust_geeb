@@ -13,18 +13,22 @@
 //!    `NotFound` with the right case as a hint natively, and `NotFound` with
 //!    no hint on web, where the server decides; and `missing.txt`, which is
 //!    `NotFound`.
-//! 2. **What the last run left:** `/save/run.txt` and NVRAM both hold the
+//! 2. **Reads of part of a file:** of `hello.txt`, its middle, a range that
+//!    runs past its end, one that starts there, and an empty one, each with
+//!    the file's length. Part of `missing.txt` is `NotFound`. On web they go
+//!    the same whether or not the server takes range requests.
+//! 3. **What the last run left:** `/save/run.txt` and NVRAM both hold the
 //!    last run's number. The first run finds neither; a later one should
 //!    find the same number in both, so both survived the restart or reload.
-//! 3. **NVRAM:** this run's number, written and read straight back.
-//! 4. **This run's number,** written to `/save/run.txt` for the next run.
-//! 5. **A write and a read started together:** `/save/race.txt` written and
+//! 4. **NVRAM:** this run's number, written and read straight back.
+//! 5. **This run's number,** written to `/save/run.txt` for the next run.
+//! 6. **A write and a read started together:** `/save/race.txt` written and
 //!    read, both started before either is awaited. `/save/` operations
 //!    finish in the order they're asked, so the read sees this run's
 //!    contents, not the last run's or none.
-//! 6. **The round trip:** `/save/round trip/note.txt` written, then read
-//!    back once the write has finished. Its directory doesn't exist until
-//!    the first write creates it.
+//! 7. **The round trip:** `/save/round trip/note.txt` written, then read
+//!    back once the write has finished, whole and in part. Its directory
+//!    doesn't exist until the first write creates it.
 //!
 //! Each check logs a line starting with `PASS files` or `FAIL files`, and a
 //! summary follows once they've all finished.
@@ -33,7 +37,7 @@ use std::error::Error;
 
 use geeb::{
     CartCtx,
-    files::{FilesError, FilesResult},
+    files::{Files, FilesError, FilesResult},
     jobs::{JobCtx, JobHandle, RecvError},
 };
 
@@ -141,6 +145,14 @@ impl FilesExercise {
                 let read = job.files().read_bytes("/data/missing.txt");
                 vec![("/data/ missing file", expect_not_found(read).await)]
             }),
+            ctx.spawn(|job| async move {
+                let ranges = expect_ranges(&job.files(), "/data/hello.txt");
+                let missing = job.files().read_range("/data/missing.txt", 0..4);
+                vec![
+                    ("/data/ reads of part of a file", ranges.await),
+                    ("/data/ read of part of a missing file", expect_not_found(missing).await),
+                ]
+            }),
             ctx.spawn(saves),
         ];
     }
@@ -219,6 +231,8 @@ async fn saves(job: JobCtx) -> Checks {
         Err(error) => Err(format!("the write failed: {}", describe(&error))),
     };
     checks.push(("/save/ round trip", verdict));
+    let ranges = expect_ranges(&job.files(), ROUND_TRIP_PATH);
+    checks.push(("/save/ reads of part of a file", ranges.await));
 
     checks
 }
@@ -230,6 +244,27 @@ async fn expect_contents(read: impl Future<Output = FilesResult<String>>, expect
         Ok(text) if text.trim_end() == expected => Ok(format!("read {expected:?}")),
         Ok(text) => Err(format!("read {text:?}, expected {expected:?}")),
         Err(error) => Err(describe(&error)),
+    }
+}
+
+/// Passes if reads of parts of the file at `path`, which is at least 10 bytes
+/// long and under 1000, give those parts of what reading it whole does.
+///
+/// Every read starts here, so the future doesn't hold `files`.
+fn expect_ranges(files: &Files, path: &'static str) -> impl Future<Output = Verdict> + Send + 'static {
+    let whole = files.read_bytes(path);
+    let ranges = [0..5, 6..10, 6..2000, 1000..2000, 3..3];
+    let reads = ranges.map(|range| (range.clone(), files.read_range(path, range)));
+    async move {
+        let whole = whole.await.map_err(|error| describe(&error))?;
+        for (range, read) in reads {
+            let read = read.await.map_err(|error| format!("{range:?}: {}", describe(&error)))?;
+            let [start, end] = [range.start, range.end].map(|at| (at as usize).min(whole.len()));
+            if read.bytes != whole[start..end] || read.file_length != whole.len() as u64 {
+                return Err(format!("{range:?} of {} bytes gave {read:?}", whole.len()));
+            }
+        }
+        Ok(format!("each part of its {} bytes was right", whole.len()))
     }
 }
 
