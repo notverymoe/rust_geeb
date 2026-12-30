@@ -526,7 +526,7 @@ mod tests {
         let roots = TempRoots::new(&[]);
         let files = roots.files();
         let written = block_on(files.write_capture("shots/door.png", "png", b"door".as_slice())).expect("writes it");
-        assert_eq!(written, roots.path("captures/door.png").display().to_string());
+        assert_eq!(written, roots.path("captures").join("door.png").display().to_string());
         assert_eq!(fs::read(roots.path("captures/door.png")).expect("reads it"), b"door");
     }
 

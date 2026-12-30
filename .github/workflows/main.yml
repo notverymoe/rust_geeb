@@ -13,6 +13,8 @@ env:
 jobs:
   native:
     strategy:
+      # One system failing shouldn't hide how the other does.
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -29,7 +31,8 @@ jobs:
       # The diagnostics cart turns on geeb's `diagnostics` feature in every
       # workspace build, so geeb without it is only checked on its own.
       - run: cargo clippy -p geeb --all-targets --locked
-      - run: cargo test --workspace --all-features --locked
+      # Every crate's tests run, even after one's fail.
+      - run: cargo test --workspace --all-features --locked --no-fail-fast
 
   wasm:
     runs-on: ubuntu-latest
