@@ -69,17 +69,7 @@ mod tests {
 
     #[test]
     fn every_orientation_is_read() {
-        let expected = [
-            Orientation::Upright,
-            Orientation::FlipX,
-            Orientation::Rotate180,
-            Orientation::FlipY,
-            Orientation::Transpose,
-            Orientation::Rotate90,
-            Orientation::Transverse,
-            Orientation::Rotate270,
-        ];
-        for (number, expected) in (1..).zip(expected) {
+        for (number, expected) in (1..).zip(crate::testing::ORIENTATIONS) {
             assert_eq!(orientation(&with_orientation(number)), expected, "{number}");
         }
     }

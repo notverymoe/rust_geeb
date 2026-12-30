@@ -324,19 +324,12 @@ mod tests {
 
     #[test]
     fn only_triggers_are_analog() {
-        assert_eq!(
-            unpack(gilrs_analog_button(ID, Button::LeftTrigger2, 0.25)),
-            Some((ID, GamepadInput::LeftTrigger, 0.25))
-        );
-        assert_eq!(
-            unpack(gilrs_analog_button(ID, Button::RightTrigger2, 1.0)),
-            Some((ID, GamepadInput::RightTrigger, 1.0))
-        );
-
-        for (button, _) in DIGITAL {
-            assert!(gilrs_analog_button(ID, button, 0.5).is_none(), "{button:?}");
+        let read = |button| unpack(gilrs_analog_button(ID, button, 0.25));
+        assert_eq!(read(Button::LeftTrigger2), Some((ID, GamepadInput::LeftTrigger, 0.25)));
+        assert_eq!(read(Button::RightTrigger2), Some((ID, GamepadInput::RightTrigger, 0.25)));
+        for button in DIGITAL.map(|(button, _)| button).into_iter().chain([Button::Unknown]) {
+            assert_eq!(read(button), None, "{button:?}");
         }
-        assert!(gilrs_analog_button(ID, Button::Unknown, 0.5).is_none());
     }
 
     #[test]
@@ -348,10 +341,14 @@ mod tests {
         }
     }
 
+    /// They rest at -1, where a trigger is 0.
     #[test]
     fn z_axes_become_triggers() {
-        assert_eq!(unpack(gilrs_axis(ID, Axis::LeftZ, -1.0)), Some((ID, GamepadInput::LeftTrigger, 0.0)));
-        assert_eq!(unpack(gilrs_axis(ID, Axis::RightZ, 1.0)), Some((ID, GamepadInput::RightTrigger, 1.0)));
+        for (axis, input) in [(Axis::LeftZ, GamepadInput::LeftTrigger), (Axis::RightZ, GamepadInput::RightTrigger)] {
+            for (value, trigger) in [(-1.0, 0.0), (0.0, 0.5), (1.0, 1.0)] {
+                assert_eq!(unpack(gilrs_axis(ID, axis, value)), Some((ID, input, trigger)), "{axis:?} at {value}");
+            }
+        }
     }
 
     #[test]
@@ -359,13 +356,6 @@ mod tests {
         for axis in [Axis::DPadX, Axis::DPadY, Axis::Unknown] {
             assert!(gilrs_axis(ID, axis, 1.0).is_none(), "{axis:?}");
         }
-    }
-
-    #[test]
-    fn z_axis_rests_at_zero_and_pulls_to_one() {
-        assert_eq!(z_axis_to_trigger(-1.0), 0.0);
-        assert_eq!(z_axis_to_trigger(0.0), 0.5);
-        assert_eq!(z_axis_to_trigger(1.0), 1.0);
     }
 
     #[test]

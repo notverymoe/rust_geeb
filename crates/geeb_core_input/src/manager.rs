@@ -340,19 +340,6 @@ mod tests {
     }
 
     #[test]
-    fn events_are_applied_in_arrival_order() {
-        let mut manager = focused();
-        manager.on_event(space(true));
-        manager.on_event(BackendEvent::Focus(false));
-        manager.on_event(space(false));
-        assert_eq!(
-            tick(&mut manager, 0),
-            Digital { down: false, presses: 1, releases: 1 },
-            "pressed while focused, released by the focus loss, and its key-up dropped",
-        );
-    }
-
-    #[test]
     fn every_player_gets_every_event() {
         let mut manager = focused();
         manager.players.push(PlayerMapping::with_default_layout());
@@ -364,49 +351,27 @@ mod tests {
         assert_eq!(manager.controller_for(2), None);
     }
 
-    /// A ready manager with `events` queued, returning what `process` says
-    /// about the grab.
-    fn process_wants_grab(events: impl IntoIterator<Item = BackendEvent>) -> bool {
-        let mut manager = InputManager::default();
-        manager.mark_ready();
-        for event in events {
-            manager.on_event(event);
-        }
-        manager.process()
-    }
-
     const fn click(down: bool) -> BackendEvent {
         BackendEvent::mouse_input_key(MouseInput::Left, down)
     }
 
     #[test]
-    fn a_press_while_focused_wants_the_grab() {
-        assert!(process_wants_grab([BackendEvent::Focus(true), click(true)]));
-    }
-
-    #[test]
-    fn a_press_before_focus_in_the_same_batch_does_not_want_the_grab() {
-        assert!(!process_wants_grab([click(true), BackendEvent::Focus(true)]));
-    }
-
-    #[test]
-    fn a_press_then_focus_loss_in_the_same_batch_does_not_want_the_grab() {
-        assert!(!process_wants_grab([BackendEvent::Focus(true), click(true), BackendEvent::Focus(false)]));
-    }
-
-    #[test]
-    fn a_release_or_key_while_focused_does_not_want_the_grab() {
-        assert!(!process_wants_grab([BackendEvent::Focus(true), click(false), space(true)]));
-    }
-
-    #[test]
-    fn the_grab_is_wanted_once_per_batch() {
-        let mut manager = InputManager::default();
-        manager.mark_ready();
-        manager.on_event(BackendEvent::Focus(true));
-        manager.on_event(click(true));
-        assert!(manager.process());
-        assert!(!manager.process(), "nothing new since");
+    fn only_a_press_while_focused_and_still_focused_after_wants_the_grab() {
+        let (focus, loss) = (BackendEvent::Focus(true), BackendEvent::Focus(false));
+        for (wants_grab, events) in [
+            (true, vec![focus.clone(), click(true)]),
+            (false, vec![click(true), focus.clone()]),
+            (false, vec![focus.clone(), click(true), loss]),
+            (false, vec![focus, click(false), space(true)]),
+        ] {
+            let mut manager = InputManager::default();
+            manager.mark_ready();
+            for event in &events {
+                manager.on_event(event.clone());
+            }
+            assert_eq!(manager.process(), wants_grab, "{events:?}");
+            assert!(!manager.process(), "nothing new since");
+        }
     }
 
     #[test]
@@ -426,20 +391,23 @@ mod tests {
         assert_eq!(tick(&mut manager, 0), Digital { down: true, presses: 1, releases: 0 }, "the next press");
     }
 
+    /// Which also takes events being applied in the order they came.
     #[test]
-    fn losing_the_grab_releases_everything_like_losing_the_window() {
-        let mut manager = focused();
-        manager.on_event(space(true));
-        manager.on_event(grab(false));
-        manager.on_event(space(false));
-        assert_eq!(
-            tick(&mut manager, 0),
-            Digital { down: false, presses: 1, releases: 1 },
-            "released by the grab loss, and its key-up dropped",
-        );
+    fn losing_the_grab_or_the_window_releases_everything() {
+        for loss in [grab(false), BackendEvent::Focus(false)] {
+            let mut manager = focused();
+            manager.on_event(space(true));
+            manager.on_event(loss);
+            manager.on_event(space(false));
+            assert_eq!(
+                tick(&mut manager, 0),
+                Digital { down: false, presses: 1, releases: 1 },
+                "released by the loss, and its key-up dropped",
+            );
 
-        manager.on_event(space(true));
-        assert_eq!(tick(&mut manager, 0), Digital::default(), "dropped until the grab returns");
+            manager.on_event(space(true));
+            assert_eq!(tick(&mut manager, 0), Digital::default(), "dropped until it returns");
+        }
     }
 
     #[test]

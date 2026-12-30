@@ -71,14 +71,6 @@ mod tests {
     }
 
     #[test]
-    fn a_fixed_dt_replaces_the_measured_one() {
-        let mut game_time = Duration::ZERO;
-        let fixed = Some(Duration::from_millis(20));
-        assert_eq!(game_dt(Some(Duration::from_millis(7)), fixed, &mut game_time), fixed);
-        assert_eq!(game_dt(Some(Duration::from_millis(33)), fixed, &mut game_time), fixed);
-    }
-
-    #[test]
     fn without_a_fixed_dt_the_measured_one_passes_through() {
         let mut game_time = Duration::ZERO;
         let measured = Some(Duration::from_millis(7));
@@ -87,12 +79,12 @@ mod tests {
     }
 
     #[test]
-    fn game_time_sums_the_replaced_dts_and_skips_runs_that_dont_tick() {
+    fn a_fixed_dt_replaces_the_measured_one_and_game_time_sums_it() {
         let mut game_time = Duration::ZERO;
         let fixed = Some(Duration::from_millis(20));
-        game_dt(Some(Duration::from_millis(7)), fixed, &mut game_time);
-        assert_eq!(game_dt(None, fixed, &mut game_time), None);
-        game_dt(Some(Duration::from_millis(33)), fixed, &mut game_time);
+        assert_eq!(game_dt(Some(Duration::from_millis(7)), fixed, &mut game_time), fixed);
+        assert_eq!(game_dt(None, fixed, &mut game_time), None, "a run that doesn't tick");
+        assert_eq!(game_dt(Some(Duration::from_millis(33)), fixed, &mut game_time), fixed);
         assert_eq!(game_time, Duration::from_millis(40));
     }
 }

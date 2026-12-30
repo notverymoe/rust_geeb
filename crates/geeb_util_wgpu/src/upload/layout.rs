@@ -243,11 +243,11 @@ impl Write {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Returns a texture with every mip level it can have.
-    fn texture(
+    pub(crate) fn texture(
         dimension: wgpu::TextureDimension,
         format: wgpu::TextureFormat,
         [width, height, layers]: [u32; 3],

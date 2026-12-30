@@ -2,7 +2,7 @@
 
 A code-only game framework in Rust, in the spirit of Love2D. Games are **carts** (the `Cart` trait). GEEB provides windowing, input, rendering utilities, audio and asset loading, with close access to wgpu. It has no ECS, scene graph or editor. Scope sits between fantasy consoles and PS1-era games, with 2D and low-poly 3D treated as equals.
 
-GEEB is built to one target, **Blackout**, a 3D demo cart ([`docs/target.md`](docs/target.md)). Anything Blackout doesn't need waits.
+GEEB is built towards one target, **Blackout**, a 3D demo cart ([`docs/target.md`](docs/target.md)), which sets the order of work and settles close calls. Something it doesn't need can still go in if it's cheap to build and to keep, or improves what's already being worked on. Large features wait until a cart needs them.
 
 **Where things are:** [`docs/index.md`](docs/index.md) maps the docs. [`todo.md`](todo.md) holds everything left in the current milestone. The code wins over any doc.
 

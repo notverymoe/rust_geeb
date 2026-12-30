@@ -33,12 +33,7 @@ pub(crate) fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
 }
 
 /// Copies one mip level back from the GPU, without padding between rows.
-pub(crate) fn read_level(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    texture: &wgpu::Texture,
-    mip_level: u32,
-) -> Vec<u8> {
+fn read_level(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture, mip_level: u32) -> Vec<u8> {
     let format = texture.format();
     let size = texture.size().mip_level_size(mip_level, texture.dimension()).physical_size(format);
     let (block_width, block_height) = format.block_dimensions();
@@ -67,23 +62,23 @@ pub(crate) fn read_level(
     data.chunks(padded as usize).flat_map(|padded| &padded[..row as usize]).copied().collect()
 }
 
+/// Copies every mip level back, one after another.
+pub(crate) fn read_all(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<u8> {
+    (0..texture.mip_level_count()).flat_map(|level| read_level(device, queue, texture, level)).collect()
+}
+
 /// Returns a texture with two mip levels, and enough different bytes to fill
 /// them.
 pub(crate) fn texture(
     dimension: wgpu::TextureDimension,
     format: wgpu::TextureFormat,
-    [width, height, layers]: [u32; 3],
+    size: [u32; 3],
 ) -> (wgpu::TextureDescriptor<'static>, Vec<u8>) {
+    let descriptor = layout::tests::texture(dimension, format, size);
     let descriptor = wgpu::TextureDescriptor {
-        label: None,
-        size: wgpu::Extent3d { width, height, depth_or_array_layers: layers },
-        mip_level_count: if dimension == wgpu::TextureDimension::D1 { 1 } else { 2 },
-        sample_count: 1,
-        dimension,
-        format,
+        mip_level_count: descriptor.mip_level_count.min(2),
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
+        ..descriptor
     };
     let Err(TextureUploadError::DataLength { all_levels, .. }) = Layout::new(&descriptor, usize::MAX) else {
         panic!("no texture is that large");
@@ -111,9 +106,12 @@ fn a_texture_holds_what_was_uploaded_however_it_was_split() {
             let mut upload = TextureUpload::new(&device, &descriptor, data.clone()).expect("the data fits");
             let texture = std::iter::repeat_with(|| upload.write_next(&queue, max_bytes)).find_map(|texture| texture);
             let texture = texture.expect("it goes on until it's finished");
-            let levels = 0..texture.mip_level_count();
-            let found: Vec<u8> = levels.flat_map(|level| read_level(&device, &queue, &texture, level)).collect();
-            assert!(found == data, "{:?} {:?} at {max_bytes} bytes", descriptor.format, descriptor.size);
+            assert!(
+                read_all(&device, &queue, &texture) == data,
+                "{:?} {:?} at {max_bytes} bytes",
+                descriptor.format,
+                descriptor.size
+            );
         }
     }
 }
@@ -203,8 +201,7 @@ fn later_levels_go_in_once_theyre_sent() {
             assert!(sender.send(large.clone()));
             let texture = (0..10_000).find_map(|_| upload.write_next(&queue, max_bytes)).expect("it finishes");
             assert!(upload.is_finished() && !upload.is_stopped());
-            let found: Vec<u8> = (0..2).flat_map(|level| read_level(&device, &queue, &texture, level)).collect();
-            assert!(found == data, "{size:?} at {max_bytes} bytes");
+            assert!(read_all(&device, &queue, &texture) == data, "{size:?} at {max_bytes} bytes");
         }
     }
 }
@@ -220,8 +217,7 @@ fn a_level_thats_early_waits_for_the_ones_before_it() {
         let mut upload = TextureUpload::with_later_levels(&device, &descriptor, small.clone(), later).expect("fits");
         assert_eq!(upload.bytes_left(), data.len(), "it's in memory as well");
         let texture = (0..10_000).find_map(|_| upload.write_next(&queue, max_bytes)).expect("it finishes");
-        let found: Vec<u8> = (0..2).flat_map(|level| read_level(&device, &queue, &texture, level)).collect();
-        assert!(found == data, "at {max_bytes} bytes");
+        assert!(read_all(&device, &queue, &texture) == data, "at {max_bytes} bytes");
         assert_eq!(upload.bytes_left(), 0);
     }
 }

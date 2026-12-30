@@ -94,16 +94,9 @@ pub(crate) fn level_bytes(shape: TextureShape, level: u32, format: wgpu::Texture
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{limits::CompressionSupport, probe::testing::IMAGE};
-
-    const LIMITS: Limits = Limits {
-        max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
-        max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
-        max_texture_array_layers: Some(256),
-        max_texture_dimension_1d: Some(8192),
-        max_texture_dimension_2d: Some(8192),
-        max_texture_dimension_3d: Some(2048),
-        compressed_formats: CompressionSupport::all(),
+    use crate::{
+        probe::testing::IMAGE,
+        testing::{UNLIMITED, WEBGPU_LIMITS as LIMITS, basis_file},
     };
 
     const BC1: wgpu::TextureFormat = wgpu::TextureFormat::Bc1RgbaUnorm;
@@ -151,12 +144,12 @@ mod tests {
     fn textures_are_the_size_basis_makes_them() {
         macro_rules! check {
             ($file:literal, $target:expr, $size:expr, $levels:expr, $($format:expr => $expected:literal),+) => {
-                let file = include_bytes!(concat!("../../../test_data/basis/", $file, ".ktx2"));
+                let file = basis_file!(concat!($file, ".ktx2"));
                 let header = ImageHeaderInfo::probe(file).expect("the file is valid");
                 $(
                     let shape = shape_of(&LIMITS, $target, $format, &header).expect("the file fits");
                     assert_eq!((shape.size, shape.mip_levels), ($size, $levels), $file);
-                    let expected = include_bytes!(concat!("../../../test_data/basis/expected/", $file, ".", $expected));
+                    let expected = basis_file!(concat!("expected/", $file, ".", $expected));
                     assert_eq!(texture_bytes(shape, $format), expected.len() as u64, "{} as {:?}", $file, $format);
                 )+
             };
@@ -243,7 +236,7 @@ mod tests {
     #[test]
     fn a_size_that_overflows_is_too_many_bytes() {
         let side = u32::MAX - 3;
-        let limits = LIMITS.with_unlimited_dimensions().with_max_texture_bytes(u64::MAX - 1);
+        let limits = UNLIMITED.with_max_texture_bytes(u64::MAX - 1);
         let error = shape_of(&limits, CompressedTarget::Cubemap, BC7, &file([side, side, 6]));
         assert_eq!(error, Err(UnsupportedReason::TooManyBytes { bytes: u64::MAX, limit: u64::MAX - 1 }));
     }

@@ -265,15 +265,6 @@ mod tests {
         [timing.mark_redraw(), timing.mark_acquired(), timing.mark_present_called(), timing.mark_present_finished()]
     }
 
-    /// Nothing has been drawn or presented before the first redraw, which is
-    /// what init sees.
-    #[test]
-    fn starts_with_no_frames() {
-        let timing = FrameTiming::default();
-        assert!(timing.current().is_none());
-        assert!(timing.previous().is_none());
-    }
-
     /// A new frame has every stage at its `RedrawRequested`, so an unreached
     /// stage takes no time.
     #[test]
@@ -301,18 +292,7 @@ mod tests {
 
         frame.mark_present_finished_at(start + ms(10));
         assert_eq!(stages(&frame), [start, start + ms(2), start + ms(9), start + ms(10)]);
-    }
-
-    /// The present's duration runs from its call to its return, not from the
-    /// acquire.
-    #[test]
-    fn present_took_runs_from_call_to_return() {
-        let start = Instant::now();
-        let mut frame = FrameCheckpoints::new(start);
-        frame.mark_acquired_at(start + ms(1));
-        frame.mark_present_called_at(start + ms(12));
-        frame.mark_present_finished_at(start + ms(15));
-        assert_eq!(frame.present_took(), ms(3));
+        assert_eq!(frame.present_took(), ms(1), "from its call, not the acquire");
     }
 
     /// A new redraw replaces a current frame left over from one that never

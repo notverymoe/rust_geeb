@@ -198,29 +198,27 @@ mod tests {
 
     #[test]
     fn window_scales_the_surface() {
-        assert_eq!(size_for(window(1.0), (1920, 1080), LIMIT), (1920, 1080));
-        assert_eq!(size_for(window(0.5), (1920, 1080), LIMIT), (960, 540));
-        assert_eq!(size_for(window(1.5), (1280, 720), LIMIT), (1920, 1080));
-    }
-
-    /// An odd surface at half scale rounds to the nearest texel, so the
-    /// aspect stays within one texel of the window's.
-    #[test]
-    fn window_rounds_to_whole_texels() {
-        assert_eq!(size_for(window(0.5), (1281, 721), LIMIT), (641, 361));
-        assert_eq!(size_for(window(0.333), (100, 100), LIMIT), (33, 33));
-    }
-
-    #[test]
-    fn window_is_never_empty() {
-        assert_eq!(size_for(window(0.001), (100, 50), LIMIT), (1, 1));
-    }
-
-    /// Past the limit, both axes shrink together, keeping the aspect.
-    #[test]
-    fn window_clamps_to_the_limit_keeping_the_aspect() {
-        assert_eq!(size_for(window(2.0), (3840, 2160), LIMIT), (7680, 4320));
-        assert_eq!(size_for(window(3.0), (3840, 2160), LIMIT), (8192, 4608));
+        for (scale, surface, size) in [
+            (1.0, (1920, 1080), (1920, 1080)),
+            (0.5, (1920, 1080), (960, 540)),
+            (1.5, (1280, 720), (1920, 1080)),
+            // An odd surface rounds to the nearest texel, so the aspect stays
+            // within one texel of the window's.
+            (0.5, (1281, 721), (641, 361)),
+            (0.333, (100, 100), (33, 33)),
+            // It's never empty.
+            (0.001, (100, 50), (1, 1)),
+            // Past the limit, both axes shrink together.
+            (2.0, (3840, 2160), (7680, 4320)),
+            (3.0, (3840, 2160), (8192, 4608)),
+            // An invalid scale counts as 1.
+            (0.0, (800, 600), (800, 600)),
+            (-2.0, (800, 600), (800, 600)),
+            (f32::NAN, (800, 600), (800, 600)),
+            (f32::INFINITY, (800, 600), (800, 600)),
+        ] {
+            assert_eq!(size_for(window(scale), surface, LIMIT), size, "{surface:?} at {scale}");
+        }
     }
 
     /// However large the scale, the size is one the device takes.
@@ -229,13 +227,6 @@ mod tests {
         for scale in [1.0e7, 1.0e13, f32::MAX] {
             let (width, height) = size_for(window(scale), (1920, 1080), LIMIT);
             assert!((1..=LIMIT).contains(&width) && (1..=LIMIT).contains(&height), "{scale}: {width}×{height}");
-        }
-    }
-
-    #[test]
-    fn invalid_scales_count_as_one() {
-        for scale in [0.0, -2.0, f32::NAN, f32::INFINITY] {
-            assert_eq!(size_for(window(scale), (800, 600), LIMIT), (800, 600), "{scale}");
         }
     }
 }

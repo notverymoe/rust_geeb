@@ -25,6 +25,7 @@
 
 Measured in the `textures` cart ([web.md](../notes/web.md), "Loading textures"):
 
+- **KTX2 is the format GEEB is built around.** The others are there for workflows that can't convert their images first.
 - **UASTC, in KTX2 with its mips,** for nearly everything. It's the only one that loads at 2048² without a late frame at 180 Hz in both browsers, and it's a quarter of RGBA8's size to upload and keep.
 - **The first UASTC texture stalls** for 21 to 25 ms on web while `basisu` builds its tables, so load a small one behind a loading screen.
 - **ETC1S** for smaller files, at half UASTC's size on the GPU if they're opaque. Keep it to 1024² or so on web: a 2048² image is one step of 12 to 21 ms.

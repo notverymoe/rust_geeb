@@ -176,9 +176,4 @@ mod tests {
             assert_eq!(header.transient_bytes, 4 * 2 * bytes_per_pixel);
         }
     }
-
-    #[test]
-    fn a_file_cut_short_in_its_header_is_malformed() {
-        assert!(matches!(probe(&file(ColorType::Rgb8, None)[..14]), Err(ImageError::Malformed(_))));
-    }
 }

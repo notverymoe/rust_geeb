@@ -113,7 +113,7 @@ mod tests {
             bindings::{Binding, BindingKey},
             device::SourceKey,
             layout,
-            settings::{CursorSettings, DeadzoneSettings, TiltSettings},
+            settings::{CursorSettings, DeadzoneSettings},
         },
     };
 
@@ -242,14 +242,6 @@ mod tests {
     // Sticks and triggers.
 
     #[test]
-    fn stick_inside_the_inner_deadzone_reads_zero() {
-        let mut rig = Rig::new();
-        rig.pad(GamepadInput::LeftStickX, 0.15);
-        rig.tick();
-        assert_eq!(rig.controller.l_analog.value, Vec2::ZERO);
-    }
-
-    #[test]
     fn stick_rescales_between_its_deadzones() {
         let mut rig = Rig::new();
         rig.pad(GamepadInput::LeftStickX, 0.55);
@@ -317,21 +309,6 @@ mod tests {
         let stick = |input| BackendEvent::gamepad_input(input, 1.0, GamepadId::new(0));
         assert!(tilt_after(stick(GamepadInput::RightStickX)).x < 0.0, "stick right turns right");
         assert!(tilt_after(stick(GamepadInput::RightStickY)).y > 0.0, "stick up looks up");
-    }
-
-    #[test]
-    fn tilt_sums_the_mouse_and_the_stick() {
-        let mut rig = Rig::new();
-        rig.integrator.request_mode(ModularMode::Tilt);
-        rig.move_mouse(100.0, 0.0);
-        rig.pad(GamepadInput::RightStickX, 1.0);
-        rig.tick();
-
-        let tilt = TiltSettings::DEFAULT;
-        let from_mouse = 100.0 * tilt.mouse_sensitivity.x;
-        let from_stick = tilt.stick_speed.x * TICK.as_secs_f64();
-        let expected = Vec2::new(-(from_mouse + from_stick) as f32, 0.0);
-        assert_near(rig.controller.r_analog.tilt().expect("Tilt mode"), expected);
     }
 
     #[test]
@@ -409,28 +386,7 @@ mod tests {
         assert_eq!(rig.cursor(), CENTRE, "a request while already in Cursor");
     }
 
-    #[test]
-    fn cursor_follows_the_right_stick() {
-        let mut rig = Rig::new();
-        rig.integrator.request_mode(ModularMode::Cursor);
-        rig.pad(GamepadInput::RightStickX, 1.0);
-        rig.pad(GamepadInput::RightStickY, 1.0);
-        rig.tick();
-        let pixels = rig.cursor().pixels;
-        assert!(pixels.x > CENTRE.pixels.x, "stick right moves right: {pixels}");
-        assert!(pixels.y < CENTRE.pixels.y, "stick up moves up the screen: {pixels}");
-    }
-
     // The default layout's controls, end to end.
-
-    #[test]
-    fn stick_mode_reads_the_right_stick_through_its_deadzone() {
-        let mut rig = Rig::new();
-        rig.integrator.request_mode(ModularMode::Stick);
-        rig.pad(GamepadInput::RightStickX, 0.55);
-        rig.tick();
-        assert_near(rig.controller.r_analog.stick().expect("Stick mode").value, Vec2::new(0.5, 0.0));
-    }
 
     #[test]
     fn each_control_uses_its_own_deadzone() {

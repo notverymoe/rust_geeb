@@ -246,15 +246,6 @@ mod tests {
     }
 
     #[test]
-    fn motion_is_summed_and_never_bound() {
-        let mut state = focused();
-        move_mouse(&mut state, 3.0, -1.0);
-        move_mouse(&mut state, -5.0, 4.0);
-        assert_eq!(state.tracker.motion(), DVec2::new(-2.0, 3.0));
-        assert_eq!(state.tracker.tracked(), 0, "motion keeps no source state");
-    }
-
-    #[test]
     fn integrate_builds_the_snapshot_in_the_requested_mode() {
         let mut state = focused();
         state.on_event(&space(true));

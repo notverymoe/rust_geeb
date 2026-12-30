@@ -141,13 +141,10 @@ fn unpack_block(decoder: &mut FrameDecoder, packed: &mut &[u8]) -> std::io::Resu
 
 #[cfg(test)]
 mod tests {
-    use std::pin::pin;
-
-    use geeb_core_files::poll_once;
     use ruzstd::encoding::{CompressionLevel, compress_to_vec};
 
     use super::*;
-    use crate::ktx2::testing::endless;
+    use crate::{ktx2::testing::endless, testing::finish};
 
     #[test]
     fn a_level_reads_the_same_with_and_without_being_filled_first() {
@@ -158,8 +155,7 @@ mod tests {
         for is_filled in [false, true] {
             let mut reader = LevelReader::new(&level_index, Some(Supercompression::Zstd)).expect("the frame is valid");
             if is_filled {
-                let mut fill = pin!(reader.fill());
-                while poll_once(fill.as_mut()).transpose().expect("the frame is valid").is_none() {}
+                finish(reader.fill()).expect("the frame is valid");
             }
             let LevelReader::Zstd(decoder, _) = &reader else { panic!("it's Zstandard") };
             assert_eq!(decoder.can_collect() > 0, is_filled, "filling is what unpacks ahead of a read");

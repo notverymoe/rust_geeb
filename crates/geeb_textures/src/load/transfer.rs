@@ -44,7 +44,13 @@ pub(crate) fn resolve_transfer_function(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{load::ImageSource, probe::testing::IMAGE};
+    use crate::{
+        probe::testing::IMAGE,
+        testing::{empty_sources, unsupported},
+    };
+
+    const LINEAR: Option<TransferFunction> = Some(TransferFunction::Linear);
+    const SRGB: Option<TransferFunction> = Some(TransferFunction::Srgb);
 
     /// Resolves images with these transfer functions, or gives which one was wrong.
     fn resolve(
@@ -54,16 +60,15 @@ mod tests {
     ) -> Result<Option<TransferFunction>, usize> {
         let headers: Vec<_> =
             images.iter().map(|&transfer_function| ImageHeaderInfo { transfer_function, ..IMAGE }).collect();
-        let sources = vec![ImageSource::Bytes(&[]); images.len()];
-        let sources = ImageSources::try_new(&sources).expect("a pack has 1 to 4 images");
-        resolve_transfer_function(required, mapping, &headers, &sources).map_err(rejected)
+        let found = resolve_transfer_function(required, mapping, &headers, &empty_sources(images.len()));
+        found.map_err(rejected)
     }
 
     /// Returns which image an error is about.
     fn rejected(error: TextureLoadError) -> usize {
-        match error {
-            TextureLoadError::Unsupported { image, reason: UnsupportedReason::TransferFunction { .. } } => image.index,
-            error => panic!("{error:?}"),
+        match unsupported::<()>(Err(error)) {
+            (index, UnsupportedReason::TransferFunction { .. }) => index,
+            (_, reason) => panic!("{reason:?}"),
         }
     }
 
@@ -73,15 +78,8 @@ mod tests {
         assert_eq!(resolve(None, TexMapRgba::RGBA, &[None]), Ok(None));
 
         let pack = TexMapRgba::from([0, 1, 1]);
-        assert_eq!(
-            resolve(None, pack, &[Some(TransferFunction::Linear), Some(TransferFunction::Linear)]),
-            Ok(Some(TransferFunction::Linear))
-        );
-        for images in [
-            [Some(TransferFunction::Linear), Some(TransferFunction::Srgb)],
-            [Some(TransferFunction::Linear), None],
-            [None, Some(TransferFunction::Linear)],
-        ] {
+        assert_eq!(resolve(None, pack, &[LINEAR, LINEAR]), Ok(LINEAR));
+        for images in [[LINEAR, SRGB], [LINEAR, None], [None, LINEAR]] {
             assert_eq!(resolve(None, pack, &images), Ok(None), "{images:?}");
         }
     }
@@ -89,12 +87,9 @@ mod tests {
     #[test]
     fn a_requirement_only_rejects_an_image_that_says_otherwise() {
         let pack = TexMapRgba::from([0, 1, 1]);
-        assert_eq!(
-            resolve(Some(TransferFunction::Srgb), pack, &[Some(TransferFunction::Srgb), None]),
-            Ok(Some(TransferFunction::Srgb))
-        );
-        assert_eq!(resolve(Some(TransferFunction::Srgb), pack, &[None, Some(TransferFunction::Linear)]), Err(1));
-        assert_eq!(resolve(Some(TransferFunction::Linear), TexMapRgba::RGBA, &[Some(TransferFunction::Srgb)]), Err(0));
+        assert_eq!(resolve(SRGB, pack, &[SRGB, None]), Ok(SRGB));
+        assert_eq!(resolve(SRGB, pack, &[None, LINEAR]), Err(1));
+        assert_eq!(resolve(LINEAR, TexMapRgba::RGBA, &[SRGB]), Err(0));
     }
 
     #[test]
@@ -102,18 +97,9 @@ mod tests {
         // From a mask's alpha, and from its red.
         for alpha in [TexMap::A(1), TexMap::R(1)] {
             let mapping = TexMapRgba::RGB.with_alpha(alpha);
-            assert_eq!(
-                resolve(None, mapping, &[Some(TransferFunction::Srgb), Some(TransferFunction::Linear)]),
-                Ok(Some(TransferFunction::Srgb))
-            );
-            assert_eq!(
-                resolve(
-                    Some(TransferFunction::Srgb),
-                    mapping,
-                    &[Some(TransferFunction::Srgb), Some(TransferFunction::Linear)]
-                ),
-                Ok(Some(TransferFunction::Srgb))
-            );
+            for required in [None, SRGB] {
+                assert_eq!(resolve(required, mapping, &[SRGB, LINEAR]), Ok(SRGB));
+            }
         }
     }
 }

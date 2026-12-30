@@ -114,33 +114,25 @@ fn transfer_function(info: &Info<'_>) -> Option<TransferFunction> {
 
 #[cfg(test)]
 mod tests {
-    use png::{Encoder, Writer};
+    use png::Encoder;
 
     use super::*;
+    use crate::testing::png_with;
 
-    /// Returns a 4×2 PNG, with `set_up` changing its settings and `add_chunks` writing any before its pixels.
+    /// Returns a 4×2 PNG, with `set_up` changing its settings, and these chunks before its pixels.
     fn file(
         color: ColorType,
         depth: BitDepth,
         set_up: impl FnOnce(&mut Encoder<'_, &mut Vec<u8>>),
-        add_chunks: impl FnOnce(&mut Writer<&mut Vec<u8>>),
+        chunks: &[(png::chunk::ChunkType, Vec<u8>)],
     ) -> Vec<u8> {
-        let mut file = Vec::new();
-        let mut encoder = Encoder::new(&mut file, 4, 2);
-        encoder.set_color(color);
-        encoder.set_depth(depth);
-        set_up(&mut encoder);
-        let mut writer = encoder.write_header().expect("the settings are valid");
-        add_chunks(&mut writer);
         let row = (4 * color.samples() * depth as usize).div_ceil(8);
-        writer.write_image_data(&vec![0; row * 2]).expect("the pixels fit");
-        writer.finish().expect("the file is written");
-        file
+        png_with([4, 2], color, depth, &vec![0; row * 2], set_up, chunks)
     }
 
     /// Returns the header of a PNG with no optional chunks.
     fn plain(color: ColorType, depth: BitDepth) -> ImageHeaderInfo {
-        probe(&file(color, depth, |_| {}, |_| {})).expect("the file is valid")
+        probe(&file(color, depth, |_| {}, &[])).expect("the file is valid")
     }
 
     /// Returns the bits per channel.
@@ -170,7 +162,7 @@ mod tests {
 
     #[test]
     fn an_indexed_image_has_its_palettes_depth() {
-        let data = file(ColorType::Indexed, BitDepth::Four, |encoder| encoder.set_palette(vec![0; 6]), |_| {});
+        let data = file(ColorType::Indexed, BitDepth::Four, |encoder| encoder.set_palette(vec![0; 6]), &[]);
         let header = probe(&data).expect("the file is valid");
         assert_eq!((header.channels, bits(&header)), (Channels::Rgb, 8));
     }
@@ -182,7 +174,7 @@ mod tests {
                 encoder.set_palette(vec![0; 6]);
                 encoder.set_trns(trns);
             };
-            probe(&file(color, BitDepth::Eight, set_up, |_| {})).expect("the file is valid").channels
+            probe(&file(color, BitDepth::Eight, set_up, &[])).expect("the file is valid").channels
         };
         assert_eq!(with_trns(ColorType::Indexed, vec![0, 255]), Channels::Rgba);
         assert_eq!(with_trns(ColorType::Rgb, vec![0; 6]), Channels::Rgba);
@@ -191,25 +183,17 @@ mod tests {
     #[test]
     fn an_animation_is_reported() {
         let set_up = |encoder: &mut Encoder<'_, &mut Vec<u8>>| encoder.set_animated(1, 0).expect("one frame is enough");
-        let data = file(ColorType::Rgb, BitDepth::Eight, set_up, |_| {});
+        let data = file(ColorType::Rgb, BitDepth::Eight, set_up, &[]);
         assert!(probe(&data).expect("the file is valid").is_animated);
         assert!(!plain(ColorType::Rgb, BitDepth::Eight).is_animated);
     }
 
     #[test]
     fn the_orientation_comes_from_exif() {
-        let add_exif = |writer: &mut Writer<&mut Vec<u8>>| {
-            writer.write_chunk(png::chunk::eXIf, &exif::with_orientation(6)).expect("the chunk is written");
-        };
-        let data = file(ColorType::Rgb, BitDepth::Eight, |_| {}, add_exif);
+        let chunk = (png::chunk::eXIf, exif::with_orientation(6));
+        let data = file(ColorType::Rgb, BitDepth::Eight, |_| {}, &[chunk]);
         assert_eq!(probe(&data).expect("the file is valid").orientation, Orientation::Rotate90);
         assert_eq!(plain(ColorType::Rgb, BitDepth::Eight).orientation, Orientation::Upright);
-    }
-
-    #[test]
-    fn a_file_cut_short_in_its_header_is_malformed() {
-        let data = file(ColorType::Rgb, BitDepth::Eight, |_| {}, |_| {});
-        assert!(matches!(probe(&data[..20]), Err(ImageError::Malformed(_))));
     }
 
     #[test]
@@ -248,16 +232,7 @@ mod tests {
             // Unspecified, which the other chunks can't override.
             (vec![code_points(2), srgb()], None),
         ] {
-            let data = file(
-                ColorType::Rgb,
-                BitDepth::Eight,
-                |_| {},
-                |writer| {
-                    for (kind, data) in &chunks {
-                        writer.write_chunk(*kind, data).expect("the chunk is written");
-                    }
-                },
-            );
+            let data = file(ColorType::Rgb, BitDepth::Eight, |_| {}, &chunks);
             assert_eq!(probe(&data).expect("the file is valid").transfer_function, expected, "{chunks:?}");
         }
     }

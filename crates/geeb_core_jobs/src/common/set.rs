@@ -208,15 +208,9 @@ mod tests {
     use super::*;
     use crate::{
         Jobs, JobsSettings,
-        common::testing::{DropSignal, TIMEOUT, task, wait_for, wait_until},
+        common::testing::{DropSignal, TIMEOUT, is_finished, pend_with, task, wait_for, wait_until},
         yield_if_due,
     };
-
-    /// Returns whether the handle's job has finished, without taking its
-    /// result or counting as a poll.
-    fn is_finished<T>(handle: &JobHandle<T>) -> bool {
-        matches!(handle, JobHandle::Waiting(inner) if inner.task.is_finished())
-    }
 
     #[test]
     fn a_jobs_result_shows_from_the_tick_after_its_own_spawn() {
@@ -270,15 +264,8 @@ mod tests {
     fn dropping_a_job_set_cancels_its_jobs() {
         let jobs = Jobs::new("test", JobsSettings::default(), ());
         let (sender, dropped) = mpsc::channel();
-        let signal = DropSignal(sender);
         let mut set = JobSet::default();
-        set.insert(
-            "endless",
-            jobs.spawn(move |_| async move {
-                let _signal = signal;
-                std::future::pending::<()>().await;
-            }),
-        );
+        set.insert("endless", jobs.spawn(move |_| pend_with(DropSignal(sender))));
 
         drop(set);
         dropped.recv_timeout(TIMEOUT).expect("the job is dropped with the set");
@@ -373,16 +360,9 @@ mod tests {
         let jobs = Jobs::new("test", JobsSettings::default(), ());
         let (sender, dropped) = mpsc::channel();
         let _handle = jobs.spawn(move |ctx| async move {
-            let set: SubJobSet<_, ()> = (0..3)
-                .map(|i| {
-                    let signal = DropSignal(sender.clone());
-                    let sub_job = ctx.spawn(move |_| async move {
-                        let _signal = signal;
-                        std::future::pending::<()>().await;
-                    });
-                    (i, sub_job)
-                })
-                .collect();
+            let signals = [0, 1, 2].map(|i| (i, DropSignal(sender.clone())));
+            let set: SubJobSet<_, ()> =
+                signals.into_iter().map(|(i, signal)| (i, ctx.spawn(move |_| pend_with(signal)))).collect();
             drop(set);
         });
 

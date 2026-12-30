@@ -1,6 +1,6 @@
 # Target: Blackout
 
-**Set:** 2026-12-02. GEEB is built to this cart. Anything it doesn't need waits.
+**Set:** 2026-12-02. GEEB is built towards this cart, which sets the order of work and settles close calls. Something it doesn't need can still go in if it's cheap to build and to keep, or improves what's already being worked on. Large features wait until a cart needs them.
 
 ## What it is
 

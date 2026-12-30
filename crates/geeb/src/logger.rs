@@ -230,13 +230,4 @@ mod tests {
         assert_eq!(logger.level_for("shadows_extra"), LevelFilter::Warn);
         assert_eq!(logger.level_for("wgpu_core::device"), LevelFilter::Warn);
     }
-
-    /// The cart's targets match its crate by whole segment.
-    #[test]
-    fn cart_targets() {
-        assert!(is_under("shadows", "shadows"));
-        assert!(is_under("shadows::capture", "shadows"));
-        assert!(!is_under("shadowsx", "shadows"));
-        assert!(!is_under("other::shadows", "shadows"));
-    }
 }

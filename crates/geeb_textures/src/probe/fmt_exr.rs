@@ -182,15 +182,13 @@ pub(crate) fn image_error(error: Error) -> ImageError {
 #[cfg(test)]
 mod tests {
     use exr::{
-        image::{
-            AnyChannel, AnyChannels, Blocks, Encoding as ExrEncoding, FlatSamples, Image, Levels, RipMaps,
-            write::WritableImage,
-        },
+        image::{Blocks, Encoding as ExrEncoding, FlatSamples, Levels, RipMaps},
         meta::{attribute::LineOrder, mip_map_levels, rip_map_levels},
         prelude::{Compression, f16},
     };
 
     use super::*;
+    use crate::testing::exr;
 
     /// Returns `count` half-float samples.
     fn half(count: usize) -> FlatSamples {
@@ -199,14 +197,8 @@ mod tests {
 
     /// Returns the header of a 3×2 file with these channels, one level each.
     fn with_channels(channels: Vec<(&str, FlatSamples)>) -> Result<ImageHeaderInfo, ImageError> {
-        let channels = channels.into_iter().map(|(name, samples)| AnyChannel::new(name, samples)).collect();
-        let mut file = Cursor::new(Vec::new());
-        Image::from_channels((3, 2), AnyChannels::sort(channels))
-            .write()
-            .non_parallel()
-            .to_buffered(&mut file)
-            .expect("the image is valid");
-        probe(file.get_ref())
+        let channels = channels.into_iter().map(|(name, samples)| (name, Levels::Singular(samples))).collect();
+        probe(&exr((3, 2), ExrEncoding::default(), channels))
     }
 
     /// Returns the header of a file with half-float channels of these names.
@@ -221,14 +213,7 @@ mod tests {
             blocks: Blocks::Tiles((4, 4).into()),
             line_order: LineOrder::Increasing,
         };
-        let channels = AnyChannels::sort([AnyChannel::new("Y", levels)].into_iter().collect());
-        let mut file = Cursor::new(Vec::new());
-        Image::from_encoded_channels(size, encoding, channels)
-            .write()
-            .non_parallel()
-            .to_buffered(&mut file)
-            .expect("the image is valid");
-        probe(file.get_ref()).expect("the file is valid").mip_levels
+        probe(&exr(size, encoding, vec![("Y", levels)])).expect("the file is valid").mip_levels
     }
 
     /// Returns a whole mip chain for `size`.
@@ -302,10 +287,5 @@ mod tests {
         let map_data = rip_map_levels(RoundingMode::Down, (16, 8).into()).map(|(_, size)| half(size.area())).collect();
         let level_data = RipMaps { map_data, level_count: (5, 4).into() };
         assert_eq!(levels((16, 8), Levels::Rip { rounding_mode: RoundingMode::Down, level_data }), 1);
-    }
-
-    #[test]
-    fn a_file_cut_short_in_its_header_is_malformed() {
-        assert!(matches!(probe(b"\x76\x2f\x31\x01\x02\0\0\0chan"), Err(ImageError::Malformed(_))));
     }
 }

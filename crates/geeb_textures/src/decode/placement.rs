@@ -212,18 +212,8 @@ mod tests {
         decode::util::PixelWriter,
         load::{Format, TexMapRg},
         probe::{ChannelOrder, Channels},
+        testing::ORIENTATIONS,
     };
-
-    const ORIENTATIONS: [Orientation; 8] = [
-        Orientation::Upright,
-        Orientation::FlipX,
-        Orientation::Rotate180,
-        Orientation::FlipY,
-        Orientation::Transpose,
-        Orientation::Rotate90,
-        Orientation::Transverse,
-        Orientation::Rotate270,
-    ];
 
     /// The first column, column spacing, first row and row spacing of each of an interlaced PNG's passes.
     const PASSES: [[usize; 4]; 7] =

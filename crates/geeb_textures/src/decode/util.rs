@@ -288,7 +288,10 @@ fn channel_value(source: TexMap, image: u8, channels: Channels, order: ChannelOr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::load::{TexMapR, TexMapRg};
+    use crate::{
+        load::{TexMapR, TexMapRg},
+        testing::floats,
+    };
 
     const R8: Format = Format::R8Unorm(TexMapR::R);
     const R16F: Format = Format::R16Float(TexMapR::R);
@@ -301,11 +304,6 @@ mod tests {
         let little = floats(RowConverter::new(Samples::U16Le, R32F).convert(&little));
         assert_eq!(little, floats(RowConverter::new(Samples::U16Be, R32F).convert(&big)));
         little
-    }
-
-    /// Reads bytes as `f32`.
-    fn floats(bytes: &[u8]) -> Vec<f32> {
-        bytes.as_chunks().0.iter().map(|bytes| f32::from_le_bytes(*bytes)).collect()
     }
 
     /// Reads bytes as `f16`.

@@ -126,15 +126,13 @@ fn samples(header: &ImageHeaderInfo) -> (Samples, JxlDataFormat) {
 
 #[cfg(test)]
 mod tests {
-    use std::pin::pin;
-
-    use geeb_core_files::poll_once;
-
     use super::*;
     use crate::{
         load::{TexMapR, TexMapRgba},
-        probe::Orientation,
+        testing::{self, floats, jxl_container},
     };
+
+    const RGBA: Format = Format::Rgba8Unorm(TexMapRgba::RGBA);
 
     // Lossless files from `cjxl`, since nothing here can write them.
 
@@ -162,44 +160,28 @@ mod tests {
     /// Decodes a flat, upright file.
     fn decoded(file: &[u8], format: Format) -> Result<Vec<u8>, ImageError> {
         let header = ImageHeaderInfo::probe(file)?;
-        let size = [header.width, header.height];
-        let mut texture = vec![0; (size[0] * size[1] * format.pixel_bytes()) as usize];
-        let placement = Placement::new(Orientation::Upright, size, size, 1, format.pixel_bytes());
-        {
-            let mut decode = pin!(decode(&mut texture, file, format, &header, placement, 0));
-            // It yields whenever its time is up.
-            loop {
-                if let Some(result) = poll_once(decode.as_mut()) {
-                    break result?;
-                }
-            }
-        }
-        Ok(texture)
+        testing::decoded([header.width, header.height], format, async |texture, placement| {
+            decode(texture, file, format, &header, placement, 0).await
+        })
     }
 
     #[test]
     fn eight_bit_images_decode_with_their_channels() {
-        let rgba8 = Format::Rgba8Unorm(TexMapRgba::RGBA);
         let pixels = |pixel: fn(u8, u8) -> [u8; 4]| -> Vec<u8> {
             (0..2).flat_map(|y| (0..3).flat_map(move |x| pixel(x, y))).collect()
         };
-        assert_eq!(
-            decoded(RGB8, rgba8).expect("the file is valid"),
-            pixels(|x, y| [10 * x + y, 100 + x, 200 + y, 255])
-        );
+        let rgb = pixels(|x, y| [10 * x + y, 100 + x, 200 + y, 255]);
+        assert_eq!(decoded(RGB8, RGBA).expect("the file is valid"), rgb);
         let grey = pixels(|x, y| [50 * x + y, 50 * x + y, 50 * x + y, 255 - x - y]);
-        assert_eq!(decoded(GREY_ALPHA8, rgba8).expect("the file is valid"), grey);
+        assert_eq!(decoded(GREY_ALPHA8, RGBA).expect("the file is valid"), grey);
     }
 
     #[test]
     fn deeper_images_keep_their_precision() {
-        let floats = |bytes: Vec<u8>| -> Vec<f32> {
-            bytes.as_chunks().0.iter().map(|bytes| f32::from_le_bytes(*bytes)).collect()
-        };
         let grey = decoded(GREY16, Format::R32Float(TexMapR::R)).expect("the file is valid");
-        assert_eq!(floats(grey), [32768.0 / 65535.0, 1.0]);
+        assert_eq!(floats(&grey), [32768.0 / 65535.0, 1.0]);
         let rgb = decoded(RGB32F, Format::Rgba32Float(TexMapRgba::RGBA)).expect("the file is valid");
-        assert_eq!(floats(rgb), [0.5, -2.0, 1000.0, 1.0, 0.0, 0.25, 1.0, 1.0]);
+        assert_eq!(floats(&rgb), [0.5, -2.0, 1000.0, 1.0, 0.0, 0.25, 1.0, 1.0]);
     }
 
     #[test]
@@ -211,25 +193,13 @@ mod tests {
 
     #[test]
     fn a_file_larger_than_one_feed_decodes_the_same() {
-        // A container whose first box is padding.
-        let container_box = |name: &[u8], data: &[u8]| [&(data.len() as u32 + 8).to_be_bytes(), name, data].concat();
-        let file = [
-            container_box(b"JXL ", b"\x0d\x0a\x87\x0a"),
-            container_box(b"ftyp", b"jxl \0\0\0\0jxl "),
-            container_box(b"free", &[0; FEED_BYTES * 2]),
-            container_box(b"jxlc", RGB8),
-        ]
-        .concat();
-        let format = Format::Rgba8Unorm(TexMapRgba::RGBA);
-        assert_eq!(
-            decoded(&file, format).expect("the file is valid"),
-            decoded(RGB8, format).expect("the file is valid")
-        );
+        let file = jxl_container("free", &[0; FEED_BYTES * 2], RGB8);
+        assert_eq!(decoded(&file, RGBA).expect("the file is valid"), decoded(RGB8, RGBA).expect("the file is valid"));
     }
 
     #[test]
     fn a_file_that_ends_early_is_an_error() {
-        let result = decoded(&RGB8[..RGB8.len() - 8], Format::Rgba8Unorm(TexMapRgba::RGBA));
+        let result = decoded(&RGB8[..RGB8.len() - 8], RGBA);
         assert!(matches!(result, Err(ImageError::Malformed(_))));
     }
 }

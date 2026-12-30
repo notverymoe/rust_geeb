@@ -157,76 +157,20 @@ const fn is_same_kind(compressed: CompressedTarget, fallback: Target) -> bool {
 #[cfg(test)]
 #[cfg(feature = "png")]
 mod tests {
-    use std::{
-        path::{Path as StdPath, PathBuf},
-        pin::pin,
-        time::Duration,
-    };
-
-    use geeb_core_files::{DirBaseNative, FilesIdentity, FilesSettings, path::Path, poll_once};
+    use geeb_core_files::path::Path;
 
     use super::*;
     use crate::{
-        limits::{CompressionSupport, Limits},
         load::{CompressedFormat, Format, TexMapRgba, Tiling},
+        testing::{self, Data, UNLIMITED_BC as LIMITS, basis_file, finish},
     };
-
-    const LIMITS: Limits = Limits {
-        max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
-        max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
-        max_texture_array_layers: None,
-        max_texture_dimension_1d: None,
-        max_texture_dimension_2d: None,
-        max_texture_dimension_3d: None,
-        compressed_formats: CompressionSupport::BC,
-    };
-
-    /// A `/data/` directory, removed on drop.
-    struct Data(PathBuf);
-
-    impl Data {
-        /// Creates one named after `name`, with these files in it.
-        fn new(name: &str, files: &[(&str, &[u8])]) -> Self {
-            let dir = std::env::temp_dir().join(format!("geeb-textures-fallback-{name}-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).expect("the directory is created");
-            for (file, bytes) in files {
-                std::fs::write(dir.join(file), bytes).expect("the file is written");
-            }
-            Self(dir)
-        }
-
-        /// Returns the cart's files, with this as `/data/`.
-        fn files(&self) -> Files {
-            files(&self.0)
-        }
-    }
-
-    impl Drop for Data {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    /// Returns the cart's files, with `/data/` at `dir`.
-    fn files(dir: &StdPath) -> Files {
-        let identity =
-            FilesIdentity { qualifier: String::new(), organization: String::new(), application: "test".to_owned() };
-        let mut settings = FilesSettings::default();
-        settings.on_native.data_base = DirBaseNative::Absolute;
-        settings.on_native.data_dir = dir.to_path_buf();
-        Files::new(&identity, settings).expect("the directories can be worked out")
-    }
 
     /// Returns a 1×1 white PNG.
     fn png() -> Vec<u8> {
-        let mut file = Vec::new();
-        let mut writer = png::Encoder::new(&mut file, 1, 1).write_header().expect("the settings are valid");
-        writer.write_image_data(&[255]).expect("the pixel fits");
-        writer.finish().expect("the file is written");
-        file
+        testing::png([1, 1], png::ColorType::Grayscale, png::BitDepth::Eight, &[255])
     }
 
-    const KTX2: &[u8] = include_bytes!("../../../test_data/basis/uastc-opaque.ktx2");
+    const KTX2: &[u8] = basis_file!("uastc-opaque.ktx2");
 
     /// Asks for `/data/door.ktx2`.
     fn compressed() -> CompressedLoadDescriptor<'static> {
@@ -240,18 +184,6 @@ mod tests {
         TextureLoadDescriptor::new(LIMITS, target, Format::Rgba8Unorm(TexMapRgba::RGBA), [source])
     }
 
-    /// Polls a load until it's done, which takes a while as it reads files.
-    fn finish<T>(load: impl Future<Output = T>) -> T {
-        let mut load = pin!(load);
-        for _ in 0..5000 {
-            if let Some(result) = poll_once(load.as_mut()) {
-                return result;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        panic!("the load never finished");
-    }
-
     /// Loads the door from `data`, whose files have to outlive the load.
     fn load_door(data: &Data) -> Result<TextureLoad, TextureLoadError> {
         let owner = data.files();
@@ -260,14 +192,14 @@ mod tests {
 
     #[test]
     fn the_compressed_file_is_used_where_there_is_one() {
-        let data = Data::new("both", &[("door.ktx2", KTX2), ("door.png", &png())]);
+        let data = Data::new(&[("door.ktx2", KTX2), ("door.png", &png())]);
         let texture = load_door(&data).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(texture.format, wgpu::TextureFormat::Bc7RgbaUnorm);
     }
 
     #[test]
     fn a_missing_file_gives_the_fallback() {
-        let data = Data::new("missing", &[("door.png", &png())]);
+        let data = Data::new(&[("door.png", &png())]);
         let texture = load_door(&data).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(texture.format, wgpu::TextureFormat::Rgba8Unorm);
         assert_eq!(texture.data[..], [255; 4]);
@@ -275,7 +207,7 @@ mod tests {
 
     #[test]
     fn with_neither_the_fallbacks_error_is_given() {
-        let data = Data::new("neither", &[]);
+        let data = Data::new(&[]);
         let error = load_door(&data).err().expect("there's nothing to load");
         assert!(error.to_string().contains("door.png"), "{error}");
     }
@@ -283,8 +215,8 @@ mod tests {
     #[test]
     fn a_broken_file_is_an_error_rather_than_the_fallback() {
         // Cut short, and not a KTX2 at all.
-        for (name, file) in [("damaged", &KTX2[..KTX2.len() / 2]), ("page", b"<html>")] {
-            let data = Data::new(name, &[("door.ktx2", file), ("door.png", &png())]);
+        for file in [&KTX2[..KTX2.len() / 2], b"<html>"] {
+            let data = Data::new(&[("door.ktx2", file), ("door.png", &png())]);
             let error = load_door(&data).err().expect("the compressed file is broken");
             assert!(error.to_string().contains("door.ktx2"), "{error}");
         }
@@ -292,14 +224,14 @@ mod tests {
 
     #[test]
     fn a_path_in_the_wrong_case_is_an_error_rather_than_the_fallback() {
-        let data = Data::new("case", &[("Door.ktx2", KTX2), ("door.png", &png())]);
+        let data = Data::new(&[("Door.ktx2", KTX2), ("door.png", &png())]);
         let error = load_door(&data).err().expect("the path is wrong");
         assert!(matches!(error, TextureLoadError::File(FilesError::NotFound { hint: Some(_), .. })), "{error}");
     }
 
     #[test]
     fn a_fallback_that_could_never_load_is_found_even_if_it_isnt_needed() {
-        let data = Data::new("invalid", &[("door.ktx2", KTX2), ("door.png", &png())]);
+        let data = Data::new(&[("door.ktx2", KTX2), ("door.png", &png())]);
         let owner = data.files();
         let reason = |fallback| match finish(load_compressed_or(owner.downgrade().upgrade(), compressed(), fallback)) {
             Err(TextureLoadError::InvalidRequest(reason)) => reason,
@@ -313,6 +245,11 @@ mod tests {
         let source = ImageSource::Path(Path::new("/data/door.png"));
         let missing = TextureLoadDescriptor::new(LIMITS, Target::D2, format, [source]);
         assert!(matches!(reason(missing), InvalidRequestReason::MissingImage { index: 1, count: 1 }));
+
+        // Only the fallback needs files.
+        let in_memory = CompressedLoadDescriptor { source: ImageSource::Bytes(KTX2), ..compressed() };
+        let result = finish(load_compressed_or(None, in_memory, fallback(Target::D2)));
+        assert!(matches!(result, Err(TextureLoadError::InvalidRequest(InvalidRequestReason::NoFiles(_)))));
     }
 
     /// Streams the door from `data`, and returns its base with the load's result.
@@ -328,25 +265,25 @@ mod tests {
 
     #[test]
     fn a_streamed_load_falls_back_to_a_whole_texture() {
-        let data = Data::new("streamed-both", &[("door.ktx2", KTX2), ("door.png", &png())]);
+        let data = Data::new(&[("door.ktx2", KTX2), ("door.png", &png())]);
         let (base, result) = stream_door(&data);
         result.expect("the compressed file is valid");
         assert_eq!(base.expect("it has a base").format, wgpu::TextureFormat::Bc7RgbaUnorm);
 
-        let data = Data::new("streamed-missing", &[("door.png", &png())]);
+        let data = Data::new(&[("door.png", &png())]);
         let (base, result) = stream_door(&data);
         result.expect("the fallback is valid");
         let base = base.expect("the fallback is all base");
         assert_eq!((base.format, base.data[..].to_vec()), (wgpu::TextureFormat::Rgba8Unorm, vec![255; 4]));
         assert_eq!((base.first_level, base.mip_levels, base.later.into_levels().len()), (0, 1, 0));
 
-        for (name, files, named) in [
-            ("streamed-neither", vec![], "door.png"),
-            ("streamed-damaged", vec![("door.ktx2", &KTX2[..100]), ("door.png", b"unused")], "door.ktx2"),
-            ("streamed-page", vec![("door.ktx2", b"<html>"), ("door.png", b"unused")], "door.ktx2"),
-            ("streamed-pixels", vec![("door.ktx2", &png()), ("door.png", b"unused")], "plain pixels"),
+        for (files, named) in [
+            (vec![], "door.png"),
+            (vec![("door.ktx2", &KTX2[..100]), ("door.png", b"unused")], "door.ktx2"),
+            (vec![("door.ktx2", b"<html>"), ("door.png", b"unused")], "door.ktx2"),
+            (vec![("door.ktx2", &png()), ("door.png", b"unused")], "plain pixels"),
         ] {
-            let (base, result) = stream_door(&Data::new(name, &files));
+            let (base, result) = stream_door(&Data::new(&files));
             let error = result.expect_err("there's nothing to load");
             assert!(base.is_none() && error.to_string().contains(named), "{error}");
         }
@@ -354,10 +291,11 @@ mod tests {
 
     #[test]
     fn the_files_going_away_in_between_gives_the_first_error() {
-        let data = Data::new("exit", &[("door.png", &png())]);
-        let mut load = pin!(load_compressed_or(Some(data.files()), compressed(), fallback(Target::D2)));
-        // It was given the only handle, which it lets go as it starts to wait.
-        let error = finish(load.as_mut()).err().expect("the files are gone");
+        let data = Data::new(&[("door.png", &png())]);
+        // It's given the only handle, which it lets go as it starts to wait.
+        let error = finish(load_compressed_or(Some(data.files()), compressed(), fallback(Target::D2)))
+            .err()
+            .expect("the files are gone");
         assert!(error.to_string().contains("door.ktx2"), "{error}");
     }
 

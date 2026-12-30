@@ -86,41 +86,24 @@ fn samples(encoding: PixelEncoding) -> Samples {
 
 #[cfg(test)]
 mod tests {
-    use std::{io::Write, pin::pin};
+    use std::io::Write;
 
     use flate2::{Compression, write::ZlibEncoder};
-    use geeb_core_files::poll_once;
     use ruzstd::encoding::{CompressionLevel, compress_to_vec};
 
     use super::*;
     use crate::{
         error::TextureLoadError,
         ktx2::testing::{File, RGBA8, endless},
-        limits::{CompressionSupport, Limits},
         load::{ImageSource, Target, TexMapRgba, TextureLoad, TextureLoadDescriptor, Tiling, load},
+        testing::{UNLIMITED, finish},
     };
 
     const RGBA: Format = Format::Rgba8Unorm(TexMapRgba::RGBA);
 
     /// Loads a file.
     fn loaded(file: &[u8], target: Target, format: Format) -> Result<TextureLoad, TextureLoadError> {
-        let limits = Limits {
-            max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
-            max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
-            max_texture_array_layers: None,
-            max_texture_dimension_1d: None,
-            max_texture_dimension_2d: None,
-            max_texture_dimension_3d: None,
-            compressed_formats: CompressionSupport::empty(),
-        };
-        let descriptor = TextureLoadDescriptor::new(limits, target, format, [ImageSource::Bytes(file)]);
-        let mut load = pin!(load(None, descriptor));
-        // It yields whenever its time is up.
-        loop {
-            if let Some(result) = poll_once(load.as_mut()) {
-                return result;
-            }
-        }
+        finish(load(None, TextureLoadDescriptor::new(UNLIMITED, target, format, [ImageSource::Bytes(file)])))
     }
 
     /// Returns a load's bytes.

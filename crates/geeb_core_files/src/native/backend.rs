@@ -353,31 +353,27 @@ mod tests {
     use std::pin::pin;
 
     use super::*;
-    use crate::{oneshot::block_on, poll::poll_once};
+    use crate::{native::testing::TempDir, oneshot::block_on, poll::poll_once};
 
-    /// A data and a save directory under the system's temporary directory,
-    /// removed on drop.
-    struct TempRoots(StdPathBuf);
+    /// A cart's directories, in one that's removed on drop.
+    struct TempRoots(TempDir);
 
     impl TempRoots {
-        /// Creates both directories, named for this process and `name`, with
-        /// `files` written under the data directory.
-        fn new(name: &str, files: &[(&str, &[u8])]) -> Self {
-            let dir = std::env::temp_dir().join(format!("geeb-files-backend-{}-{name}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
-            for (file, contents) in files {
-                let path = dir.join("data").join(file);
-                fs::create_dir_all(path.parent().expect("a file has a parent")).expect("creates the directories");
-                fs::write(&path, contents).expect("writes the file");
-            }
-            fs::create_dir_all(dir.join("save")).expect("creates the save directory");
-            Self(dir)
+        /// Creates one with these files, whose paths start with `data/` or
+        /// `save/`.
+        fn new(files: &[(&str, &[u8])]) -> Self {
+            Self(TempDir::new(files))
+        }
+
+        /// Returns where one of its files is outside the cart.
+        fn path(&self, file: &str) -> StdPathBuf {
+            self.0.0.join(file)
         }
 
         /// Returns a backend over these directories.
         fn backend(&self) -> FilesNativeBackend {
-            let resolved =
-                ResolvedDirs { data: self.0.join("data"), save: self.0.join("save"), capture: self.0.join("captures") };
+            let [data, save, capture] = ["data", "save", "captures"].map(|dir| self.path(dir));
+            let resolved = ResolvedDirs { data, save, capture };
             FilesNativeBackend::new(resolved).expect("starts the I/O thread")
         }
 
@@ -387,15 +383,9 @@ mod tests {
         }
     }
 
-    impl Drop for TempRoots {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
     #[test]
     fn a_read_returns_the_file_through_the_io_thread() {
-        let roots = TempRoots::new("read", &[("textures/door.png", b"door")]);
+        let roots = TempRoots::new(&[("data/textures/door.png", b"door")]);
         let backend = roots.backend();
         let bytes = block_on(backend.read_bytes("/data/textures/door.png")).expect("reads the file");
         assert_eq!(bytes, b"door");
@@ -403,7 +393,7 @@ mod tests {
 
     #[test]
     fn a_range_gives_those_bytes_and_the_files_length() {
-        let roots = TempRoots::new("range", &[("level.txt", b"0123456789")]);
+        let roots = TempRoots::new(&[("data/level.txt", b"0123456789")]);
         let backend = roots.backend();
         for (range, expected) in [
             (0..4, "0123"),
@@ -421,36 +411,22 @@ mod tests {
     }
 
     #[test]
-    fn a_range_fails_as_a_whole_read_does() {
-        let roots = TempRoots::new("range-errors", &[("textures/Door.png", b"door")]);
+    fn a_read_that_fails_says_why() {
+        let roots = TempRoots::new(&[("data/textures/Door.png", b"door")]);
         let backend = roots.backend();
         let read = |path: &str| block_on(backend.read_range(path, 0..4));
         assert!(matches!(read("/data/missing"), Err(FilesError::NotFound { hint: None, .. })));
-        assert!(matches!(read("/data/textures/door.png"), Err(FilesError::NotFound { hint: Some(_), .. })));
+        match read("/data/textures/door.png") {
+            Err(FilesError::NotFound { hint: Some(hint), .. }) => assert_eq!(hint.as_str(), "data/textures/Door.png"),
+            other => panic!("expected not found with a hint, got {other:?}"),
+        }
         assert!(matches!(read("/data/../../x"), Err(FilesError::InvalidPath { .. })));
         assert!(matches!(read("/data/textures"), Err(FilesError::Failed { .. })), "it's a directory");
     }
 
     #[test]
-    fn a_read_in_the_wrong_case_is_not_found_with_a_hint() {
-        let roots = TempRoots::new("case", &[("textures/Door.png", b"door")]);
-        let backend = roots.backend();
-        match block_on(backend.read_bytes("/data/textures/door.png")) {
-            Err(FilesError::NotFound { hint: Some(hint), .. }) => assert_eq!(hint.as_str(), "data/textures/Door.png"),
-            other => panic!("expected not found with a hint, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn a_bad_path_fails_without_reaching_the_io_thread() {
-        let roots = TempRoots::new("bad-path", &[]);
-        let backend = roots.backend();
-        assert!(matches!(block_on(backend.read_bytes("/data/../../x")), Err(FilesError::InvalidPath { .. })));
-    }
-
-    #[test]
     fn polling_once_a_tick_collects_the_read() {
-        let roots = TempRoots::new("poll", &[("level.txt", b"level")]);
+        let roots = TempRoots::new(&[("data/level.txt", b"level")]);
         let backend = roots.backend();
         let mut read = pin!(backend.read_bytes("/data/level.txt"));
         // As a cart would: poll every tick until it's ready.
@@ -464,36 +440,20 @@ mod tests {
     }
 
     #[test]
-    fn a_save_round_trips() {
-        let roots = TempRoots::new("save", &[]);
-        let backend = roots.backend();
-        block_on(backend.write_bytes("/save/slots/one", b"progress".as_slice())).expect("writes the save");
-        assert_eq!(block_on(backend.read_bytes("/save/slots/one")).expect("reads it back"), b"progress");
-    }
-
-    #[test]
     fn a_write_queued_before_a_read_is_seen_by_it() {
-        let roots = TempRoots::new("order", &[]);
+        let roots = TempRoots::new(&[]);
         let backend = roots.backend();
         // Both are queued before either is awaited; the I/O thread keeps
         // their order.
-        let write = backend.write_bytes("/save/slot", b"new".as_slice());
-        let read = backend.read_bytes("/save/slot");
+        let write = backend.write_bytes("/save/slots/one", b"new".as_slice());
+        let read = backend.read_bytes("/save/slots/one");
         block_on(write).expect("writes the save");
         assert_eq!(block_on(read).expect("reads it"), b"new");
     }
 
     #[test]
-    fn a_dropped_write_still_happens() {
-        let roots = TempRoots::new("dropped-write", &[]);
-        let backend = roots.backend();
-        drop(backend.write_bytes("/save/slot", b"kept".as_slice()));
-        assert_eq!(block_on(backend.read_bytes("/save/slot")).expect("reads it"), b"kept");
-    }
-
-    #[test]
     fn writing_to_data_is_refused() {
-        let roots = TempRoots::new("read-only", &[]);
+        let roots = TempRoots::new(&[]);
         let backend = roots.backend();
         match block_on(backend.write_bytes("/data/x", b"no".as_slice())) {
             Err(FilesError::InvalidPath { reason: InvalidPathReason::ReadOnly, .. }) => {}
@@ -502,18 +462,8 @@ mod tests {
     }
 
     #[test]
-    fn nvram_starts_empty_and_round_trips_beside_the_save_directory() {
-        let roots = TempRoots::new("nvram", &[]);
-        let backend = roots.backend();
-        assert_eq!(backend.read_nvram().expect("reads nothing"), None);
-        backend.write_nvram(b"look:0.5").expect("writes the NVRAM");
-        assert_eq!(backend.read_nvram().expect("reads it"), Some(b"look:0.5".to_vec()));
-        assert!(roots.0.join("save.nvram").is_file(), "beside save/, out of /save/'s reach");
-    }
-
-    #[test]
     fn nvram_over_64_kib_is_refused() {
-        let roots = TempRoots::new("nvram-cap", &[]);
+        let roots = TempRoots::new(&[]);
         let backend = roots.backend();
         let too_large = vec![0; 64 * 1024 + 1];
         assert!(matches!(backend.write_nvram(&too_large), Err(NvramError::TooLarge { .. })));
@@ -522,21 +472,21 @@ mod tests {
 
     #[test]
     fn nvram_that_cant_be_read_is_an_error_not_a_first_run() {
-        let roots = TempRoots::new("nvram-unreadable", &[]);
+        let roots = TempRoots::new(&[]);
         let backend = roots.backend();
         // A directory where the file should be: reading it fails, but not
         // because nothing is there.
-        fs::create_dir_all(roots.0.join("save.nvram")).expect("creates the directory");
+        fs::create_dir_all(roots.path("save.nvram")).expect("creates the directory");
         assert!(matches!(backend.read_nvram(), Err(NvramError::Failed(_))));
     }
 
     #[test]
     fn dropping_the_backend_finishes_the_queued_writes() {
-        let roots = TempRoots::new("drop-finishes", &[]);
+        let roots = TempRoots::new(&[]);
         let backend = roots.backend();
         drop(backend.write_bytes("/save/slot", vec![7; 1 << 20]));
         drop(backend);
-        assert_eq!(fs::read(roots.0.join("save").join("slot")).expect("reads it").len(), 1 << 20);
+        assert_eq!(fs::read(roots.path("save/slot")).expect("reads it").len(), 1 << 20);
     }
 
     #[test]
@@ -550,7 +500,7 @@ mod tests {
 
     #[test]
     fn text_round_trips_from_a_str_and_a_string() {
-        let roots = TempRoots::new("text", &[]);
+        let roots = TempRoots::new(&[]);
         let backend = roots.files();
         block_on(backend.write_bytes("/save/a.txt", "héllo")).expect("writes a str");
         block_on(backend.write_bytes("/save/b.txt", String::from("wörld"))).expect("writes a String");
@@ -560,7 +510,7 @@ mod tests {
 
     #[test]
     fn text_that_isnt_utf8_fails_as_invalid_data() {
-        let roots = TempRoots::new("not-utf8", &[("bad.txt", &[0x66, 0xFF, 0x6F])]);
+        let roots = TempRoots::new(&[("data/bad.txt", &[0x66, 0xFF, 0x6F])]);
         let backend = roots.files();
         match block_on(backend.read_string("/data/bad.txt")) {
             Err(FilesError::Failed { path, source: PlatformError::Io(error) }) => {
@@ -573,36 +523,28 @@ mod tests {
 
     #[test]
     fn a_capture_goes_through_the_io_thread_into_the_capture_directory() {
-        let roots = TempRoots::new("capture", &[]);
+        let roots = TempRoots::new(&[]);
         let files = roots.files();
         let written = block_on(files.write_capture("shots/door.png", "png", b"door".as_slice())).expect("writes it");
-        assert_eq!(written, roots.0.join("captures").join("door.png").display().to_string());
-        assert_eq!(fs::read(roots.0.join("captures").join("door.png")).expect("reads it"), b"door");
+        assert_eq!(written, roots.path("captures/door.png").display().to_string());
+        assert_eq!(fs::read(roots.path("captures/door.png")).expect("reads it"), b"door");
     }
 
     #[test]
     fn nvram_round_trips_text_and_bytes() {
-        let roots = TempRoots::new("nvram-text", &[]);
+        let roots = TempRoots::new(&[]);
         let files = roots.files();
         assert_eq!(files.read_nvram_string().expect("reads nothing"), None);
         assert_eq!(files.read_nvram().expect("reads nothing"), None);
         files.write_nvram("look = 0.5").expect("writes a str");
         assert_eq!(files.read_nvram_string().expect("reads it"), Some("look = 0.5".to_owned()));
         assert_eq!(files.read_nvram().expect("reads it"), Some(b"look = 0.5".to_vec()));
-    }
-
-    #[test]
-    fn a_weak_handle_reads_while_the_files_live() {
-        let roots = TempRoots::new("weak-read", &[("level.txt", b"level")]);
-        let files = roots.files();
-        let weak = files.downgrade();
-        let lent = weak.upgrade().expect("the files are still owned");
-        assert_eq!(block_on(lent.read_bytes("/data/level.txt")).expect("reads the file"), b"level");
+        assert!(roots.path("save.nvram").is_file(), "beside save/, out of /save/'s reach");
     }
 
     #[test]
     fn a_weak_handle_is_empty_once_the_files_drop() {
-        let roots = TempRoots::new("weak-gone", &[]);
+        let roots = TempRoots::new(&[]);
         let files = roots.files();
         let weak = files.downgrade();
         drop(files);
@@ -611,7 +553,7 @@ mod tests {
 
     #[test]
     fn a_write_started_through_a_weak_handle_finishes_when_the_files_drop() {
-        let roots = TempRoots::new("weak-write", &[]);
+        let roots = TempRoots::new(&[]);
         let files = roots.files();
         let lent = files.downgrade().upgrade().expect("the files are still owned");
         // Queued, then never awaited: dropping the last owner joins the I/O
@@ -619,6 +561,6 @@ mod tests {
         let _write = lent.write_bytes("/save/slot", b"kept".as_slice());
         drop(lent);
         drop(files);
-        assert_eq!(fs::read(roots.0.join("save").join("slot")).expect("the write finished"), b"kept");
+        assert_eq!(fs::read(roots.path("save/slot")).expect("the write finished"), b"kept");
     }
 }

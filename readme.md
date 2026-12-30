@@ -16,7 +16,7 @@ It targets small projects, somewhere between fantasy consoles and PS1-era games,
 - Windows is designed for, but untested until I have a Windows machine.
 - Android is planned, but not yet supported.
 
-GEEB is being built towards a single demo game, Blackout, and features it doesn't need wait.
+GEEB is being built towards a single demo game, Blackout, which decides what comes first. Small, useful features can still go in along the way, but large ones wait until a game needs them.
 
 ## AI disclosure
 

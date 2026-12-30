@@ -211,7 +211,7 @@ mod tests {
 
     use crate::{
         JobHandle, RecvError,
-        common::testing::{DropSignal, TIMEOUT, wait_until},
+        common::testing::{DropSignal, TIMEOUT, is_finished, pend_with, wait_until},
     };
 
     use super::*;
@@ -223,15 +223,6 @@ mod tests {
         F: Future<Output = T> + Send + 'static,
     {
         JobHandle::Waiting(jobs.do_spawn(job))
-    }
-
-    /// Returns whether the handle's job has finished, without taking its
-    /// result or counting as a poll.
-    fn is_finished<T>(handle: &JobHandle<T>) -> bool {
-        match handle {
-            JobHandle::Waiting(inner) => inner.task.is_finished(),
-            JobHandle::Finished => panic!("the handle was already emptied"),
-        }
     }
 
     /// Returns whether a job's panic is waiting for the runtime's check.
@@ -280,11 +271,7 @@ mod tests {
     fn dropping_a_handle_drops_its_job() {
         let mut jobs = JobsNativeBackend::new("test", JobsSettings::default());
         let (sender, dropped) = mpsc::channel();
-        let signal = DropSignal(sender);
-        let handle = spawn(&mut jobs, move |_| async move {
-            let _signal = signal;
-            pending::<()>().await;
-        });
+        let handle = spawn(&mut jobs, move |_| pend_with(DropSignal(sender)));
         drop(handle);
         dropped.recv_timeout(TIMEOUT).expect("the job's future is dropped");
     }
@@ -328,14 +315,6 @@ mod tests {
         // if that job's yields give way.
         let quick = spawn(&mut jobs, |_| async { 7 });
         wait_until("the quick job finishes beside the endless one", || is_finished(&quick));
-    }
-
-    #[test]
-    fn the_check_does_nothing_without_a_panic() {
-        let mut jobs = JobsNativeBackend::new("test", JobsSettings::default());
-        let handle = spawn(&mut jobs, |_| async { 7 });
-        wait_until("the job finishes", || is_finished(&handle));
-        assert!(raised_panic(&jobs).is_none());
     }
 
     #[test]

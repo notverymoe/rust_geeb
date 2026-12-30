@@ -160,11 +160,6 @@ mod tests {
     use super::{PointerGrab, held_after_poll};
 
     #[test]
-    fn the_grab_starts_released() {
-        assert!(!PointerGrab::default().held());
-    }
-
-    #[test]
     fn only_a_change_of_state_is_returned() {
         let mut grab = PointerGrab::default();
         assert_eq!(grab.set_held(false), None);
@@ -185,29 +180,22 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_with_a_pad_connected_counts_as_held() {
-        assert!(held_after_poll(false, None, true, true));
-    }
-
-    #[test]
-    fn a_refusal_without_a_pad_leaves_the_grab_released() {
-        assert!(!held_after_poll(false, None, true, false));
-    }
-
-    #[test]
-    fn a_lock_change_in_the_same_poll_applies_before_the_refusal() {
-        // The lock ended, then a new request was refused: the pad takes over.
-        assert!(held_after_poll(true, Some(false), true, true));
-        // The lock started, so a refusal without a pad doesn't undo it.
-        assert!(held_after_poll(false, Some(true), true, false));
-        // The lock ended, and without a pad the refusal can't hold it.
-        assert!(!held_after_poll(true, Some(false), true, false));
-    }
-
-    #[test]
-    fn a_refusal_while_held_changes_nothing() {
-        assert!(held_after_poll(true, None, true, true));
-        assert!(held_after_poll(true, None, true, false));
+    fn a_refusal_counts_as_held_only_with_a_pad_and_after_any_lock_change() {
+        for (held, lock, pad_connected, expected) in [
+            (false, None, true, true),
+            (false, None, false, false),
+            // A refusal while held changes nothing.
+            (true, None, true, true),
+            (true, None, false, true),
+            // The lock ended, then a new request was refused: only a pad takes
+            // over.
+            (true, Some(false), true, true),
+            (true, Some(false), false, false),
+            // The lock started, so a refusal without a pad doesn't undo it.
+            (false, Some(true), false, true),
+        ] {
+            assert_eq!(held_after_poll(held, lock, true, pad_connected), expected, "{held} {lock:?} {pad_connected}");
+        }
     }
 
     #[test]

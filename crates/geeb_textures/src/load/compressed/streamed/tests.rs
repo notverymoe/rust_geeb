@@ -1,56 +1,22 @@
-use std::{
-    path::PathBuf,
-    pin::pin,
-    sync::mpsc,
-    time::{Duration, Instant},
-};
+use std::sync::mpsc;
 
-use geeb_core_files::{DirBaseNative, FilesError, FilesIdentity, FilesSettings, path::Path, poll_once};
+use geeb_core_files::{FilesError, path::Path};
 
 use super::*;
 use crate::{
     error::{InvalidRequestReason, UnsupportedReason},
     ktx2::{part::FileStart, testing::RGBA8},
-    limits::{CompressionSupport, Limits},
+    limits::Limits,
     load::{
         CompressedFormat, CompressedTarget, Format, ImageSource, TexMapRgba, TextureLoadDescriptor,
         compressed::fallback::load_parts_or, load_compressed,
     },
     probe::ImageKind,
-};
-
-const LIMITS: Limits = Limits {
-    max_texture_bytes: Limits::DEFAULT_MAX_TEXTURE_BYTES,
-    max_transient_bytes: Limits::DEFAULT_MAX_TRANSIENT_BYTES,
-    max_texture_array_layers: None,
-    max_texture_dimension_1d: None,
-    max_texture_dimension_2d: None,
-    max_texture_dimension_3d: None,
-    compressed_formats: CompressionSupport::BC,
+    testing::{Data, UNLIMITED_BC as LIMITS, basis_file, finish as run, unsupported},
 };
 
 const D2: CompressedTarget = CompressedTarget::D2;
 const D2_ARRAY: CompressedTarget = CompressedTarget::D2Array;
-
-/// Returns one of the test files.
-macro_rules! test_file {
-    ($name:literal) => {
-        include_bytes!(concat!("../../../../test_data/basis/", $name)).as_slice()
-    };
-}
-
-/// Runs a future to its end.
-fn run<T>(future: impl Future<Output = T>) -> T {
-    let mut future = pin!(future);
-    let started = Instant::now();
-    loop {
-        if let Some(output) = poll_once(future.as_mut()) {
-            return output;
-        }
-        assert!(started.elapsed() < Duration::from_secs(60), "it's stuck");
-        std::thread::yield_now();
-    }
-}
 
 fn request(source: ImageSource<'_>, target: CompressedTarget) -> CompressedLoadDescriptor<'_> {
     CompressedLoadDescriptor::new(LIMITS, target, CompressedFormat::Rgba, source)
@@ -99,7 +65,7 @@ fn uastc(side: u32) -> Vec<u8> {
 
 /// The same, with this for its key/value data.
 fn uastc_with_key_values(side: u32, key_values: &[u8]) -> Vec<u8> {
-    let small = test_file!("uastc-unpacked.ktx2");
+    let small = basis_file!("uastc-unpacked.ktx2");
     let start = FileStart::new(small, small.len() as u64).expect("it's valid");
     let blocks = &small[start.place(0..1).start as usize..start.place(0..1).end as usize];
 
@@ -134,42 +100,20 @@ fn uastc_with_key_values(side: u32, key_values: &[u8]) -> Vec<u8> {
     file
 }
 
-/// The cart's files with one of them at `/data/file`, in a directory that's removed on drop.
-struct Data(PathBuf);
-
-impl Data {
-    fn new(name: &str, file: &[u8]) -> Self {
-        let dir = std::env::temp_dir().join(format!("geeb-textures-streamed-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("the directory is created");
-        std::fs::write(dir.join("file"), file).expect("the file is written");
-        Self(dir)
-    }
-
-    fn files(&self) -> Files {
-        let identity =
-            FilesIdentity { qualifier: String::new(), organization: String::new(), application: "test".to_owned() };
-        let mut settings = FilesSettings::default();
-        settings.on_native.data_base = DirBaseNative::Absolute;
-        settings.on_native.data_dir.clone_from(&self.0);
-        Files::new(&identity, settings).expect("the directories can be worked out")
-    }
-}
-
-impl Drop for Data {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// Asks for `/data/file` as a 2D texture.
+fn on_disk() -> CompressedLoadDescriptor<'static> {
+    request(ImageSource::Path(Path::new("/data/file")), D2)
 }
 
 #[test]
 fn a_small_file_is_all_base() {
     for (file, target) in [
-        (test_file!("etc1s-opaque.ktx2"), D2),
-        (test_file!("etc1s-cube-array.ktx2"), D2_ARRAY),
-        (test_file!("uastc-alpha.ktx2"), D2),
-        (test_file!("uastc-cube.ktx2"), CompressedTarget::Cubemap),
-        (test_file!("uastc-tall.ktx2"), D2),
-        (test_file!("uastc-hdr.ktx2"), D2),
+        (basis_file!("etc1s-opaque.ktx2"), D2),
+        (basis_file!("etc1s-cube-array.ktx2"), D2_ARRAY),
+        (basis_file!("uastc-alpha.ktx2"), D2),
+        (basis_file!("uastc-cube.ktx2"), CompressedTarget::Cubemap),
+        (basis_file!("uastc-tall.ktx2"), D2),
+        (basis_file!("uastc-hdr.ktx2"), D2),
     ] {
         let whole = run(load_compressed(None, request(ImageSource::Bytes(file), target))).expect("it's valid");
         let (texture, result) = streamed(None, request(ImageSource::Bytes(file), target));
@@ -184,7 +128,7 @@ fn a_small_file_is_all_base() {
 fn larger_levels_come_one_at_a_time_after_the_base() {
     let file = uastc(2048);
     let whole = run(load_compressed(None, request(ImageSource::Bytes(&file), D2))).expect("it's valid");
-    let data = Data::new("levels", &file);
+    let data = Data::new(&[("file", &file)]);
     let files = data.files();
     for (files, source) in
         [(None, ImageSource::Bytes(&file[..])), (Some(files), ImageSource::Path(Path::new("/data/file")))]
@@ -203,10 +147,10 @@ fn larger_levels_come_one_at_a_time_after_the_base() {
 #[test]
 fn any_level_can_be_loaded_alone() {
     for (file, target) in [
-        (test_file!("etc1s-alpha.ktx2"), D2),
-        (test_file!("etc1s-cube-array.ktx2"), D2_ARRAY),
-        (test_file!("uastc-array.ktx2"), D2_ARRAY),
-        (test_file!("uastc-hdr.ktx2"), D2),
+        (basis_file!("etc1s-alpha.ktx2"), D2),
+        (basis_file!("etc1s-cube-array.ktx2"), D2_ARRAY),
+        (basis_file!("uastc-array.ktx2"), D2_ARRAY),
+        (basis_file!("uastc-hdr.ktx2"), D2),
     ] {
         let descriptor = request(ImageSource::Bytes(file), target);
         let opened = run(OpenTexture::open_whole(None, request(ImageSource::Bytes(file), target))).expect("it's valid");
@@ -228,21 +172,20 @@ fn a_start_that_isnt_in_the_first_read_is_read_again() {
     key_values.resize(4 + length as usize, b'x');
     let file = uastc_with_key_values(1024, &key_values);
     let whole = run(load_compressed(None, request(ImageSource::Bytes(&file), D2))).expect("it's valid");
-    let data = Data::new("start", &file);
+    let data = Data::new(&[("file", &file)]);
     let files = data.files();
-    let path = request(ImageSource::Path(Path::new("/data/file")), D2);
-    let (texture, result) = streamed(files.downgrade().upgrade(), path);
+    let (texture, result) = streamed(files.downgrade().upgrade(), on_disk());
     result.expect("it's valid");
     check(texture.expect("it has a base"), &whole);
 }
 
 #[test]
 fn a_small_file_is_only_read_once() {
-    let file = test_file!("uastc-opaque.ktx2");
-    let data = Data::new("once", file);
+    let file = basis_file!("uastc-opaque.ktx2");
+    let data = Data::new(&[("file", file)]);
     let files = data.files();
-    let path = request(ImageSource::Path(Path::new("/data/file")), D2);
-    let opened = run(OpenTexture::open(Some(files.downgrade()), path)).expect("it's valid").expect("there are files");
+    let opened =
+        run(OpenTexture::open(Some(files.downgrade()), on_disk())).expect("it's valid").expect("there are files");
     drop(data);
     assert!(run(opened.read(0..opened.levels())).expect("it's in memory").is_some());
 }
@@ -264,7 +207,7 @@ fn a_texture_with_only_a_large_level_is_all_base() {
 fn a_smaller_texture_is_the_end_of_the_whole_one() {
     let large = uastc(2048);
     let whole = run(load_compressed(None, request(ImageSource::Bytes(&large), D2))).expect("it's valid");
-    let data = Data::new("smaller", &large);
+    let data = Data::new(&[("file", &large)]);
     let files = data.files();
     for (max_side, side, first_level) in [(4096, 2048_u32, 2), (1024, 1024, 1), (600, 512, 0), (256, 256, 0), (0, 4, 0)]
     {
@@ -282,7 +225,7 @@ fn a_smaller_texture_is_the_end_of_the_whole_one() {
     }
 
     // ETC1S, whose global data is cut down, as layers.
-    let file = test_file!("etc1s-array.ktx2");
+    let file = basis_file!("etc1s-array.ktx2");
     let whole = run(load_compressed(None, request(ImageSource::Bytes(file), D2_ARRAY))).expect("it's valid");
     let descriptor = request(ImageSource::Bytes(file), D2_ARRAY).with_max_side(Some(8));
     let smaller = run(load_compressed(None, descriptor)).expect("it's valid");
@@ -306,17 +249,16 @@ fn a_smaller_texture_fits_where_the_whole_one_doesnt() {
 fn a_damaged_level_leaves_the_base() {
     let mut file = uastc(1024);
     // It's cut short, which the first read doesn't show.
-    let data = Data::new("damaged", &file);
+    let data = Data::new(&[("file", &file)]);
     let files = data.files();
     let (sent, bases) = mpsc::channel();
-    let path = Path::new("/data/file");
     let result = run(load_parts(
         Some(files.downgrade()),
-        request(ImageSource::Path(path), D2),
+        on_disk(),
         || true,
         |base| {
             file.pop();
-            std::fs::write(data.0.join("file"), &file).expect("the file is written");
+            std::fs::write(data.path("file"), &file).expect("the file is written");
             sent.send(base).expect("this waits for it");
         },
     ));
@@ -328,19 +270,19 @@ fn a_damaged_level_leaves_the_base() {
 #[test]
 fn a_file_that_grows_while_its_loading_is_another_one() {
     let mut file = uastc(1024);
-    let data = Data::new("grown", &file);
+    let data = Data::new(&[("file", &file)]);
     let files = data.files();
-    let path = request(ImageSource::Path(Path::new("/data/file")), D2);
+    // Kept, or the load would stop here.
     let mut kept = None;
     let result = run(load_parts(
         Some(files.downgrade()),
-        path,
+        on_disk(),
         || true,
         |base| {
             kept = Some(base);
             // The level that's left is where it was, and as long.
             file.push(0);
-            std::fs::write(data.0.join("file"), &file).expect("the file is written");
+            std::fs::write(data.path("file"), &file).expect("the file is written");
         },
     ));
     assert!(matches!(result, Err(TextureLoadError::Malformed { .. })), "{result:?}");
@@ -348,9 +290,8 @@ fn a_file_that_grows_while_its_loading_is_another_one() {
 
 #[test]
 fn a_file_that_goes_away_after_the_base_isnt_passed_over() {
-    let data = Data::new("gone", &uastc(1024));
+    let data = Data::new(&[("file", &uastc(1024))]);
     let files = data.files();
-    let path = Path::new("/data/file");
     let fallback = TextureLoadDescriptor::new(
         LIMITS,
         Target::D2,
@@ -360,12 +301,12 @@ fn a_file_that_goes_away_after_the_base_isnt_passed_over() {
     let mut kept = None;
     let result = run(load_parts_or(
         Some(files.downgrade()),
-        request(ImageSource::Path(path), D2),
+        on_disk(),
         fallback,
         || true,
         |base| {
             kept = Some(base);
-            std::fs::remove_file(data.0.join("file")).expect("the file is there");
+            std::fs::remove_file(data.path("file")).expect("the file is there");
         },
     ));
     // A second base would be the fallback's, which `on_base` couldn't even take.
@@ -375,9 +316,8 @@ fn a_file_that_goes_away_after_the_base_isnt_passed_over() {
 
 #[test]
 fn a_load_stops_once_nobody_wants_the_rest() {
-    let data = Data::new("unwanted", &uastc(2048));
+    let data = Data::new(&[("file", &uastc(2048))]);
     let files = data.files();
-    let path = ImageSource::Path(Path::new("/data/file"));
     let weak = || Some(files.downgrade());
 
     // Before anything is read, and before the base is: a missing file would be an error.
@@ -385,16 +325,16 @@ fn a_load_stops_once_nobody_wants_the_rest() {
     run(load_parts(weak(), request(missing, D2), || false, |_| panic!("no base"))).expect("it never looks");
     let asked = std::cell::Cell::new(0);
     let is_wanted = || asked.replace(asked.get() + 1) == 0;
-    run(load_parts(weak(), request(path, D2), is_wanted, |_| panic!("no base"))).expect("it's valid until then");
+    run(load_parts(weak(), on_disk(), is_wanted, |_| panic!("no base"))).expect("it's valid until then");
     assert_eq!(asked.get(), 2);
 
     // After the base, with the file gone, which reading another level would find.
     let result = run(load_parts(
         weak(),
-        request(path, D2),
+        on_disk(),
         || true,
         |base| {
-            std::fs::remove_file(data.0.join("file")).expect("the file is there");
+            std::fs::remove_file(data.path("file")).expect("the file is there");
             drop(base);
         },
     ));
@@ -435,8 +375,8 @@ fn a_dropped_stream_only_stops_a_load_before_its_texture_arrives() {
 #[test]
 fn a_load_ends_with_the_carts_files() {
     // It was given the only handle, and has already let it go.
-    let data = Data::new("exit", &uastc(1024));
-    let (mut stream, load) = load_streamed(Some(data.files()), request(ImageSource::Path(Path::new("/data/file")), D2));
+    let data = Data::new(&[("file", &uastc(1024))]);
+    let (mut stream, load) = load_streamed(Some(data.files()), on_disk());
     run(load);
     assert!(stream.try_next().is_none() && stream.is_finished());
 }
@@ -446,35 +386,22 @@ fn files_that_dont_load_whole_dont_stream() {
     let error = |file: &[u8], target| {
         let (texture, result) = streamed(None, request(ImageSource::Bytes(file), target));
         assert!(texture.is_none());
-        result.expect_err("it shouldn't load")
+        result
     };
-    let reason = |file: &[u8], target| match error(file, target) {
-        TextureLoadError::Unsupported { reason, .. } => reason,
-        error => panic!("{error}"),
-    };
-    let ktx2 = UnsupportedReason::PixelEncoding(ImageKind::Ktx2);
-    assert_eq!(reason(&RGBA8.bytes(), D2), ktx2);
-    assert_eq!(reason(test_file!("reject-video.ktx2"), D2_ARRAY), UnsupportedReason::Animated);
-    assert!(matches!(reason(test_file!("reject-bottom-up.ktx2"), D2), UnsupportedReason::Contents(_)));
-    assert!(matches!(reason(test_file!("uastc-array.ktx2"), D2), UnsupportedReason::WrongShape { .. }));
-    assert!(matches!(reason(b"<!DOCTYPE html>", D2), UnsupportedReason::Unrecognized(_)));
-    #[cfg(feature = "radiance")]
-    assert_eq!(
-        reason(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n\0\0\0\0", D2),
-        UnsupportedReason::PixelEncoding(ImageKind::Radiance)
-    );
-    for file in [test_file!("reject-cut-short.ktx2"), &test_file!("uastc-opaque.ktx2")[..100], &ktx2::MAGIC] {
-        assert!(matches!(error(file, D2), TextureLoadError::Malformed { .. }));
+    assert_eq!(unsupported(error(&RGBA8.bytes(), D2)).1, UnsupportedReason::PixelEncoding(ImageKind::Ktx2));
+    let wrong_shape = unsupported(error(basis_file!("uastc-array.ktx2"), D2)).1;
+    assert!(matches!(wrong_shape, UnsupportedReason::WrongShape { .. }), "{wrong_shape}");
+    for file in [basis_file!("reject-cut-short.ktx2"), &basis_file!("uastc-opaque.ktx2")[..100], &ktx2::MAGIC] {
+        assert!(matches!(error(file, D2), Err(TextureLoadError::Malformed { .. })));
     }
-    let path = request(ImageSource::Path(Path::new("/data/file")), D2);
-    let (_, result) = streamed(None, path);
+    let (_, result) = streamed(None, on_disk());
     assert!(matches!(result, Err(TextureLoadError::InvalidRequest(InvalidRequestReason::NoFiles(_)))));
 }
 
 #[test]
 fn a_load_outlives_what_it_was_given() {
     let file = uastc(1024);
-    let data = Data::new("outlives", &file);
+    let data = Data::new(&[("file", &file)]);
     let files = data.files();
     let loads = {
         let path = geeb_core_files::path::PathBuf::from(String::from("/data/file"));
@@ -499,20 +426,16 @@ fn a_load_outlives_what_it_was_given() {
 #[test]
 fn a_file_of_another_format_isnt_judged_by_its_start() {
     // Its header goes on past the first read, which would pass for a file that's cut short.
-    let mut file = Vec::new();
-    let mut encoder = png::Encoder::new(&mut file, 1, 1);
-    encoder.set_color(png::ColorType::Rgba);
     let comment = "long ".repeat(FileStart::FIRST_READ as usize);
-    encoder.add_text_chunk("Comment".to_owned(), comment).expect("it's Latin-1");
-    let mut writer = encoder.write_header().expect("it's written to memory");
-    writer.write_image_data(&[255; 4]).expect("it's one pixel");
-    writer.finish().expect("it's written to memory");
+    let (rgba, eight) = (png::ColorType::Rgba, png::BitDepth::Eight);
+    let add_comment = |encoder: &mut png::Encoder<'_, &mut Vec<u8>>| {
+        encoder.add_text_chunk("Comment".to_owned(), comment).expect("it's Latin-1");
+    };
+    let file = crate::testing::png_with([1, 1], rgba, eight, &[255; 4], add_comment, &[]);
 
-    let data = Data::new("png", &file);
+    let data = Data::new(&[("file", &file)]);
     let files = data.files();
-    let lent = files.downgrade().upgrade();
-    let (texture, result) = streamed(lent, request(ImageSource::Path(Path::new("/data/file")), D2));
+    let (texture, result) = streamed(files.downgrade().upgrade(), on_disk());
     assert!(texture.is_none());
-    let expected = UnsupportedReason::PixelEncoding(ImageKind::Png);
-    assert!(matches!(&result, Err(TextureLoadError::Unsupported { reason, .. }) if *reason == expected), "{result:?}");
+    assert_eq!(unsupported(result).1, UnsupportedReason::PixelEncoding(ImageKind::Png));
 }

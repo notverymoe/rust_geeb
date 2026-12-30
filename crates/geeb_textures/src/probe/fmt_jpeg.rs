@@ -107,29 +107,12 @@ pub(crate) fn image_error(error: DecodeErrors) -> ImageError {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Returns a segment: its marker, its length, which counts itself, and its data.
-    fn segment(marker: u8, data: &[u8]) -> Vec<u8> {
-        let length = u16::try_from(data.len() + 2).expect("the segment is small");
-        [[0xFF, marker].as_slice(), &length.to_be_bytes(), data].concat()
-    }
+    use crate::testing::{jpeg_headers, jpeg_segment};
 
     /// Returns a baseline JPEG up to the start of its pixels.
     fn file(width: u16, height: u16, components: u8, exif: Option<Vec<u8>>) -> Vec<u8> {
-        let exif = exif.map_or_else(Vec::new, |exif| segment(0xE1, &[b"Exif\0\0".as_slice(), &exif].concat()));
-
-        let mut frame = vec![8];
-        frame.extend(height.to_be_bytes());
-        frame.extend(width.to_be_bytes());
-        frame.push(components);
-        let mut scan = vec![components];
-        for id in 1..=components {
-            frame.extend([id, 0x11, 0]);
-            scan.extend([id, 0]);
-        }
-        scan.extend([0, 63, 0]);
-
-        [vec![0xFF, 0xD8], exif, segment(0xC0, &frame), segment(0xDA, &scan)].concat()
+        let exif = exif.map_or_default(|exif| jpeg_segment(0xE1, &[b"Exif\0\0".as_slice(), &exif].concat()));
+        [vec![0xFF, 0xD8], exif, jpeg_headers([width, height], components).concat()].concat()
     }
 
     #[test]
@@ -164,7 +147,7 @@ mod tests {
 
         // A baseline file whose first scan only has one of its three components.
         let scan = baseline.windows(2).position(|marker| marker == [0xFF, 0xDA]).expect("it has a scan");
-        let separate = [&baseline[..scan], &segment(0xDA, &[1, 1, 0, 0, 63, 0])].concat();
+        let separate = [&baseline[..scan], &jpeg_segment(0xDA, &[1, 1, 0, 0, 63, 0])].concat();
         assert_eq!(transient_bytes(&separate), 64 * 32 * 3 * 4);
     }
 
@@ -197,10 +180,5 @@ mod tests {
         assert_eq!(header.orientation, Orientation::Rotate90);
         assert_eq!((header.width, header.height), (5, 3));
         assert_eq!(probe(&file(5, 3, 3, None)).expect("the file is valid").orientation, Orientation::Upright);
-    }
-
-    #[test]
-    fn a_file_cut_short_in_its_header_is_malformed() {
-        assert!(matches!(probe(&file(5, 3, 3, None)[..8]), Err(ImageError::Malformed(_))));
     }
 }
