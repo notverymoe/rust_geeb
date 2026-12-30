@@ -1,8 +1,8 @@
 //! Finds out what an image is from its file's header: its size, its channels and how they're stored, without
 //! decoding any pixels.
 //!
-//! Each format has a module, which describes its file's structure. One whose feature is off is replaced by a
-//! stub, so the format is still recognised and the error can name the feature.
+//! Each format has a module, which describes its file's structure, and KTX2's is `crate::ktx2`. One whose feature is off
+//! is replaced by a stub, so the format is still recognised and the error can name the feature.
 
 #![cfg_attr(
     not(all(
@@ -27,11 +27,9 @@ pub(crate) use header::{
 pub use header::{BasisKind, ImageKind};
 pub use transfer::TransferFunction;
 
-macro_rules! feature_module_or_stub {
+/// Stands in for a format's module when its feature is off.
+macro_rules! stub {
     ($ident:ident, $kind:ident, $feature:literal) => {
-        #[cfg(feature = $feature)]
-        pub(crate) mod $ident;
-
         #[cfg(not(feature = $feature))]
         pub(crate) mod $ident {
             use crate::error::{ImageError, UnsupportedReason};
@@ -48,16 +46,29 @@ macro_rules! feature_module_or_stub {
     };
 }
 
+macro_rules! feature_module_or_stub {
+    ($ident:ident, $kind:ident, $feature:literal) => {
+        #[cfg(feature = $feature)]
+        pub(crate) mod $ident;
+
+        stub!($ident, $kind, $feature);
+    };
+}
+
 #[cfg(any(feature = "jpeg", feature = "png", feature = "webp"))]
 mod exif;
 
 feature_module_or_stub!(fmt_webp, WebP, "webp");
 feature_module_or_stub!(fmt_png, Png, "png");
 feature_module_or_stub!(fmt_jxl, JpegXl, "jxl");
-feature_module_or_stub!(fmt_ktx2, Ktx2, "ktx2");
 feature_module_or_stub!(fmt_exr, OpenExr, "exr");
 feature_module_or_stub!(fmt_jpeg, Jpeg, "jpeg");
 feature_module_or_stub!(fmt_radiance, Radiance, "radiance");
+
+// All of KTX2's code is in a module of its own.
+#[cfg(feature = "ktx2")]
+use crate::ktx2::probe as fmt_ktx2;
+stub!(fmt_ktx2, Ktx2, "ktx2");
 
 #[cfg(test)]
 pub(crate) mod testing;

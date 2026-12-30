@@ -346,6 +346,56 @@ impl<'a> CartCtx<'a> {
         self.jobs.spawn(job)
     }
 
+    /// Starts a job as [`spawn`](Self::spawn) does, whose closure also returns
+    /// something for the cart, before the job has run: such as the receiving
+    /// end of a channel, for a job that has something to give before it's
+    /// done.
+    ///
+    /// The closure runs before this returns, as it does for `spawn`, so it can
+    /// borrow cart state. Only its future runs as the job, and can't.
+    ///
+    /// ```ignore
+    /// let (progress, job) = ctx.spawn_with(|job| {
+    ///     let (sender, progress) = mpsc::channel();
+    ///     (progress, load_level(job, sender))
+    /// });
+    /// ```
+    ///
+    /// What the job sends has no tick delay, unlike its result, so it can show
+    /// in the tick the job was spawned in.
+    pub fn spawn_with<R, T, F>(&self, job: impl FnOnce(JobCtx) -> (R, F)) -> (R, JobHandle<T>)
+    where
+        T: Send + 'static,
+        F: Future<Output = T> + Send + 'static,
+    {
+        self.jobs.spawn_with(job)
+    }
+
+    /// Starts a job that there's no handle to, and returns what its closure
+    /// gives besides the job's future, which is usually the receiving end of a
+    /// channel.
+    ///
+    /// ```ignore
+    /// let wall = ctx.spawn_detached(|job| load_streamed(Some(job.files()), descriptor));
+    /// ```
+    ///
+    /// It's for jobs made to run this way: one that hands over all it has to
+    /// say itself, errors included, since its future gives nothing, and that
+    /// stops once nobody wants what it makes, such as when the receiver is
+    /// dropped. Nothing else stops it but GEEB's exit, which cancels it
+    /// wherever it is, so don't save anything in one that has to be saved. For
+    /// anything else, use [`spawn`](Self::spawn), whose handle cancels the job
+    /// when it's dropped.
+    ///
+    /// As with [`spawn_with`](Self::spawn_with), the closure runs before this
+    /// returns, and what the job sends has no tick delay.
+    pub fn spawn_detached<R, F>(&self, job: impl FnOnce(JobCtx) -> (R, F)) -> R
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        self.jobs.spawn_detached(job)
+    }
+
     /// Returns whether this run draws. During
     /// [`Cart::tick`](crate::Cart::tick), `true` means
     /// [`Cart::draw`](crate::Cart::draw) follows in the same run, and `false`

@@ -15,7 +15,7 @@
 //!   occlusion queries test.
 //! - [`piles`]: the trash piles' buffers, their baked fields, and each
 //!   light's list of the piles it can be shadowed by.
-//! - [`material`]: the carpet every surface wears.
+//! - [`material`]: the materials surfaces wear.
 //! - [`timer`]: GPU timestamps around the passes.
 //!
 //! The shaders are `scene.wgsl`, the G-buffer pass, the volumes and the
@@ -101,7 +101,7 @@ mod timer;
 use std::ops::Range;
 
 pub(crate) use frame::Frame;
-use material::{Maps, Material};
+use material::Material;
 use occlusion::Occlusion;
 pub(crate) use occlusion::eye_near as eye_near_light;
 pub(crate) use piles::{MAX_PILES, PILE_CAPACITY};
@@ -497,9 +497,9 @@ impl Renderer {
         self.occlusion.report(label);
     }
 
-    /// Gives every surface the material's `maps`, once they're loaded.
-    pub(crate) fn set_maps(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, maps: &Maps) {
-        self.material.set_maps(device, queue, maps);
+    /// What the surfaces wear.
+    pub(crate) const fn material_mut(&mut self) -> &mut Material {
+        &mut self.material
     }
 
     /// Rebuilds everything that depends on the framebuffer, after GEEB

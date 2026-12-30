@@ -5,9 +5,10 @@
 //! A GPU draws triangles, each three *vertices*: a position, and whatever
 //! else the shaders need, interpolated across the triangle. Here that's
 //! the surface's normal, for lighting; its texture coordinates (*UVs*),
-//! where in the carpet's image each point of the face reads; and two
-//! weights the debug edge overlay draws from ([`Vertex`]). A brush face is
-//! a convex polygon, so it splits into a fan of triangles about its centre.
+//! where in the material's image each point of the face reads; two
+//! weights the debug edge overlay draws from; and which material it wears
+//! ([`Vertex`]). A brush face is a convex polygon, so it splits into a fan of
+//! triangles about its centre.
 //!
 //! The level is drawn as *triangle soup*: every triangle's three vertices
 //! written out in full, none shared. A shared vertex would save memory,
@@ -18,6 +19,16 @@ use super::hull::{ConvexHull, Face};
 use super::texture::planar_uv;
 use glam::{DVec2, DVec3};
 
+/// Which material a surface wears: a layer of the renderer's material
+/// textures, in the order `make-textures.py` packs them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Layer {
+    Carpet,
+    Brick,
+    Wood,
+    Rubber,
+}
+
 /// One face of a brush: a convex polygon, possibly with extra corners
 /// along its edges once the T-junction step has run.
 pub(crate) struct SurfacePolygon {
@@ -26,23 +37,25 @@ pub(crate) struct SurfacePolygon {
     /// from `corners` again (`brush_faces`).
     pub(crate) uvs: Vec<DVec2>,
     pub(crate) normal: DVec3,
+    pub(crate) layer: Layer,
 }
 
 impl SurfacePolygon {
     /// The polygon of one brush face, with UVs from the face's corners as
     /// the planes put them, before welding, in a frame whose origin is
-    /// `origin`.
+    /// `origin`, wearing `layer`.
     ///
     /// Snapping to the authoring grid moves each corner by up to half a
     /// grid step, so UVs taken from snapped corners would shift by as much,
     /// differently on every brush. Taking them before snapping keeps them
     /// where the brush was authored, and the frame lets a mover keep the
     /// UVs of its rest place.
-    fn new(brush: &ConvexHull, face: &Face, origin: DVec3) -> Self {
+    fn new(brush: &ConvexHull, face: &Face, origin: DVec3, layer: Layer) -> Self {
         Self {
             corners: face.winding.iter().map(|&i| brush.vertices[i as usize]).collect(),
             uvs: face.unwelded.iter().map(|&p| planar_uv(p - origin, face.plane.normal)).collect(),
             normal: face.plane.normal,
+            layer,
         }
     }
 
@@ -66,18 +79,24 @@ impl SurfacePolygon {
 }
 
 /// Every face of every brush, as the hulls give them, with UVs in world
-/// space.
-pub(crate) fn brush_faces(brushes: &[ConvexHull]) -> Vec<SurfacePolygon> {
-    brushes
-        .iter()
-        .flat_map(|brush| brush.faces.iter().map(|face| SurfacePolygon::new(brush, face, DVec3::ZERO)))
-        .collect()
+/// space. `layer` says what each wears, from its brush and its normal.
+pub(crate) fn brush_faces(brushes: &[ConvexHull], layer: impl Fn(&ConvexHull, DVec3) -> Layer) -> Vec<SurfacePolygon> {
+    let mut polygons = Vec::new();
+    for brush in brushes {
+        polygons.extend(
+            brush
+                .faces
+                .iter()
+                .map(|face| SurfacePolygon::new(brush, face, DVec3::ZERO, layer(brush, face.plane.normal))),
+        );
+    }
+    polygons
 }
 
 /// Every face of a mover's brush, `offset` from its rest place, with the
-/// UVs it has at rest, so its texture travels with it.
+/// UVs it has at rest, so its texture travels with it. Movers are wooden.
 pub(crate) fn mover_faces(brush: &ConvexHull, offset: DVec3) -> Vec<SurfacePolygon> {
-    brush.faces.iter().map(|face| SurfacePolygon::new(brush, face, offset)).collect()
+    brush.faces.iter().map(|face| SurfacePolygon::new(brush, face, offset, Layer::Wood)).collect()
 }
 
 /// A surface vertex as the GPU reads it, flattened by
@@ -97,11 +116,12 @@ pub(crate) struct Vertex {
     /// first corner to 1 at its second, and the overlay leaves a break
     /// where it nears either, marking every corner.
     pub(crate) edge: [f32; 2],
+    pub(crate) layer: Layer,
 }
 
 impl Vertex {
     /// Floats per vertex in the vertex buffer.
-    pub(crate) const FLOATS: usize = 10;
+    pub(crate) const FLOATS: usize = 11;
 
     /// The vertex's fields as the vertex buffer holds them.
     pub(crate) const fn floats(&self) -> [f32; Self::FLOATS] {
@@ -109,7 +129,7 @@ impl Vertex {
         let [nx, ny, nz] = self.normal;
         let [u, v] = self.uv;
         let [across, along] = self.edge;
-        [px, py, pz, nx, ny, nz, u, v, across, along]
+        [px, py, pz, nx, ny, nz, u, v, across, along, self.layer as u8 as f32]
     }
 }
 
@@ -132,6 +152,7 @@ impl SurfaceMesh {
                         normal: polygon.normal.as_vec3().to_array(),
                         uv: uv.as_vec2().to_array(),
                         edge,
+                        layer: polygon.layer,
                     })
                 })
             })
@@ -180,7 +201,7 @@ mod tests {
     #[test]
     fn inserted_corners_get_the_face_uv_there() {
         let brushes = scenes::room::brushes();
-        let mut polygons = brush_faces(&brushes);
+        let mut polygons = brush_faces(&brushes, |_, _| Layer::Brick);
         let before: usize = polygons.iter().map(|p| p.corners.len()).sum();
         insert_corners(&mut polygons, &brushes);
         let after: usize = polygons.iter().map(|p| p.corners.len()).sum();
@@ -217,7 +238,7 @@ mod tests {
             }
         };
         let brushes = scenes::room::brushes();
-        check(&brush_faces(&brushes), DVec3::ZERO);
+        check(&brush_faces(&brushes, |_, _| Layer::Brick), DVec3::ZERO);
         for mut mover in scenes::room::movers(brushes.len()) {
             for _ in 0..200 {
                 mover.advance(0.05);

@@ -35,7 +35,8 @@
 //! trash piles (R) this cart doesn't have. Tab, or Select, is held for the
 //! second action on a button. What's set once a run comes from the
 //! environment: `SHADOWS_EDGES`, set to anything, draws the edge overlay,
-//! and `SHADOWS_SIZING` sizes the framebuffer (`sizing_from_env`).
+//! `SHADOWS_SIZING` sizes the framebuffer (`sizing_from_env`), and
+//! `SHADOWS_UPLOAD` slows the material's upload (`material.rs`).
 //!
 //! The moving light is a stress test: every tick it moves, the shadow volume
 //! of every brush in its reach, nearly all the room's, is rebuilt and written
@@ -305,11 +306,14 @@ impl Cart for Shadows {
     fn tick(&mut self, ctx: &mut CartCtx<'_>, dt: Duration) {
         self.gpu_timer.tick();
         self.finish_loading(ctx);
+        self.renderer.material_mut().upload_next(ctx.device(), ctx.queue(), dt);
 
         // Captures and benchmarks are of the whole scene, so they wait for its
         // material.
         #[cfg(not(target_arch = "wasm32"))]
-        if self.maps.is_some() && (self.capture.is_some() || self.bench.is_some()) {
+        if (self.maps.is_some() || self.renderer.material_mut().is_uploading())
+            && (self.capture.is_some() || self.bench.is_some())
+        {
             return;
         }
 
@@ -645,15 +649,14 @@ impl Shadows {
         }
     }
 
-    /// Puts the material's maps on once they're loaded. If they can't be, logs
-    /// why and keeps the flat ones.
+    /// Starts uploading the material's maps once they're loaded. If they can't
+    /// be, logs why and keeps the flat ones.
     fn finish_loading(&mut self, ctx: &CartCtx<'_>) {
         let Some(job) = &mut self.maps else { return };
         match job.try_recv(ctx.tick()) {
             Err(RecvError::NotReady) => return,
             Ok(Ok(maps)) => {
-                self.renderer.set_maps(ctx.device(), ctx.queue(), &maps);
-                log::info!("shadows: material loaded");
+                self.renderer.material_mut().set_maps(ctx.device(), maps);
             }
             Ok(Err(error)) => log::error!("shadows: the material can't be loaded: {error}"),
             Err(RecvError::Empty | RecvError::Cancelled) => {

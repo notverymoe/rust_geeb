@@ -55,8 +55,8 @@
 //!
 //! - **Still** ([`still`]): a still brush's volume for a still light,
 //!   built on the CPU once at load, in jobs ([`build`]), as a convex hull
-//!   clipped to the light's box, and kept. Clipping keeps its fill down, and it never changes.
-//!   Each frame the CPU picks z-pass or z-fail for it.
+//!   clipped to the light's box, and kept. Clipping keeps its fill down, and it
+//!   never changes. Each frame the CPU picks z-pass or z-fail for it.
 //! - **Moving** ([`extrude`]): every mover's volume for every light, and
 //!   every brush's for a moving light, extruded by a compute shader every
 //!   frame. Moving costs the CPU only a write of the mover or the light.

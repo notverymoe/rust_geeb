@@ -185,7 +185,7 @@ mod tests {
     /// Returns a load's pixels.
     fn pixels(file: &[u8], target: Target) -> Vec<[f32; 4]> {
         let texture = loaded(file, target).unwrap_or_else(|error| panic!("{target:?}: {error}"));
-        let bytes = texture.data.into_bytes();
+        let bytes = texture.data;
         let floats: Vec<f32> = bytes.as_chunks().0.iter().map(|bytes| f32::from_le_bytes(*bytes)).collect();
         floats.as_chunks().0.to_vec()
     }

@@ -258,8 +258,13 @@ impl Piles {
     /// A pile is listed if its grown bounds meet both the light's box and
     /// the sphere its falloff reaches: a segment from a point the light
     /// reaches to the light lies inside both, as both are convex and hold
-    /// the light. Every light here lies in its own box but the piles scene's
-    /// lightning, whose box is above the ceiling and lights nothing.
+    /// the light. Fitting the box to the scene
+    /// ([`PointLight::fitted`](crate::lights::PointLight::fitted)) can leave
+    /// the light outside it, as when the flashlight is flown out of the room,
+    /// but the piles are in the scene, so wherever one blocks the segment is
+    /// still in the box. Before fitting, every light here lies in its own box
+    /// but the piles scene's lightning, whose box is above the ceiling and
+    /// lights nothing.
     ///
     /// A pile the light is inside, or within `LIGHT_SKIN` of, is left out:
     /// every segment from the light would start in it, and the light would

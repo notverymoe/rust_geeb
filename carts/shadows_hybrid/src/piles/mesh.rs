@@ -8,7 +8,7 @@
 //! allows for.
 
 use super::Pile;
-use crate::geometry::surface::Vertex;
+use crate::geometry::surface::{Layer, Vertex};
 use glam::{DVec3, IVec3};
 
 /// The twelve edges of a cell, as their ends' offsets from its lowest
@@ -157,6 +157,7 @@ impl Pile {
                 normal: normals[*v as usize].as_vec3().to_array(),
                 uv: [0.0; 2],
                 edge: [1.0, 0.5],
+                layer: Layer::Rubber,
             });
         }
         vertices

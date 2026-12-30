@@ -93,7 +93,7 @@ The field never overstates the distance to the surface, and changes by no more t
 
 The render mesh is surface nets over the same field (`piles/mesh.rs`): one vertex in each grid cell the surface crosses, at the average of where the cell's edges cross zero, and a quad around each grid edge that crosses. Its vertices lie near the surface rather than on it, so the mesh measures how far, `surface_eps`, at vertices, centroids and edge midpoints.
 
-Piles have no authored texture coordinates, so the G-buffer pass projects the carpet along all three axes and blends the three by how squarely the surface faces each (`fs_gbuffer_triplanar` in `renderer/scene.wgsl`). Raising the weights to the fourth power keeps each seam a short crossfade. The normal map's tilts blend the same way and bend the surface's own normal, so the shading keeps its shape.
+Piles have no authored texture coordinates, so the G-buffer pass projects the rubber along all three axes and blends the three by how squarely the surface faces each (`fs_gbuffer_triplanar` in `renderer/scene.wgsl`). Raising the weights to the fourth power keeps each seam a short crossfade. The normal map's tilts blend the same way and bend the surface's own normal, so the shading keeps its shape.
 
 ### Shadowing with it
 

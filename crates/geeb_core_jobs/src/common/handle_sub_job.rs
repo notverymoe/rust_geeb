@@ -29,6 +29,13 @@ impl<T> SubJobHandle<T> {
     }
 }
 
+impl SubJobHandle<()> {
+    /// Lets the job run to its end without a handle.
+    pub(crate) fn detach(self) {
+        self.task.detach();
+    }
+}
+
 impl<T> Future for SubJobHandle<T> {
     type Output = T;
 

@@ -589,6 +589,7 @@ dependencies = [
  "flate2",
  "geeb-core-files",
  "geeb-core-jobs",
+ "geeb-util-wgpu",
  "half",
  "image-webp",
  "js-sys",
@@ -603,6 +604,15 @@ dependencies = [
  "web-sys",
  "wgpu",
  "zune-jpeg",
+]
+
+[[package]]
+name = "geeb-util-wgpu"
+version = "0.1.0"
+dependencies = [
+ "pollster",
+ "thiserror 2.0.24",
+ "wgpu",
 ]
 
 [[package]]
@@ -1760,6 +1770,7 @@ version = "0.1.0"
 dependencies = [
  "geeb",
  "geeb-textures",
+ "geeb-util-wgpu",
  "glam",
  "log",
  "pollster",
@@ -1771,6 +1782,7 @@ version = "0.1.0"
 dependencies = [
  "geeb",
  "geeb-textures",
+ "geeb-util-wgpu",
  "glam",
  "log",
  "pollster",
@@ -1912,11 +1924,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "texture_stream"
+version = "0.1.0"
+dependencies = [
+ "geeb",
+ "geeb-util-wgpu",
+ "log",
+]
+
+[[package]]
 name = "textures"
 version = "0.1.0"
 dependencies = [
  "geeb",
  "geeb-textures",
+ "geeb-util-wgpu",
  "log",
 ]
 

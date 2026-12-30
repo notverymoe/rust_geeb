@@ -12,7 +12,8 @@
 - **At B2's close (2026-12-14):** about 2.3–2.4 MiB raw and 604–636 KiB gzipped per cart. The files, `web-sys`'s OPFS features included, added about 13 KiB gzipped, and `diagnostics` its files exercise. `shadows` and `shadows_hybrid` embed their carpet's two PNGs (about 1.03 MiB, which gzip can't shrink), so they're 1.7–1.8 MiB gzipped; without them, `shadows` is about 685 KiB.
 - **`shadows` and `shadows_hybrid` load their images** instead of embedding them (2026-12-26). They're 2.8 and 2.9 MiB raw, 768 and 811 KiB gzipped, `geeb-textures` with `png` included, and the two PNGs are fetched apart, 1.03 MiB.
 - **At B3's close (2026-12-28):** about 2.5–2.6 MiB raw and 645–687 KiB gzipped per cart, about 40 KiB over B2. `textures`, with every decoder, is 6.6 MiB and 2.1.
-- **CI's figures for carts that load textures are too high,** since building the workspace together with `--all-features` gives each of them every decoder. `shadows` and `shadows_hybrid` show as 1.6 and 1.7 MiB gzipped, and are 775 and 825 KiB built alone (`cargo build-web -p <cart>`).
+- **`shadows` and `shadows_hybrid` moved to Basis Universal** (2026-12-28). As shipped, `basisu` in place of `png` takes them from 422 and 472 KiB gzipped to 919 and 967. Their textures, fetched apart, are 10 and 9 MB in place of 1, for 16 times the texels in `shadows`, and four materials of four times the texels in `shadows_hybrid`.
+- **CI's figures for carts that load textures are too high,** since building the workspace together with `--all-features` gives each of them every decoder. `shadows` and `shadows_hybrid` show as 1.6 and 1.7 MiB gzipped, and are 1.2 and 1.3 MiB built alone (`cargo build-web -p <cart>`).
 - **What `geeb-textures` adds** (2026-12-26; `basisu` 2026-12-28): gzipped, as shipped (the `wasm-release` profile, `wasm-bindgen`, then `wasm-opt -Oz`, binaryen 134), in the idle cart, which is 229 KiB without it.
 
   | Part | Adds, alone |

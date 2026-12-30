@@ -10,7 +10,8 @@ publish = false
 geeb = { workspace = true, features = ["capture"] }
 glam = { workspace = true }
 log = { workspace = true }
-geeb-textures = { workspace = true, features = ["png"] }
+geeb-util-wgpu = { workspace = true }
+geeb-textures = { workspace = true, features = ["basisu"] }
 
 [dev-dependencies]
 # Blocks on the material's async loading in its tests.

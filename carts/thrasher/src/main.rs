@@ -12,9 +12,9 @@
 //! and invalid paths, loads dropped mid-way, a chain of awaits in one job,
 //! loaders reading the files a manifest names through their job's context,
 //! loads that yield between steps (long enough to hide the tab during), one
-//! long step that never yields, and jobs beside a GPU that fills the frame. Built with the `busy-loop` feature, it
-//! ends by busy-looping on a job it just spawned, which hangs, with a warning
-//! in debug builds.
+//! long step that never yields, and jobs beside a GPU that fills the frame.
+//! Built with the `busy-loop` feature, it ends by busy-looping on a job it just
+//! spawned, which hangs, with a warning in debug builds.
 
 #![forbid(unsafe_code)]
 

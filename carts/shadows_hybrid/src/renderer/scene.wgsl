@@ -24,10 +24,10 @@ override CHECKERBOARD: bool = false;
 
 @group(0) @binding(0) var<uniform> camera: Camera;
 
-// The material every surface wears (renderer/material.rs), read by the G-buffer
-// pass only.
-@group(1) @binding(0) var material_colour: texture_2d<f32>;
-@group(1) @binding(1) var material_normal: texture_2d<f32>;
+// What surfaces wear (renderer/material.rs), a layer for each material, read by
+// the G-buffer pass only.
+@group(1) @binding(0) var material_colour: texture_2d_array<f32>;
+@group(1) @binding(1) var material_normal: texture_2d_array<f32>;
 @group(1) @binding(2) var material_sampler: sampler;
 
 struct SurfaceOut {
@@ -37,6 +37,8 @@ struct SurfaceOut {
     // x: 0 along the polygon side opposite the fan's centre, 1 at the
     // centre. y: 0 and 1 at that side's two corners.
     @location(2) edge: vec2<f32>,
+    // Which layer of the material it wears.
+    @location(3) @interpolate(flat) layer: u32,
 };
 
 @vertex
@@ -45,12 +47,14 @@ fn vs_surface(
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) edge: vec2<f32>,
+    @location(5) layer: f32,
 ) -> SurfaceOut {
     var out: SurfaceOut;
     out.clip = camera.view_proj * vec4<f32>(position, 1.0);
     out.normal = normal;
     out.uv = uv;
     out.edge = edge;
+    out.layer = u32(layer);
     return out;
 }
 
@@ -83,7 +87,8 @@ fn paraxial_frame(n: vec3<f32>) -> mat3x3<f32> {
     var v_axis = vec3<f32>(0.0, 1.0, 0.0);
     var dropped = vec3<f32>(0.0, 0.0, 1.0);
     if a.x >= a.y && a.x >= a.z {
-        u_axis = vec3<f32>(0.0, 0.0, 1.0);
+        u_axis = vec3<f32>(0.0, 1.0, 0.0);
+        v_axis = vec3<f32>(0.0, 0.0, 1.0);
         dropped = vec3<f32>(1.0, 0.0, 0.0);
     } else if a.y >= a.z {
         v_axis = vec3<f32>(0.0, 0.0, 1.0);
@@ -93,6 +98,14 @@ fn paraxial_frame(n: vec3<f32>) -> mat3x3<f32> {
     let t = normalize(u_axis - dropped * (dot(n, u_axis) / along));
     let b = normalize(v_axis - dropped * (dot(n, v_axis) / along));
     return mat3x3<f32>(t, b, n);
+}
+
+// The normal map's bend at a point, in the surface's frame. The map holds x
+// and y, and z follows from them, since a normal is a unit long and never
+// points into the surface.
+fn normal_map(uv: vec2<f32>, layer: u32) -> vec3<f32> {
+    let xy = textureSample(material_normal, material_sampler, uv, layer).xy * 2.0 - 1.0;
+    return vec3<f32>(xy, sqrt(max(1.0 - dot(xy, xy), 0.0)));
 }
 
 // The G-buffer pass's targets. The frame gets the ambient floor, so the
@@ -114,8 +127,8 @@ struct GBuffer {
 @fragment
 fn fs_gbuffer(in: SurfaceOut) -> GBuffer {
     let squares = mix(0.85, 1.0, checker(in.uv));
-    let colour = textureSample(material_colour, material_sampler, in.uv).rgb * select(1.0, squares, CHECKERBOARD);
-    let bump = textureSample(material_normal, material_sampler, in.uv).xyz * 2.0 - 1.0;
+    let colour = textureSample(material_colour, material_sampler, in.uv, in.layer).rgb * select(1.0, squares, CHECKERBOARD);
+    let bump = normal_map(in.uv, in.layer);
     let normal = normalize(paraxial_frame(normalize(in.normal)) * bump);
     let ambient = vec3<f32>(0.007, 0.007, 0.0105);
     var out: GBuffer;
@@ -136,6 +149,8 @@ struct TriplanarOut {
     // Where the surface lies in the texture's frame, in metres: the world for
     // a pile, the ball's own frame for a ball, so its texture moves with it.
     @location(1) texture_position: vec3<f32>,
+    // Which layer of the material it wears.
+    @location(2) @interpolate(flat) layer: u32,
 };
 
 // `geometry/texture.rs`'s, so piles and balls show the material at the brushes' scale.
@@ -145,11 +160,16 @@ const TRIPLANAR_SHARPNESS: f32 = 4.0;
 
 // A pile's surface, in world positions.
 @vertex
-fn vs_pile(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>) -> TriplanarOut {
+fn vs_pile(
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(5) layer: f32,
+) -> TriplanarOut {
     var out: TriplanarOut;
     out.clip = camera.view_proj * vec4<f32>(position, 1.0);
     out.normal = normal;
     out.texture_position = position;
+    out.layer = u32(layer);
     return out;
 }
 
@@ -160,16 +180,18 @@ fn vs_ball(
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(4) ball: vec4<f32>,
+    @location(5) layer: f32,
 ) -> TriplanarOut {
     let local = position * ball.w;
     var out: TriplanarOut;
     out.clip = camera.view_proj * vec4<f32>(ball.xyz + local, 1.0);
     out.normal = normal;
     out.texture_position = local;
+    out.layer = u32(layer);
     return out;
 }
 
-// One projection of the material at `uv`, with `u_axis` and `v_axis` the
+// One projection of the material's `layer` at `uv`, with `u_axis` and `v_axis` the
 // directions u and v grow in: its colour, and the normal map's tilt as a
 // vector across the projection's plane, to add to the surface's normal.
 struct Projection {
@@ -177,10 +199,10 @@ struct Projection {
     tilt: vec3<f32>,
 };
 
-fn projection(uv: vec2<f32>, u_axis: vec3<f32>, v_axis: vec3<f32>) -> Projection {
+fn projection(uv: vec2<f32>, layer: u32, u_axis: vec3<f32>, v_axis: vec3<f32>) -> Projection {
     let squares = mix(0.85, 1.0, checker(uv));
-    let colour = textureSample(material_colour, material_sampler, uv).rgb * select(1.0, squares, CHECKERBOARD);
-    let bump = textureSample(material_normal, material_sampler, uv).xyz * 2.0 - 1.0;
+    let colour = textureSample(material_colour, material_sampler, uv, layer).rgb * select(1.0, squares, CHECKERBOARD);
+    let bump = normal_map(uv, layer);
     return Projection(colour, u_axis * bump.x + v_axis * bump.y);
 }
 
@@ -194,9 +216,9 @@ fn fs_gbuffer_triplanar(in: TriplanarOut) -> GBuffer {
     var weights = pow(abs(n), vec3<f32>(TRIPLANAR_SHARPNESS));
     weights /= weights.x + weights.y + weights.z;
     let p = in.texture_position / WORLD_UNITS_PER_REPEAT;
-    let x = projection(p.zy, vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 1.0, 0.0));
-    let y = projection(p.xz, vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
-    let z = projection(p.xy, vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0));
+    let x = projection(p.yz, in.layer, vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+    let y = projection(p.xz, in.layer, vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+    let z = projection(p.xy, in.layer, vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0));
     let colour = x.colour * weights.x + y.colour * weights.y + z.colour * weights.z;
     let normal = normalize(n + x.tilt * weights.x + y.tilt * weights.y + z.tilt * weights.z);
     let ambient = vec3<f32>(0.007, 0.007, 0.0105);

@@ -28,10 +28,13 @@ impl Default for FilesWebSettings {
     }
 }
 
-// Only the web backend uses these, but they're pure, so their tests run
+// Only the web backend uses these two, but they're pure, so their tests run
 // natively too.
 #[cfg(any(test, all(target_family = "wasm", target_os = "unknown")))]
 pub(crate) mod encode;
+
+#[cfg(any(test, all(target_family = "wasm", target_os = "unknown")))]
+pub(crate) mod range;
 
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 pub(crate) mod resolve;

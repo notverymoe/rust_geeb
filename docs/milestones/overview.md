@@ -70,7 +70,7 @@ Three phases: B2–B7 build the engine's heavy foundations (files, jobs, saves, 
   - Positions in whole framebuffer pixels, source rects in texels, nearest sampling.
   - Depth testing against a target the cart owns, with a helper to create one. Depth can vary across a quad, so sloped walls, characters and grass cut into each other.
   - Translucent sprites still need back-to-front submission, so carts can order their own calls.
-  - Textures load through B3's jobs, and upload through an add-on.
+  - Textures load through B3's jobs, and upload with `TextureUpload` ([textures.md](../design/textures.md), "Upload"). Generating their mips on the GPU comes here.
 - **B9, audio:** GEEB's audio API over Kira: pitch-varied sounds, streamed music and ambience, buses, a listener and emitters, and web's gesture gate. Audio pauses and resumes with B4's lifecycle events. Decide whether GEEB writes its own Kira backend ([kira.md](../apis/kira.md)).
 - **B10, static 3D:** glTF meshes for the kit, mesh upload, mipmapped textures, and first-person walking. One directional light, through B7's tonemap.
 - **B11, lighting:** the cart adds point lights, fog, lights-out and lightning, through B7's tonemap.

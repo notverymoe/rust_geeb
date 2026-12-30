@@ -1,49 +1,54 @@
-//! Probes KTX2 files.
-//!
-//! A KTX2 file is little-endian, and nearly everything the probe needs is at fixed places at the start:
-//!
-//! - **The identifier,** 12 bytes: `AB`, `KTX 20`, then `BB 0D 0A 1A 0A`.
-//! - **The header:** the Vulkan format, the width, height and depth, the number of layers, faces and levels, and
-//!   the supercompression scheme. A height, depth or layer count of 0 means the texture doesn't have that
-//!   dimension, and a level count of 0 asks the loader to generate mips.
-//! - **The index:** where the three sections below are, and then each level, largest first.
-//! - **The data format descriptor (DFD)** describes the pixels again in more detail: the colour model, whether
-//!   alpha is premultiplied, and a sample for each channel, with a label.
-//! - **Key/value data,** such as the tool that wrote the file. `KTXswizzle` says how to read the channels:
-//!   `rrrg` marks two channels as grey and alpha. `KTXorientation` says which way the first pixel's row and
-//!   column run: `rd` (right and down, the default), or `ru` for a file stored bottom row first. `KTXanimData` marks the
-//!   layers as an animation's frames.
-//! - **Supercompression global data,** which only ETC1S uses.
-//! - **The levels,** smallest first. A cubemap's six faces sit one after another within each level.
-//!
-//! There are three kinds of contents, and the probe takes the first two:
-//!
-//! - **Plain pixels,** in an uncompressed Vulkan format.
-//! - **Basis Universal,** which is transcoded to whichever compressed format the GPU has. ETC1S and UASTC files
-//!   leave the Vulkan format undefined and are known by the DFD's colour model. UASTC HDR is also valid ASTC
-//!   HDR, so it carries that format, and only the colour model tells the two apart.
-//! - **A GPU's own compressed format,** such as BC7.
-//!
-//! Supercompression is on top of any of these: each level can be packed with Zstandard or zlib. ETC1S always
-//! uses its own scheme, `BasisLZ`.
+//! Reads a KTX2 file's header, and says what kind of image it is. It takes plain pixels and Basis Universal, and no
+//! other compressed format.
 
 use ktx2::{
-    ColorModel, Format as KtxFormat, Reader, SupercompressionScheme, TransferFunction as KtxTransferFunction,
+    ColorModel, Format as KtxFormat, Header, Reader, SupercompressionScheme, TransferFunction as KtxTransferFunction,
     dfd::{Basic, Block, DataFormatFlags},
 };
 
-use crate::error::ImageError;
-
-use super::{
-    BasisKind, ChannelOrder, Channels, Encoding, ImageHeaderInfo, ImageKind, Orientation, PixelEncoding, SampleType,
-    Supercompression, TransferFunction,
+use crate::{
+    error::ImageError,
+    ktx2::{
+        check::{check_block_sides, check_key_values},
+        level::zstd_history_bytes,
+    },
+    probe::{
+        BasisKind, ChannelOrder, Channels, Encoding, ImageHeaderInfo, ImageKind, Orientation, PixelEncoding,
+        SampleType, Supercompression, TransferFunction,
+    },
 };
 
+/// Reads a file's header.
 pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
     check_block_sides(data)?;
     check_key_values(data)?;
     let reader = Reader::new(data).map_err(|error| ImageError::malformed(error.to_string()))?;
-    let header = reader.header();
+    let levels = reader.levels().map(|level| LevelSize {
+        stored: level.data.len() as u64,
+        unpacked: level.uncompressed_byte_length,
+        frame: level.data,
+    });
+    describe(&reader, reader.header(), levels)
+}
+
+/// How large a mip level is.
+pub(crate) struct LevelSize<'a> {
+    /// How many bytes it takes in the file.
+    pub(crate) stored: u64,
+
+    /// How many it takes once it's unpacked.
+    pub(crate) unpacked: u64,
+
+    /// Its bytes as they're stored, or none if they haven't been read. Only Zstandard's window is read from them.
+    pub(crate) frame: &'a [u8],
+}
+
+/// Returns what a file with this `header` and these `levels` is, where `reader` has its other sections.
+pub(crate) fn describe<'a>(
+    reader: &Reader<impl AsRef<[u8]>>,
+    header: Header,
+    levels: impl Iterator<Item = LevelSize<'a>>,
+) -> Result<ImageHeaderInfo, ImageError> {
     let descriptor = reader.dfd_blocks().iter().find_map(|block| match block {
         Block::Basic(descriptor) => Some(descriptor),
         Block::Unknown { .. } => None,
@@ -61,8 +66,7 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
             })
         })?;
     // Two channels are taken as data unless the file says otherwise.
-    if channels == Channels::Rg && matches!(encoding, Encoding::Pixels(PixelEncoding { .. })) && is_grey_alpha(&reader)
-    {
+    if channels == Channels::Rg && matches!(encoding, Encoding::Pixels(PixelEncoding { .. })) && is_grey_alpha(reader) {
         channels = Channels::GreyAlpha;
     }
 
@@ -114,18 +118,18 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
     }
 
     let mut history_bytes = 0;
-    for (index, level) in (0..).zip(reader.levels()) {
+    for (index, level) in (0..).zip(levels) {
         let halve = |side: u32| (side >> index).max(1);
         let depth = if is_3d { halve(depth) } else { depth };
         let Some(expected) = level_bytes([halve(width), halve(height), depth], encoding, channels) else { break };
-        let found = if supercompression.is_some() { level.uncompressed_byte_length } else { level.data.len() as u64 };
+        let found = if supercompression.is_some() { level.unpacked } else { level.stored };
         if found != expected {
             return Err(ImageError::malformed(format!(
                 "its mip level {index} is {found} bytes, rather than {expected}"
             )));
         }
         if supercompression == Some(Supercompression::Zstd) {
-            history_bytes = history_bytes.max(zstd_history_bytes(level.data, expected));
+            history_bytes = history_bytes.max(zstd_history_bytes(level.frame, expected));
         }
     }
 
@@ -134,13 +138,13 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
         width,
         height,
         depth,
-        orientation: orientation(&reader),
+        orientation: orientation(reader),
         channels,
         encoding,
         transfer_function: reader.transfer_function().and_then(transfer_function),
         is_premultiplied: channels.alpha()
             && descriptor.is_some_and(|descriptor| descriptor.flags.contains(DataFormatFlags::ALPHA_PREMULTIPLIED)),
-        is_animated: is_animated(&reader),
+        is_animated: is_animated(reader),
         mip_levels,
         mips_halve_depth: is_3d,
         supercompression,
@@ -150,78 +154,6 @@ pub(crate) fn probe(data: &[u8]) -> Result<ImageHeaderInfo, ImageError> {
             ImageHeaderInfo::row_bytes(width, channels).saturating_add(history_bytes)
         },
     })
-}
-
-/// Checks that no descriptor gives a block a side of 256 pixels, which only a damaged file does.
-///
-/// Sides are stored less one, and `ktx2` panics as it adds it back to a byte of 255. Anything else that's wrong is left
-/// for it to find.
-fn check_block_sides(data: &[u8]) -> Result<(), ImageError> {
-    /// What the descriptor that describes pixels starts with: its vendor and type, which are 0, and its version.
-    const BASIC: [u8; 6] = [0, 0, 0, 0, 2, 0];
-
-    let field = |start: usize| {
-        let bytes = data.get(start..)?.first_chunk()?;
-        Some(u32::from_le_bytes(*bytes) as usize)
-    };
-    let (Some(start), Some(length)) = (field(48), field(52)) else { return Ok(()) };
-    // The first 4 bytes are the length again.
-    let mut descriptors = data.get(start..).and_then(|rest| rest.get(4..length)).unwrap_or_default();
-
-    while let Some(&[_, _, _, _, _, _, low, high]) = descriptors.first_chunk() {
-        let Some((descriptor, rest)) = descriptors.split_at_checked(u16::from_le_bytes([low, high]).into()) else {
-            break;
-        };
-        if descriptor.is_empty() {
-            break;
-        }
-        if descriptor.starts_with(&BASIC) && descriptor.get(12..16).is_some_and(|sides| sides.contains(&255)) {
-            return Err(ImageError::malformed("its descriptor gives blocks a side of 256 pixels"));
-        }
-        descriptors = rest;
-    }
-    Ok(())
-}
-
-/// Checks that every key/value entry ends inside its section.
-///
-/// `ktx2` rounds an entry's end up to 4 bytes without checking, so on web, a length near 4 GiB wraps round to 0 and it
-/// reads the same entry for ever.
-fn check_key_values(data: &[u8]) -> Result<(), ImageError> {
-    let field = |bytes: &[u8]| bytes.first_chunk().map(|bytes| u32::from_le_bytes(*bytes) as usize);
-    let index = |start: usize| data.get(start..).and_then(field);
-    let (Some(start), Some(length)) = (index(56), index(60)) else { return Ok(()) };
-    let mut entries = data.get(start..).and_then(|rest| rest.get(..length)).unwrap_or_default();
-
-    while let Some(length) = field(entries) {
-        let rest = &entries[4..];
-        if length > rest.len() {
-            return Err(ImageError::malformed("its key/value data has an entry that goes past its end"));
-        }
-        // Entries are padded, though the last one may not be.
-        entries = rest.get(length.next_multiple_of(4)..).unwrap_or_default();
-    }
-    Ok(())
-}
-
-/// Returns the window a Zstandard frame's descriptor byte stands for, which is an exponent and eighths. It's how far
-/// back the frame can refer.
-pub(crate) const fn zstd_window(descriptor: u8) -> u64 {
-    let base = 1_u64 << (10 + (descriptor >> 3));
-    base + base / 8 * (descriptor & 7) as u64
-}
-
-/// Returns about how much memory unpacking a Zstandard frame of `unpacked` bytes takes, which is what it can refer back to.
-fn zstd_history_bytes(frame: &[u8], unpacked: u64) -> u64 {
-    // After the magic number, a byte of flags, and then the window's size, unless the flags say the window is all of the
-    // data.
-    let window = match frame {
-        [0x28, 0xB5, 0x2F, 0xFD, flags, window, ..] if flags & 0x20 == 0 => zstd_window(*window),
-        _ => u64::MAX,
-    };
-    // The decoder keeps it in a power of two, which it doubles as it fills up, with the last one still there.
-    let kept = window.min(unpacked);
-    kept.checked_next_power_of_two().map_or(u64::MAX, |buffer| buffer + buffer / 2)
 }
 
 /// Returns about how many bytes transcoding ETC1S takes, which does a whole image at once.
@@ -373,9 +305,6 @@ fn transfer_function(found: KtxTransferFunction) -> Option<TransferFunction> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-pub(crate) mod testing;
 
 #[cfg(test)]
 mod tests;

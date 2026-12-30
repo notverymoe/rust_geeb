@@ -25,6 +25,8 @@ js-sys = { workspace = true }
 web-sys = { workspace = true, features = [
     "Window",
     "Response",
+    "Headers",
+    "RequestInit",
     "Storage",
     "DomException",
     "Navigator",

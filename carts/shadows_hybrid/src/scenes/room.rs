@@ -295,14 +295,20 @@ fn brick_wall() -> Vec<ConvexHull> {
     bricks
 }
 
+/// Whether the brush with these bounds is one of the brick wall's.
+pub(crate) fn is_brick(min: DVec3, max: DVec3) -> bool {
+    let (lo, hi) = (DVec3::new(13.0, -0.4, 0.0) - 0.01, DVec3::new(19.0, 0.0, 4.0) + 0.01);
+    min.cmpge(lo).all() && max.cmple(hi).all()
+}
+
 /// The moving light at `phase` radians along its path.
 ///
 /// Its box holds the whole scene, so every brush casts into it: the most
-/// volumes, and the most fill, of any light. It circles under
-/// the canopy and around the cubes, close enough to the wall to light the
-/// bricks, bobbing between z = 2.5 and 4. The path is clear of every brush:
-/// above the cubes and the low box, below the canopy, and around the column,
-/// which stands half a unit inside the circle.
+/// volumes, and the most fill, of any light. It circles under the canopy and
+/// around the cubes, close enough to the wall to light the bricks, bobbing
+/// between z = 2.5 and 4. The path is clear of every brush: above the cubes and
+/// the low box, below the canopy, and around the column, which stands half a
+/// unit inside the circle.
 pub(crate) fn moving_light(phase: f64) -> PointLight {
     let centre = DVec3::new(8.0, -5.0, 3.25);
     let radius = 5.0;

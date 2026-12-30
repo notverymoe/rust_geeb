@@ -16,7 +16,7 @@
 //! that advances once per copy rather than once per vertex. A ball takes
 //! light and shadow but casts none.
 
-use crate::geometry::surface::Vertex;
+use crate::geometry::surface::{Layer, Vertex};
 use crate::piles::Pile;
 use glam::{DVec3, DVec4};
 
@@ -125,7 +125,13 @@ pub(crate) fn unit_mesh() -> Vec<Vertex> {
             };
             for unit in triangles.into_iter().flatten() {
                 let unit = unit.as_vec3().to_array();
-                vertices.push(Vertex { position: unit, normal: unit, uv: [0.0; 2], edge: [1.0, 0.5] });
+                vertices.push(Vertex {
+                    position: unit,
+                    normal: unit,
+                    uv: [0.0; 2],
+                    edge: [1.0, 0.5],
+                    layer: Layer::Rubber,
+                });
             }
         }
     }

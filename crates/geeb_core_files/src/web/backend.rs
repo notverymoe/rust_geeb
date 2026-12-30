@@ -1,20 +1,27 @@
 //! The web backend: `/data/` over `fetch`, `/save/` in the origin's private
 //! file system, NVRAM in `localStorage`, and captures as downloads.
 
-use std::sync::{Mutex, PoisonError};
+use std::{
+    ops::Range,
+    sync::{Mutex, PoisonError},
+};
 
 use js_sys::Uint8Array;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
     DomException, File, FileSystemDirectoryHandle, FileSystemFileHandle, FileSystemGetDirectoryOptions,
-    FileSystemGetFileOptions, FileSystemWritableFileStream, Response, Storage, Window,
+    FileSystemGetFileOptions, FileSystemWritableFileStream, Headers, RequestInit, Response, Storage, Window,
 };
 
 use crate::{
-    FilesError, FilesResult, InvalidPathReason, NvramError, PlatformError, oneshot,
+    FilesError, FilesResult, InvalidPathReason, NvramError, PartialRead, PlatformError, oneshot,
     path::{CheckedPath, Component, Mount, Path, PathBuf},
-    web::{encode, resolve::ResolvedWeb},
+    web::{
+        encode,
+        range::{ContentRange, range_header},
+        resolve::ResolvedWeb,
+    },
 };
 
 /// The web backend: `/data/` is fetched from the data URL, `/save/` is kept
@@ -93,7 +100,12 @@ impl FilesWebBackend {
 
     /// Starts reading `checked` as a browser task, from the data URL or
     /// OPFS by its mount, and returns the receiver its result will arrive on.
-    fn start_read(&self, checked: CheckedPath) -> oneshot::Receiver<FilesResult<Vec<u8>>> {
+    /// It reads the bytes in `range`, or all of them.
+    fn start_read(
+        &self,
+        checked: CheckedPath,
+        range: Option<Range<u64>>,
+    ) -> oneshot::Receiver<FilesResult<PartialRead>> {
         let (reply, response) = oneshot::channel();
         let data_url = encode::data_url(&self.resolved.data_url, &checked.within);
         let prefix = self.resolved.save_prefix.clone();
@@ -109,12 +121,12 @@ impl FilesWebBackend {
                 return;
             }
             let result = match checked.mount {
-                Mount::Data => fetch_bytes(&data_url).await.map_err(|failure| match failure {
+                Mount::Data => fetch(&data_url, range).await.map_err(|failure| match failure {
                     FetchFailure::NotFound => FilesError::NotFound { path: checked.full, hint: None },
                     FetchFailure::Status(status) => FilesError::failed(checked.full, PlatformError::Http(status)),
                     FetchFailure::Network(message) => FilesError::failed(checked.full, PlatformError::Network(message)),
                 }),
-                Mount::Save => opfs_read(&prefix, &checked.within).await.map_err(|error| {
+                Mount::Save => opfs_read(&prefix, &checked.within, range).await.map_err(|error| {
                     if is_not_found(&error) {
                         FilesError::NotFound { path: checked.full, hint: None }
                     } else {
@@ -152,10 +164,30 @@ impl FilesWebBackend {
         &self,
         path: impl AsRef<Path>,
     ) -> impl Future<Output = FilesResult<Vec<u8>>> + Send + 'static {
+        let read = self.read(path.as_ref(), None);
+        async move { Ok(read.await?.bytes) }
+    }
+
+    /// [`Files::read_range`](crate::Files::read_range): asks the server for
+    /// the range, or reads it from OPFS in its turn, as a browser task.
+    pub(crate) fn read_range(
+        &self,
+        path: impl AsRef<Path>,
+        range: Range<u64>,
+    ) -> impl Future<Output = FilesResult<PartialRead>> + Send + 'static {
+        self.read(path.as_ref(), Some(range))
+    }
+
+    /// Starts a read of the bytes in `range` of the file at `path`, or of all
+    /// of them.
+    fn read(
+        &self,
+        path: &Path,
+        range: Option<Range<u64>>,
+    ) -> impl Future<Output = FilesResult<PartialRead>> + Send + use<> {
         // Check the path and start the read now, so the future owns only the
         // receiver. A bad path comes out of the first poll.
-        let started =
-            CheckedPath::try_new(path.as_ref()).map(|checked| (checked.full.clone(), self.start_read(checked)));
+        let started = CheckedPath::try_new(path).map(|checked| (checked.full.clone(), self.start_read(checked, range)));
         async move {
             let (full, response) = started?;
             response.await.unwrap_or_else(|| Err(task_stopped(full)))
@@ -243,19 +275,68 @@ impl FilesWebBackend {
     }
 }
 
-/// Fetches `url`, and returns its body if the server answered with success.
-async fn fetch_bytes(url: &str) -> Result<Vec<u8>, FetchFailure> {
+/// Fetches the bytes in `range` of the file at `url`, or all of them.
+async fn fetch(url: &str, range: Option<Range<u64>>) -> Result<PartialRead, FetchFailure> {
+    if let Some(range) = &range {
+        // An empty range can't be asked for, so its length comes with a byte.
+        let asked = if range.is_empty() { 0..1 } else { range.clone() };
+        let response = respond(url, Some(&asked)).await?;
+        // It's missing if another origin's server doesn't expose it.
+        let content = response.headers().get("Content-Range").ok().flatten();
+        let content = content.as_deref().and_then(ContentRange::parse);
+        match (response.status(), content) {
+            (206, Some(content)) if content.covers(&asked) => {
+                let bytes = body(&response, 0..range.end.saturating_sub(range.start)).await?.bytes;
+                return Ok(PartialRead { bytes, file_length: content.file_length });
+            }
+            // The range is past the end.
+            (416, Some(ContentRange { sent: None, file_length })) => {
+                return Ok(PartialRead { bytes: Vec::new(), file_length });
+            }
+            // It isn't what was asked for, so the whole file is.
+            (206 | 416, _) => {}
+            // The server doesn't take ranges, and sent the whole file.
+            _ => return body(&response, range.clone()).await,
+        }
+    }
+    let response = respond(url, None).await?;
+    if response.status() == 416 {
+        return Err(FetchFailure::Status(416));
+    }
+    body(&response, range.unwrap_or(0..u64::MAX)).await
+}
+
+/// Requests `url`, or the bytes in `range` of it, and returns the response if
+/// the server answered with success, or that the range is past the end.
+async fn respond(url: &str, range: Option<&Range<u64>>) -> Result<Response, FetchFailure> {
     let network = |error: JsValue| FetchFailure::Network(describe(&error));
     let window = web_sys::window().ok_or_else(|| FetchFailure::Network("there's no window".to_owned()))?;
-    let response: Response =
-        JsFuture::from(window.fetch_with_str(url)).await.map_err(network)?.dyn_into().map_err(network)?;
-    match response.status() {
-        404 => return Err(FetchFailure::NotFound),
-        status if !response.ok() => return Err(FetchFailure::Status(status)),
-        _ => {}
+    let init = RequestInit::new();
+    if let Some(range) = range {
+        // The browser then asks for no compression either, which the range
+        // would be of.
+        let headers = Headers::new().map_err(network)?;
+        headers.set("Range", &range_header(range)).map_err(network)?;
+        init.set_headers(&headers);
     }
-    let body = JsFuture::from(response.array_buffer().map_err(network)?).await.map_err(network)?;
-    Ok(Uint8Array::new(&body).to_vec())
+    let response = JsFuture::from(window.fetch_with_str_and_init(url, &init)).await.map_err(network)?;
+    let response: Response = response.dyn_into().map_err(network)?;
+    match response.status() {
+        404 => Err(FetchFailure::NotFound),
+        status if !response.ok() && status != 416 => Err(FetchFailure::Status(status)),
+        _ => Ok(response),
+    }
+}
+
+/// Returns the bytes in `range` of a response's body, or as many as it has of
+/// them, with the whole body's length.
+async fn body(response: &Response, range: Range<u64>) -> Result<PartialRead, FetchFailure> {
+    let network = |error: JsValue| FetchFailure::Network(describe(&error));
+    let buffer = JsFuture::from(response.array_buffer().map_err(network)?).await.map_err(network)?;
+    let bytes = Uint8Array::new(&buffer);
+    // Cut before it's copied into the cart's memory, which never shrinks.
+    let [start, end] = [range.start, range.end].map(|at| u32::try_from(at).unwrap_or(u32::MAX).min(bytes.length()));
+    Ok(PartialRead { bytes: bytes.subarray(start, end.max(start)).to_vec(), file_length: u64::from(bytes.length()) })
 }
 
 /// Returns the OPFS file at `within`, under the cart's directory `prefix`,
@@ -291,12 +372,19 @@ async fn opfs_file(prefix: &str, within: &Path, create: bool) -> Result<FileSyst
     JsFuture::from(dir.get_file_handle_with_options(file, &file_options)).await?.dyn_into()
 }
 
-/// Reads the OPFS file at `within`, under the cart's directory `prefix`.
-async fn opfs_read(prefix: &str, within: &Path) -> Result<Vec<u8>, JsValue> {
+/// Reads the OPFS file at `within`, under the cart's directory `prefix`: the
+/// bytes in `range`, or all of them.
+async fn opfs_read(prefix: &str, within: &Path, range: Option<Range<u64>>) -> Result<PartialRead, JsValue> {
     let handle = opfs_file(prefix, within, false).await?;
     let file: File = JsFuture::from(handle.get_file()).await?.dyn_into()?;
-    let body = JsFuture::from(file.array_buffer()).await?;
-    Ok(Uint8Array::new(&body).to_vec())
+    // JavaScript's numbers hold any real file's length exactly.
+    let file_length = file.size() as u64;
+    let body = match range {
+        // It takes a range past the end for as much as there is.
+        Some(range) => file.slice_with_f64_and_f64(range.start as f64, range.end as f64)?.array_buffer(),
+        None => file.array_buffer(),
+    };
+    Ok(PartialRead { bytes: Uint8Array::new(&JsFuture::from(body).await?).to_vec(), file_length })
 }
 
 /// Writes `data` as the OPFS file at `within`, under the cart's directory

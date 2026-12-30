@@ -10,18 +10,20 @@
 //! | `SHADOWS_PILE_RES` | `full`, `half` | Finds pile shadows at full or half resolution; full without it. |
 //! | `SHADOWS_PILE_VIEW` | `steps`, `classes`, `capped` | Shows the pile test's march in place of the lit scene, at full resolution only. |
 //! | `SHADOWS_PILE_REBAKE` | anything | Bakes every pile's field every frame, to time it. |
+//! | `SHADOWS_UPLOAD` | a number of KiB | How fast the materials are uploaded, a second; the queue's default rate without it. |
 //!
 //! Frame capture and benchmarking read their own variables, natively
 //! ([`tools`](crate::tools)). A value that isn't one of the above is
 //! logged and the default used.
 //!
-//! Web has no environment, so the scene there is the one `SHADOWS_SCENE`
-//! named when the cart was built, and the rest are at their defaults.
+//! Web has no environment, so there `SHADOWS_SCENE` and `SHADOWS_UPLOAD` are
+//! what they were when the cart was built, and the rest are at their defaults.
 
 use std::sync::OnceLock;
 
 use crate::scenes::Scene;
 use geeb::config::FramebufferSizing;
+use geeb_util_wgpu::UploadRate;
 
 /// How the pile test shows what it did, in place of the lit scene.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -50,6 +52,8 @@ pub(crate) struct Settings {
     pub(crate) pile_view: PileView,
     /// Whether every pile's field is baked every frame.
     pub(crate) pile_rebake: bool,
+    /// How fast the materials are uploaded.
+    pub(crate) upload: UploadRate,
 }
 
 /// The settings, read from the environment the first time.
@@ -75,6 +79,7 @@ impl Settings {
                 &[("steps", PileView::Steps), ("classes", PileView::Classes), ("capped", PileView::Capped)],
             ),
             pile_rebake: flag("SHADOWS_PILE_REBAKE"),
+            upload: upload_rate("SHADOWS_UPLOAD"),
         }
     }
 }
@@ -87,8 +92,28 @@ fn flag(name: &str) -> bool {
 /// The value variable `name` had when a web build was made, for those that
 /// can be set that way.
 fn built_with(name: &str) -> Option<String> {
-    let scene = option_env!("SHADOWS_SCENE").filter(|_| cfg!(target_arch = "wasm32") && name == "SHADOWS_SCENE");
-    scene.map(str::to_owned)
+    let value = match name {
+        "SHADOWS_SCENE" => option_env!("SHADOWS_SCENE"),
+        "SHADOWS_UPLOAD" => option_env!("SHADOWS_UPLOAD"),
+        _ => None,
+    };
+    value.filter(|_| cfg!(target_arch = "wasm32")).map(str::to_owned)
+}
+
+/// The default upload rate, or as many KiB a second as variable `name` says.
+/// Anything but a positive number is logged, and the default used.
+fn upload_rate(name: &str) -> UploadRate {
+    let Some(value) = std::env::var(name).ok().or_else(|| built_with(name)) else { return UploadRate::default() };
+    match value.parse::<u32>() {
+        // With no overhead, so that a slow rate is all spent on what shows.
+        Ok(kib) if kib > 0 => {
+            UploadRate { bytes_per_second: u64::from(kib) << 10, write_overhead: 0, ..UploadRate::default() }
+        }
+        _ => {
+            log::warn!("shadows: {name} {value:?} isn't a positive number of KiB a second");
+            UploadRate::default()
+        }
+    }
 }
 
 /// The value of `choices` variable `name` names, or `default` when it's

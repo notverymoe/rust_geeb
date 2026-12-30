@@ -16,14 +16,14 @@ mod target;
 #[cfg(test)]
 mod tests;
 
-use super::{AlphaMode, TextureData, TextureLoad, TextureShape, resolve_transfer_function, take_decode_turn};
+use super::{AlphaMode, TextureLoad, TextureShape, resolve_transfer_function, take_decode_turn, zeroed};
 
 pub use descriptor::TextureLoadDescriptor;
 pub use format::Format;
 pub use target::Target;
 
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
-use super::texture::Frame;
+use super::take_read_turn;
 
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 use crate::web::{
@@ -36,15 +36,16 @@ use crate::web::{
 /// `files` is only needed for images given by path. It's let go before the first wait, so a load never holds up the
 /// cart's exit.
 ///
-/// On web, the browser decodes the images it can, away from the page's thread, and keeps their pixels until
-/// [`TextureData::read`]. [`TextureLoadDescriptor::with_browser_decoding`] turns that off.
+/// On web, the browser decodes the images it can, away from the page's thread, and their pixels are then copied out a few
+/// rows at a time. [`TextureLoadDescriptor::with_browser_decoding`] turns that off.
 ///
 /// Await it in a job. It yields between steps, but a few of GEEB's own decoders' can't be split: a whole WebP, a scan of
 /// a progressive JPEG, a block of an `OpenEXR`, and parts of a large JPEG XL. Dropping it stops it at its next yield.
 ///
 /// GEEB's decoders take turns: one load at a time on web, and natively one for each core but one. Memory stays near what
-/// a single load takes however many there are, and they finish as soon. So don't start a load and then leave it
-/// neither polled nor dropped, since the others wait behind it.
+/// a single load takes however many there are, and they finish as soon. Copies out of the browser share 128 MiB of
+/// textures in the same way. So don't start a load and then leave it neither polled nor dropped, since the others wait
+/// behind it.
 ///
 /// # Errors
 ///
@@ -83,7 +84,12 @@ pub async fn load(
     if isize::try_from(largest).is_err() {
         return Err(TextureLoadError::InvalidRequest(InvalidRequestReason::TooLarge(largest)));
     }
-    let mut data = TextureData::new(dst_len as usize);
+    let dst_len = dst_len as usize;
+    // Allocated by the first image that's written to it, so that nothing is held while the browser decodes.
+    let mut data = Vec::new();
+    // The images that are in the browser, each with its place in the load and the texture.
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    let mut in_browser = Vec::new();
     // Held from GEEB's first decode to its last, so it covers the texture as well as what decoding takes.
     let mut turn = None;
 
@@ -101,7 +107,7 @@ pub async fn load(
         if browser_decoding && let Some(mime) = choice::browser_type(header, src) {
             match BrowserImage::decode(mime, src, header).await {
                 Ok(image) => {
-                    data.add_frame(Frame { image, id: sources.id(i), format, placement });
+                    in_browser.push((i, image, placement));
                     continue;
                 }
                 // Another browser may well take it, so it's nothing to warn about.
@@ -116,7 +122,10 @@ pub async fn load(
             turn = Some(take_decode_turn().await);
         }
         let index = i as u8;
-        let dst = data.bytes_mut().await;
+        if data.is_empty() {
+            data = zeroed(dst_len).await;
+        }
+        let dst = data.as_mut_slice();
         let decoded: Result<(), ImageError> = match header.kind {
             #[cfg(feature = "png")]
             ImageKind::Png => {
@@ -135,7 +144,7 @@ pub async fn load(
             #[cfg(feature = "exr")]
             ImageKind::OpenExr => crate::decode::fmt_exr::decode(dst, src, format, header, shape, index).await,
             #[cfg(feature = "ktx2")]
-            ImageKind::Ktx2 => crate::decode::fmt_ktx2::decode(dst, src, format, header, shape, index).await,
+            ImageKind::Ktx2 => crate::ktx2::pixels::decode(dst, src, format, header, shape, index).await,
 
             #[cfg(not(all(
                 feature = "png",
@@ -150,6 +159,21 @@ pub async fn load(
         };
         decoded.map_err(|error| error.at(sources.id(i)))?;
     }
+    // Copying out of the browser has turns of its own.
+    drop(turn);
+
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    if !in_browser.is_empty() {
+        // It counts the texture as well, which may not be in memory yet.
+        let _turn = take_read_turn(dst_len).await;
+        if data.is_empty() {
+            data = zeroed(dst_len).await;
+        }
+        for (i, image, placement) in in_browser {
+            let read = image.read(&mut data, format, &placement, i as u8).await;
+            read.map_err(|reason| ImageError::Unsupported(UnsupportedReason::BrowserRead(reason)).at(sources.id(i)))?;
+        }
+    }
 
     Ok(TextureLoad {
         format: format.wgpu_format(),
@@ -159,6 +183,6 @@ pub async fn load(
         alpha_mode,
         transfer_function,
         grid: shape.grid,
-        data,
+        data: data.into_boxed_slice(),
     })
 }

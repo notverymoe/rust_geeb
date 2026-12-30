@@ -5,9 +5,9 @@ Usage: carts/textures/make-data.py
 
 It needs numpy, Pillow, ImageMagick 7 (with OpenEXR), and the `basisu`, `cjxl` and `zstd` tools.
 
-Every picture is the shadows cart's carpet under a tint, with its name on it, and a different colour in each corner: red,
-green, blue and yellow, clockwise from the top left. So a picture that's turned, swapped or in the wrong layer shows. The
-ones with alpha fade out towards the corners, where only the name shows it.
+Every picture is `carpet.png` (Carpet004 from ambientCG, CC0) under a tint, with its name on it, and a different colour in
+each corner: red, green, blue and yellow, clockwise from the top left. So a picture that's turned, swapped or in the wrong
+layer shows. The ones with alpha fade out towards the corners, where only the name shows it.
 """
 
 import pathlib
@@ -22,7 +22,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 CART = pathlib.Path(__file__).resolve().parent
 DATA = CART / "data"
-CARPET = Image.open(CART.parent / "shadows/data/carpet_colour.png").convert("RGB")
+CARPET = Image.open(CART / "carpet.png").convert("RGB")
 
 TINTS = [(255, 255, 255), (255, 150, 150), (150, 255, 150), (150, 150, 255), (255, 255, 140), (140, 255, 255)]
 TINTS += [(255, 140, 255), (255, 200, 130), (200, 130, 255), (130, 255, 200), (190, 190, 190), (230, 230, 100)]

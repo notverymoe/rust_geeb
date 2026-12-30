@@ -14,7 +14,7 @@
 use std::ops::Range;
 
 use crate::gpu_timer::{GpuTimer, Step};
-use crate::material::{Maps, Material};
+use crate::material::Material;
 use crate::shadow::{PointLight, ShadowVolume};
 use crate::surface::{SurfaceMesh, Vertex};
 use geeb::wgpu::{self, util::DeviceExt};
@@ -53,9 +53,10 @@ const CHECKERBOARD: bool = false;
 
 /// Pushes the side and back faces of shadow volumes away from the camera,
 /// so where one meets a receiver at a depth tie, as a standing brush's side
-/// faces meet the floor along its base, it consistently loses. The slope term covers faces seen at
-/// grazing angles; too much detaches contact shadows. Negative, because
-/// with reversed Z "farther" means smaller depth.
+/// faces meet the floor along its base, it consistently loses. The slope
+/// term covers faces seen at grazing angles; too much detaches contact
+/// shadows. Negative, because with reversed Z "farther" means smaller
+/// depth.
 ///
 /// The constant term is in units of the depth format's precision, so it
 /// pushes further with fixed-point depth than with float. The clamp is in
@@ -360,9 +361,9 @@ impl Renderer {
         queue.write_buffer(&self.light_buffers[index], 0, &light_uniform(light));
     }
 
-    /// Gives every surface the material's `maps`, once they're loaded.
-    pub(crate) fn set_maps(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, maps: &Maps) {
-        self.material.set_maps(device, queue, maps);
+    /// The material every surface wears.
+    pub(crate) const fn material_mut(&mut self) -> &mut Material {
+        &mut self.material
     }
 
     /// Rebuilds everything that depends on the framebuffer, after GEEB

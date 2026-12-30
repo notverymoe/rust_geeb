@@ -105,12 +105,20 @@ struct Surface {
     normal: vec3<f32>,
 };
 
+// The normal map's bend at a point, in the surface's frame. The map holds x
+// and y, and z follows from them, since a normal is a unit long and never
+// points into the surface.
+fn normal_map(uv: vec2<f32>) -> vec3<f32> {
+    let xy = textureSample(material_normal, material_sampler, uv).xy * 2.0 - 1.0;
+    return vec3<f32>(xy, sqrt(max(1.0 - dot(xy, xy), 0.0)));
+}
+
 // The surface's material at a point: albedo from the colour map, and the
 // face's normal bent by the normal map. Shared by the base and light
 // passes so they agree.
 fn surface(in: SurfaceOut) -> Surface {
     let colour = textureSample(material_colour, material_sampler, in.uv).rgb;
-    let bump = textureSample(material_normal, material_sampler, in.uv).xyz * 2.0 - 1.0;
+    let bump = normal_map(in.uv);
     let squares = mix(0.85, 1.0, checker(in.uv));
     let albedo = colour * select(1.0, squares, CHECKERBOARD);
     return Surface(albedo, normalize(paraxial_frame(normalize(in.normal)) * bump));

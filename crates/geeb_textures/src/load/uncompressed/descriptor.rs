@@ -102,6 +102,13 @@ impl TextureLoadDescriptor<'_> {
 }
 
 impl TextureLoadDescriptor<'_> {
+    /// Returns the same request for other images.
+    #[cfg(feature = "basisu")]
+    pub(crate) const fn with_sources(self, sources: ImageSources<'_>) -> TextureLoadDescriptor<'_> {
+        let Self { limits, target, format, alpha_mode, transfer_function, browser_decoding, sources: _ } = self;
+        TextureLoadDescriptor { limits, target, format, alpha_mode, transfer_function, browser_decoding, sources }
+    }
+
     pub(crate) fn validate(self, has_files: bool) -> Result<Self, TextureLoadError> {
         self.format.validate(self.sources.as_slice().len())?;
 

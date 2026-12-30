@@ -17,6 +17,7 @@ geeb-core-wgpu = { version = "0.1.0", path = "crates/geeb_core_wgpu" }
 geeb-core-input = { version = "0.1.0", path = "crates/geeb_core_input" }
 geeb-core-files = { version = "0.1.0", path = "crates/geeb_core_files" }
 geeb-core-jobs = { version = "0.1.0", path = "crates/geeb_core_jobs" }
+geeb-util-wgpu = { version = "0.1.0", path = "crates/geeb_util_wgpu" }
 geeb-textures = { version = "0.1.0", path = "crates/geeb_textures", default-features = false }
 
 bitflags = { version = "2.13.2", default-features = false }

@@ -68,9 +68,7 @@ pub(super) struct Occlusion {
     pipeline: wgpu::RenderPipeline,
     /// Per light, whether the latest result showed its box hidden.
     hidden: Vec<bool>,
-    /// The lights queried this frame, in query order, and those of the
-    /// frame being read back.
-    queried: RefCell<Vec<usize>>,
+    /// The lights queried in the frame being read back, in query order.
     in_flight: RefCell<Vec<usize>>,
     /// Whether the results on their way back are from before the last
     /// [`forget`](Self::forget), so they aren't used.
@@ -108,7 +106,6 @@ impl Occlusion {
             ),
             pipeline,
             hidden: vec![false; lights],
-            queried: RefCell::new(Vec::new()),
             in_flight: RefCell::new(Vec::new()),
             stale: false,
             frames: 0,
@@ -145,7 +142,6 @@ impl Occlusion {
             }
         }
         queue.write_buffer(&self.boxes, 0, &bytes);
-        self.queried.borrow_mut().clear();
     }
 
     /// Whether `light`'s latest result showed it hidden.

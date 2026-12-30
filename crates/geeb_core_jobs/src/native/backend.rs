@@ -6,7 +6,7 @@ use std::{
     future::pending,
     panic::AssertUnwindSafe,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, PoisonError, Weak,
         atomic::{AtomicBool, Ordering},
     },
     thread::JoinHandle,
@@ -58,7 +58,7 @@ where
     T: Send + 'static,
     F: Future<Output = T> + Send + 'static,
 {
-    let future = job(JobNativeCtx { shared: Arc::clone(shared) });
+    let future = job(JobNativeCtx { shared: Arc::downgrade(shared) });
 
     // Starts a fresh slice before every poll of the job, for
     // `yield_if_due` to read. Pinned inside this future, so nothing is
@@ -72,7 +72,7 @@ where
         .await
     };
 
-    let raiser = Arc::clone(shared);
+    let raiser = Arc::downgrade(shared);
     let future = async move {
         // Safe Unwind: nothing uses the job's state after the catch,
         // since the run ends at the runtime's next check. Bound before the
@@ -82,7 +82,10 @@ where
         match result {
             Ok(value) => value,
             Err(payload) => {
-                raiser.raise(payload);
+                // Without its runner, there's no run left to end.
+                if let Some(shared) = raiser.upgrade() {
+                    shared.raise(payload);
+                }
                 // Never finishes: the runtime ends the run at its next check.
                 pending().await
             }
@@ -93,7 +96,9 @@ where
 
 /// The runner's side of a job, for the work it does inside itself.
 pub(crate) struct JobNativeCtx {
-    shared: Arc<Shared>,
+    /// Weak, so a job holding its context doesn't keep the executor alive.
+    /// Dropping that is what cancels the jobs nobody has a handle to.
+    shared: Weak<Shared>,
 }
 
 impl JobNativeCtx {
@@ -104,7 +109,10 @@ impl JobNativeCtx {
         T: Send + 'static,
         F: Future<Output = T> + Send + 'static,
     {
-        spawn_task(&self.shared, job)
+        // The worker running a job holds the runner, and so does the cart as
+        // it spawns one.
+        let shared = self.shared.upgrade().expect("a running job's runner is alive");
+        spawn_task(&shared, job)
     }
 }
 

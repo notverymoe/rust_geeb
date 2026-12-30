@@ -2,7 +2,7 @@
 //! asked, with exact case and atomic writes; NVRAM on the caller's thread.
 
 use crate::{
-    FilesError, FilesResult, InvalidPathReason, NvramError, PlatformError,
+    FilesError, FilesResult, InvalidPathReason, NvramError, PartialRead, PlatformError,
     native::{
         capture,
         case::{CaseCheck, check_case},
@@ -15,7 +15,8 @@ use crate::{
 use std::path::PathBuf as StdPathBuf;
 use std::{
     fs,
-    io::{self, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
+    ops::Range,
     path::Path as StdPath,
     sync::mpsc,
     thread::{self, JoinHandle},
@@ -44,8 +45,14 @@ pub(crate) struct FilesNativeBackend {
 /// One job for the I/O thread: what to do, and where to answer.
 #[derive(Debug)]
 enum Request {
-    /// Read the file at `checked`, under `root`.
-    Read { root: StdPathBuf, checked: CheckedPath, reply: oneshot::Sender<FilesResult<Vec<u8>>> },
+    /// Read the file at `checked`, under `root`: the bytes in `range`, or all
+    /// of them.
+    Read {
+        root: StdPathBuf,
+        checked: CheckedPath,
+        range: Option<Range<u64>>,
+        reply: oneshot::Sender<FilesResult<PartialRead>>,
+    },
 
     /// Write `data` as the file at `checked`, under `root`.
     Write { root: StdPathBuf, checked: CheckedPath, data: Vec<u8>, reply: oneshot::Sender<FilesResult<()>> },
@@ -80,11 +87,11 @@ impl FilesNativeBackend {
     fn run_io_thread(requests: mpsc::Receiver<Request>) {
         for request in requests {
             match request {
-                Request::Read { root, checked, reply } => {
+                Request::Read { root, checked, range, reply } => {
                     // A read whose future was dropped is cancelled: skip it
                     // rather than read a file for nobody.
                     if !reply.is_closed() {
-                        reply.send(Self::do_read_bytes(root, checked));
+                        reply.send(Self::do_read(root, checked, range));
                     }
                 }
                 // A write goes ahead even if its future was dropped.
@@ -98,9 +105,9 @@ impl FilesNativeBackend {
     }
 
     /// Reads the file at `checked` under `root`, its mount's directory,
-    /// checking that its case matches `checked` exactly. It blocks, so only
-    /// the I/O thread calls it.
-    fn do_read_bytes(root: StdPathBuf, checked: CheckedPath) -> FilesResult<Vec<u8>> {
+    /// checking that its case matches `checked` exactly: the bytes in `range`,
+    /// or all of them. It blocks, so only the I/O thread calls it.
+    fn do_read(root: StdPathBuf, checked: CheckedPath, range: Option<Range<u64>>) -> FilesResult<PartialRead> {
         let native = checked.within.to_path(&root);
         match check_case(&root, &checked.within) {
             Ok(CaseCheck::Exact) => { /* Exists */ }
@@ -112,7 +119,11 @@ impl FilesNativeBackend {
             Err(source) => return Err(FilesError::failed(checked.full, source)),
         }
 
-        fs::read(native).map_err(|source| FilesError::failed(checked.full, source))
+        let read = match range {
+            Some(range) => read_part(&native, range),
+            None => fs::read(native).map(|bytes| PartialRead { file_length: bytes.len() as u64, bytes }),
+        };
+        read.map_err(|source| FilesError::failed(checked.full, source))
     }
 
     /// Writes `data` as the file at `checked` under `root`, refusing a path
@@ -154,6 +165,28 @@ fn nvram_path(save: &StdPath) -> StdPathBuf {
     let mut name = save.file_name().map_or_else(|| "save".into(), ToOwned::to_owned);
     name.push(".nvram");
     save.parent().map_or_else(|| StdPathBuf::from(&name), |parent| parent.join(&name))
+}
+
+/// Reads the bytes in `range` of the file at `path`, or as many as it has of
+/// them.
+fn read_part(path: &StdPath, range: Range<u64>) -> io::Result<PartialRead> {
+    let mut file = fs::File::open(path)?;
+    let metadata = file.metadata()?;
+    if metadata.is_dir() {
+        // It opens on Unix, and only a read would fail.
+        return Err(io::ErrorKind::IsADirectory.into());
+    }
+    let file_length = metadata.len();
+    // Within the file, so a range from a damaged one can't ask for more memory
+    // than the file takes.
+    let length = range.end.min(file_length).saturating_sub(range.start);
+    let mut bytes = Vec::new();
+    if length > 0 {
+        bytes.reserve_exact(usize::try_from(length).map_err(|_| io::ErrorKind::FileTooLarge)?);
+        file.seek(SeekFrom::Start(range.start))?;
+        file.take(length).read_to_end(&mut bytes)?;
+    }
+    Ok(PartialRead { bytes, file_length })
 }
 
 /// Writes `data` as the file at `path`, all at once: into a temporary file
@@ -205,14 +238,35 @@ impl FilesNativeBackend {
         &self,
         path: impl AsRef<Path>,
     ) -> impl Future<Output = FilesResult<Vec<u8>>> + Send + 'static {
+        let read = self.read(path.as_ref(), None);
+        async move { Ok(read.await?.bytes) }
+    }
+
+    /// [`Files::read_range`](crate::Files::read_range): queues the read for
+    /// the I/O thread, which seeks to the range.
+    pub(crate) fn read_range(
+        &self,
+        path: impl AsRef<Path>,
+        range: Range<u64>,
+    ) -> impl Future<Output = FilesResult<PartialRead>> + Send + 'static {
+        self.read(path.as_ref(), Some(range))
+    }
+
+    /// Queues a read of the bytes in `range` of the file at `path`, or of all
+    /// of them.
+    fn read(
+        &self,
+        path: &Path,
+        range: Option<Range<u64>>,
+    ) -> impl Future<Output = FilesResult<PartialRead>> + Send + use<> {
         // Check the path and queue the read now. The future only waits for
         // the I/O thread's answer, so polling it never blocks. A bad path
         // comes out of the first poll.
-        let queued = CheckedPath::try_new(path.as_ref()).and_then(|checked| {
+        let queued = CheckedPath::try_new(path).and_then(|checked| {
             let full = checked.full.clone();
             let (reply, response) = oneshot::channel();
             let root = self.resolve_root(&checked).to_path_buf();
-            if self.queue(Request::Read { root, checked, reply }) {
+            if self.queue(Request::Read { root, checked, range, reply }) {
                 Ok((full, response))
             } else {
                 Err(io_thread_stopped(full))
@@ -345,6 +399,36 @@ mod tests {
         let backend = roots.backend();
         let bytes = block_on(backend.read_bytes("/data/textures/door.png")).expect("reads the file");
         assert_eq!(bytes, b"door");
+    }
+
+    #[test]
+    fn a_range_gives_those_bytes_and_the_files_length() {
+        let roots = TempRoots::new("range", &[("level.txt", b"0123456789")]);
+        let backend = roots.backend();
+        for (range, expected) in [
+            (0..4, "0123"),
+            (4..10, "456789"),
+            (8..100, "89"),
+            (0..u64::MAX, "0123456789"),
+            (10..20, ""),
+            (50..60, ""),
+            (3..3, ""),
+        ] {
+            let read = block_on(backend.read_range("/data/level.txt", range.clone())).expect("reads the file");
+            let expected = PartialRead { bytes: expected.into(), file_length: 10 };
+            assert_eq!(read, expected, "{range:?}");
+        }
+    }
+
+    #[test]
+    fn a_range_fails_as_a_whole_read_does() {
+        let roots = TempRoots::new("range-errors", &[("textures/Door.png", b"door")]);
+        let backend = roots.backend();
+        let read = |path: &str| block_on(backend.read_range(path, 0..4));
+        assert!(matches!(read("/data/missing"), Err(FilesError::NotFound { hint: None, .. })));
+        assert!(matches!(read("/data/textures/door.png"), Err(FilesError::NotFound { hint: Some(_), .. })));
+        assert!(matches!(read("/data/../../x"), Err(FilesError::InvalidPath { .. })));
+        assert!(matches!(read("/data/textures"), Err(FilesError::Failed { .. })), "it's a directory");
     }
 
     #[test]

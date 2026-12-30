@@ -17,15 +17,17 @@
 //! a mover. So the texture stays where the brush was authored, off the
 //! drawn corners by no more than the snap moved them, and a mover's texture
 //! travels with it.
+//!
 //! The projection is linear, so a corner the T-junction step inserts takes
 //! the UV at its place along the edge.
 //!
 //! The scene's brushes are built in code without texture axes, so every
 //! face uses the default a new face gets in Quake-family editors: the two
 //! world axes perpendicular to the normal's largest component (paraxial
-//! projection). Faces at an angle to every axis, such as the 45° cube and
-//! the octagonal pillar, show the stretch this gives, as they would in an
-//! editor before the mapper aligns them.
+//! projection). On a wall, v runs up, so a brick pattern's courses lie level
+//! whichever way the wall faces. Faces at an angle to every axis, such as the
+//! 45° cube and the octagonal pillar, show the stretch this gives, as they
+//! would in an editor before the mapper aligns them.
 
 use glam::{DVec2, DVec3};
 
@@ -36,7 +38,7 @@ pub(crate) const WORLD_UNITS_PER_REPEAT: f64 = 2.0;
 pub(crate) fn planar_uv(point: DVec3, normal: DVec3) -> DVec2 {
     let n = normal.abs();
     let (u, v) = if n.x >= n.y && n.x >= n.z {
-        (point.z, point.y)
+        (point.y, point.z)
     } else if n.y >= n.z {
         (point.x, point.z)
     } else {

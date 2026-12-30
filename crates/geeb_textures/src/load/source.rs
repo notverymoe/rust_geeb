@@ -1,4 +1,6 @@
 use geeb_core_files::path::Path;
+#[cfg(feature = "basisu")]
+use geeb_core_files::path::PathBuf;
 
 use crate::error::ImageId;
 
@@ -20,6 +22,34 @@ impl ImageSource<'_> {
             ImageSource::Bytes(_) => None,
         };
         ImageId { index, path }
+    }
+}
+
+/// A copy of an [`ImageSource`], for a load that outlives what it was given.
+#[cfg(feature = "basisu")]
+pub(crate) enum OwnedImageSource {
+    Bytes(Vec<u8>),
+    Path(PathBuf),
+}
+
+#[cfg(feature = "basisu")]
+impl From<ImageSource<'_>> for OwnedImageSource {
+    fn from(source: ImageSource<'_>) -> Self {
+        match source {
+            ImageSource::Bytes(bytes) => Self::Bytes(bytes.to_vec()),
+            ImageSource::Path(path) => Self::Path(path.to_relative_path_buf()),
+        }
+    }
+}
+
+#[cfg(feature = "basisu")]
+impl OwnedImageSource {
+    /// Returns it as a load takes it.
+    pub(crate) fn borrow(&self) -> ImageSource<'_> {
+        match self {
+            Self::Bytes(bytes) => ImageSource::Bytes(bytes),
+            Self::Path(path) => ImageSource::Path(path),
+        }
     }
 }
 

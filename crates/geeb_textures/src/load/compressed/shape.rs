@@ -12,6 +12,19 @@ use super::CompressedTarget;
 /// The width and height of a block, which is the same for every compressed format Basis transcodes to.
 const BLOCK_SIDE: u32 = 4;
 
+/// Returns the largest of a file's mip levels to make a texture of, where it can have up to `max_side` pixels a side.
+///
+/// It's the largest that fits, and is a whole number of blocks, as a texture's largest level has to be. If there's none,
+/// it's the smallest one that is, or the file's largest, which is then an error of its own.
+pub(crate) fn first_level(header: &ImageHeaderInfo, max_side: Option<u32>) -> u32 {
+    let Some(max_side) = max_side else { return 0 };
+    let size = |level: u32| [header.width, header.height].map(|side| (side >> level).max(1));
+    let mut whole =
+        (0..header.mip_levels).filter(|&level| size(level).into_iter().all(|side| side.is_multiple_of(BLOCK_SIDE)));
+    let smallest = whole.clone().next_back().unwrap_or(0);
+    whole.find(|&level| size(level).into_iter().all(|side| side <= max_side)).unwrap_or(smallest)
+}
+
 /// Returns the shape of the texture a file makes in `format`, having checked that it can.
 ///
 /// # Errors
@@ -106,6 +119,31 @@ mod tests {
         match shape_of(&LIMITS, target, BC7, &header) {
             Err(UnsupportedReason::WrongShape { problem, .. }) => problem,
             result => panic!("{result:?}"),
+        }
+    }
+
+    #[test]
+    fn a_textures_first_level_is_the_largest_that_fits_and_can_be_one() {
+        for (size, mip_levels, max_side, expected) in [
+            ([2048, 2048], 12, None, 0),
+            ([2048, 2048], 12, Some(4096), 0),
+            ([2048, 2048], 12, Some(2048), 0),
+            ([2048, 2048], 12, Some(2047), 1),
+            ([2048, 2048], 12, Some(512), 2),
+            // The longer side counts.
+            ([512, 2048], 12, Some(1024), 1),
+            // 4 is as small as a texture gets, and 256×4 where that's the shorter side.
+            ([2048, 2048], 12, Some(1), 9),
+            ([1024, 16], 11, Some(8), 2),
+            // 1000 halves to 500 and then 250.
+            ([1000, 1000], 10, Some(600), 1),
+            ([1000, 1000], 10, Some(300), 1),
+            // No mip levels, or nothing that could be a texture.
+            ([2048, 2048], 1, Some(512), 0),
+            ([1022, 1022], 1, Some(512), 0),
+        ] {
+            let header = ImageHeaderInfo { mip_levels, ..file([size[0], size[1], 1]) };
+            assert_eq!(first_level(&header, max_side), expected, "{size:?} within {max_side:?}");
         }
     }
 

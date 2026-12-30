@@ -17,11 +17,10 @@ use ktx2::Reader;
 
 use crate::{
     error::{ImageError, UnsupportedReason},
+    ktx2::level::{LevelReader, unreadable},
     load::TextureShape,
     probe::{BasisKind, Encoding, ImageHeaderInfo},
 };
-
-use super::fmt_ktx2::{LevelReader, unreadable};
 
 /// The width and height of a Basis block in pixels.
 const BLOCK_SIDE: u32 = 4;

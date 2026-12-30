@@ -5,9 +5,10 @@ use geeb_core_files::poll_once;
 use super::*;
 use crate::{
     error::{InvalidRequestReason, ShapeProblem},
+    ktx2::testing::RGBA8,
     limits::{CompressionSupport, Limits},
     load::{ImageSource, Target, Tiling},
-    probe::{ImageKind, TransferFunction, fmt_ktx2::testing::RGBA8},
+    probe::{ImageKind, TransferFunction},
 };
 
 const MOBILE: CompressionSupport = CompressionSupport::ETC2.union(CompressionSupport::ASTC);
@@ -74,7 +75,7 @@ fn files_become_what_basiss_own_tool_makes_of_them() {
                 .unwrap_or_else(|error| panic!("{} as {}: {error}", $file, $expected));
             let expected = test_file!(concat!("expected/", $file, ".", $expected));
             // Without printing them.
-            assert!(texture.data.into_bytes()[..] == *expected, "{} as {}", $file, $expected);
+            assert!(texture.data[..] == *expected, "{} as {}", $file, $expected);
         )+};
     }
     let bc = CompressionSupport::BC;

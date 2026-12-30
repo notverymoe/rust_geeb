@@ -37,6 +37,44 @@ impl<C: Clone> JobCtx<C> {
         SubJobHandle::new(self.backend.do_spawn(move |backend| job(JobCtx::new(backend, context))))
     }
 
+    /// Starts a sub-job as [`spawn`](Self::spawn) does, whose closure also
+    /// returns something for this job, such as the receiving end of a channel
+    /// that the sub-job sends to.
+    ///
+    /// The closure runs before this returns, as it does for `spawn`, and only
+    /// its future runs as the sub-job.
+    #[allow(clippy::missing_panics_doc, reason = "a spawn always calls its closure before it returns")]
+    pub fn spawn_with<R, T, F>(&self, job: impl FnOnce(JobCtx<C>) -> (R, F)) -> (R, SubJobHandle<T>)
+    where
+        T: Send + 'static,
+        F: Future<Output = T> + Send + 'static,
+    {
+        let mut returned = None;
+        let handle = self.spawn(|ctx| {
+            let (value, future) = job(ctx);
+            returned = Some(value);
+            future
+        });
+        (returned.expect("a spawn calls its closure before it returns"), handle)
+    }
+
+    /// Starts a job that nobody has a handle to, and returns what its closure
+    /// gives besides the job's future. Unlike a sub-job, it isn't cancelled
+    /// with this job, so it can go on once this one is done.
+    ///
+    /// It runs until it's done, or the runner is dropped, which cancels it.
+    /// Nothing else stops it, so it should stop by itself once it's of no
+    /// use, such as when the other end of the channel that it returns is
+    /// dropped.
+    pub fn spawn_detached<R, F>(&self, job: impl FnOnce(JobCtx<C>) -> (R, F)) -> R
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let (returned, handle) = self.spawn_with(job);
+        handle.detach();
+        returned
+    }
+
     /// Takes over a job the cart spawned, whose handle was moved into this
     /// job, so it can be awaited like a sub-job: with no tick delay, and
     /// cancelled if the returned handle is dropped. Only a job can do this,
@@ -95,6 +133,92 @@ mod tests {
 
         // The tick never advances, so only the cart's handle waits for one.
         assert_eq!(got.recv_timeout(TIMEOUT), Ok(7));
+    }
+
+    #[test]
+    fn a_spawns_closure_can_return_something_at_once() {
+        let mut jobs = Jobs::new("test", JobsSettings::default(), 5);
+        // A borrow from here and an `Rc` show that it stays on this thread.
+        let local = std::rc::Rc::new(1);
+        let mut calls = 0;
+        let ((returned, got), mut handle) = jobs.spawn_with(|ctx| {
+            calls += 1;
+            let (sender, got) = mpsc::channel();
+            let job = async move {
+                let (doubled, sub_job) = ctx.spawn_with(|ctx| (*ctx * 2, async move { *ctx + 1 }));
+                let _ = sender.send(doubled);
+                sub_job.await
+            };
+            ((std::rc::Rc::clone(&local), got), job)
+        });
+        assert_eq!((calls, std::rc::Rc::ptr_eq(&returned, &local)), (1, true));
+        assert_eq!(got.recv_timeout(TIMEOUT), Ok(10));
+
+        // The handle is one like any other.
+        jobs.advance_tick();
+        assert_eq!(wait_for(&mut handle, &jobs), 6);
+    }
+
+    #[test]
+    fn a_detached_job_outlives_the_job_that_started_it() {
+        let mut jobs = Jobs::new("test", JobsSettings::default(), ());
+        let (go, wait) = mpsc::channel::<()>();
+        let mut handle = jobs.spawn(move |ctx| async move {
+            ctx.spawn_detached(|_| {
+                let (sender, got) = mpsc::channel();
+                let job = async move {
+                    let _ = wait.recv();
+                    let _ = sender.send(7);
+                };
+                (got, job)
+            })
+        });
+        jobs.advance_tick();
+        let got = wait_for(&mut handle, &jobs);
+        drop(handle);
+        let _ = go.send(());
+        assert_eq!(got.recv_timeout(TIMEOUT), Ok(7));
+    }
+
+    #[test]
+    fn dropping_the_runner_cancels_its_detached_jobs() {
+        let jobs = Jobs::new("test", JobsSettings::default(), ());
+        let (sender, dropped) = mpsc::channel();
+        let (started, has_started) = mpsc::channel();
+        let sub_sender = sender.clone();
+        jobs.spawn_detached(|ctx| {
+            let signal = DropSignal(sender);
+            let job = async move {
+                let _signal = signal;
+                let sub_signal = DropSignal(sub_sender);
+                ctx.spawn_detached(|ctx| {
+                    let job = async move {
+                        let _held = (sub_signal, ctx);
+                        std::future::pending::<()>().await;
+                    };
+                    ((), job)
+                });
+                let _ = started.send(());
+                std::future::pending::<()>().await;
+                // Each job holds its context, which mustn't keep the runner.
+                drop(ctx);
+            };
+            ((), job)
+        });
+        has_started.recv_timeout(TIMEOUT).expect("it starts");
+        assert!(dropped.try_recv().is_err(), "nothing else stops them");
+        drop(jobs);
+        for _ in 0..2 {
+            dropped.recv_timeout(TIMEOUT).expect("both are dropped with the runner");
+        }
+    }
+
+    #[test]
+    fn a_detached_jobs_panic_is_raised() {
+        let jobs = Jobs::new("test", JobsSettings::default(), ());
+        jobs.spawn_detached(|_| ((), async { panic!("detached") }));
+        let payload = raised_panic_within_timeout(&jobs);
+        assert_eq!(payload.downcast_ref::<&str>(), Some(&"detached"));
     }
 
     #[test]

@@ -17,6 +17,15 @@ pub enum JobHandle<T> {
     Waiting(JobHandleInner<T>),
 }
 
+impl JobHandle<()> {
+    /// Lets the job run to its end without a handle.
+    pub(crate) fn detach(self) {
+        if let Self::Waiting(handle) = self {
+            handle.task.detach();
+        }
+    }
+}
+
 impl<T> JobHandle<T> {
     /// Takes the job's result, if it has finished and `tick` is later than
     /// the tick it was spawned in. Pass the current tick from the cart's
