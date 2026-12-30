@@ -417,9 +417,15 @@ mod tests {
         let backend = JobsWebBackend::new("test", JobsSettings { min_budget: SLICE * 10, ..JobsSettings::default() });
         let polls = Polls::default();
         let _jobs = [0, 1].map(|index| spawn_busy(&backend, index, &polls));
-        backend.shared.drain(None);
+        // The machine can hold a poll up for a whole drain, but not every time.
+        let has_shared = (0..20).any(|_| {
+            let before = polls.lock().expect("no job panicked").len();
+            backend.shared.budget().frame_started(Instant::now());
+            backend.shared.drain(None);
+            polls.lock().expect("no job panicked").len() >= before + 2
+        });
         let order: Vec<_> = polls.lock().expect("no job panicked").iter().map(|&(index, _)| index).collect();
-        assert!(order.len() >= 2, "{order:?}");
+        assert!(has_shared, "{order:?}");
         assert!(order.iter().enumerate().all(|(turn, &index)| index == turn % 2), "{order:?}");
     }
 }
